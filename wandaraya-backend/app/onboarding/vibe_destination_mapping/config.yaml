@@ -1,0 +1,118 @@
+﻿data:
+  backend: seed
+  seed_path: data/seed_destination_profiles.json
+
+tags:
+  - beach
+  - surf
+  - hiking
+  - wildlife
+  - culture_heritage
+  - spiritual
+  - wellness
+  - nightlife
+  - food
+  - scenic
+  - romantic
+  - family_friendly
+  - adventure_sports
+  - tea_country
+
+trip_type_base:
+  honeymoon:
+    romantic: 0.9
+    scenic: 0.7
+    beach: 0.6
+    wellness: 0.5
+    food: 0.4
+  friends:
+    adventure_sports: 0.5
+    nightlife: 0.5
+    beach: 0.5
+    hiking: 0.5
+    food: 0.4
+    scenic: 0.4
+  family:
+    family_friendly: 0.9
+    beach: 0.6
+    wildlife: 0.6
+    culture_heritage: 0.5
+    scenic: 0.4
+  solo:
+    hiking: 0.5
+    culture_heritage: 0.5
+    scenic: 0.5
+    surf: 0.4
+    food: 0.4
+    spiritual: 0.3
+  cultural:
+    culture_heritage: 0.9
+    spiritual: 0.7
+    scenic: 0.3
+    food: 0.3
+  pilgrimage:
+    spiritual: 0.9
+    culture_heritage: 0.7
+
+vibe_shift:
+  relaxed:
+    beach: 0.2
+    wellness: 0.3
+    scenic: 0.2
+    nightlife: -0.2
+    adventure_sports: -0.3
+    hiking: -0.1
+  active:
+    hiking: 0.3
+    adventure_sports: 0.2
+    surf: 0.2
+    wildlife: 0.1
+  adventurous:
+    adventure_sports: 0.4
+    hiking: 0.3
+    surf: 0.3
+    wildlife: 0.2
+    wellness: -0.2
+  cultural:
+    culture_heritage: 0.3
+    spiritual: 0.2
+    scenic: 0.1
+    nightlife: -0.1
+
+scoring_weights:
+  tag_match: 0.55
+  budget_fit: 0.15
+  season_fit: 0.15
+  stay_fit: 0.05
+  practical_fit: 0.10
+
+thresholds:
+  avoid_tag_strength: 0.5
+  min_month_suitability: 0.35
+  interest_boost_max: 0.15
+  diversity_lambda: 0.7
+  close_score_margin: 0.05
+
+shortlist_size:
+  short_trip_days: 3
+  short_trip_size: 3
+  medium_trip_size: 5
+  long_trip_days: 7
+  long_trip_size: 7
+  reserve_size: 3
+
+budget_tiers_usd_per_day:
+  budget_max: 30
+  mid_max: 80
+
+exchange_rates:
+  LKR_per_USD: 300      # placeholder, to be reviewed
+
+defaults:
+  # Used by ppe_adapter when a field is present but has no confidence score.
+  # Absent fields get no confidence entry; the mapper records an assumption.
+  field_confidence_present: 0.5
+
+logging:
+  level: INFO
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
