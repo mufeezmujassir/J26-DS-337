@@ -14,6 +14,12 @@ from .models import (
     VibeProfile,
 )
 from .ppe_adapter import PPEAdapter
+from .repository import (
+    PostgresProfileRepository,
+    ProfileRepository,
+    SeedProfileRepository,
+    get_repository,
+)
 from .utils import budget_to_tier, clamp, load_config, month_range
 
 __all__ = [
@@ -25,6 +31,10 @@ __all__ = [
     "ShortlistItem",
     "VibeProfile",
     "PPEAdapter",
+    "PostgresProfileRepository",
+    "ProfileRepository",
+    "SeedProfileRepository",
+    "get_repository",
     "budget_to_tier",
     "clamp",
     "load_config",

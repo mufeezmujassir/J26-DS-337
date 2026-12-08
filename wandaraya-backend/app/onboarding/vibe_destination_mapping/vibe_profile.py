@@ -27,16 +27,11 @@ class VibeProfileBuilder:
     """Build a weighted vibe profile from PPE input."""
 
     def __init__(self, config: Dict[str, Any] | None = None) -> None:
-        """Create a builder.
-
-        Args:
-            config: Optional loaded configuration.
-        """
+        """Create a builder."""
         self.config = config or load_config()
 
     def build(self, profile: PPEProfile) -> VibeProfile:
-        """Build a VibeProfile from a PPEProfile.
-        """
+        """Build a VibeProfile from a PPEProfile."""
         weights: Dict[str, float] = {tag: 0.0 for tag in ALLOWED_TAGS}
         sources: Dict[str, List[str]] = {tag: [] for tag in ALLOWED_TAGS}
 

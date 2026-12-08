@@ -27,12 +27,7 @@ class PPEAdapter:
     """
 
     def __init__(self, config: Dict[str, Any] | None = None) -> None:
-        """Create an adapter.
-
-        Args:
-            config: Optional loaded configuration. When omitted, default config
-                is loaded.
-        """
+        """Create an adapter."""
         self.config = config or load_config()
         defaults = self.config.get("defaults", {})
         self.present_confidence_default = float(
