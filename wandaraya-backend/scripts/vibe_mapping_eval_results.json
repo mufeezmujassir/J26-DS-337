@@ -1,0 +1,1093 @@
+{
+  "warning": "WARNING: Results are based on DEVELOPMENT scenarios and SEED data only. They MUST NOT be reported as final evaluation evidence.",
+  "metadata": {
+    "name": "Vibe-to-Destination Mapping development scenarios",
+    "status": "DEVELOPMENT_ONLY",
+    "warning": "These scenarios were written by the developer for development/debugging only. They are NOT expert ground truth and MUST NOT be reported as final evaluation evidence.",
+    "created_for": "Component 4 - Vibe-to-Destination Mapping Module (Wandaraya)"
+  },
+  "systems": [
+    {
+      "summary": {
+        "system": "mapper",
+        "n_scenarios": 20,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "ndcg@5": 0.5835,
+        "unacceptable_rate@5": 0.0,
+        "interest_coverage": null,
+        "diversity_distinct_region_ratio": 0.9786,
+        "avg_runtime_ms": 5.661
+      },
+      "per_scenario": [
+        {
+          "id": "S01_honeymoon_relaxed_luxury",
+          "top5": [
+            "bentota",
+            "tangalle",
+            "nuwara_eliya",
+            "yala",
+            "kandy"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.7227265726449519,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 4.702
+        },
+        {
+          "id": "S02_friends_mixed_mid",
+          "top5": [
+            "mirissa",
+            "ella",
+            "bentota",
+            "kandy",
+            "arugam_bay"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.830419897363192,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 7.13
+        },
+        {
+          "id": "S03_family_relaxed_children",
+          "top5": [
+            "bentota",
+            "weligama",
+            "kandy",
+            "nuwara_eliya",
+            "yala"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.6548086577531307,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 2.92
+        },
+        {
+          "id": "S04_solo_adventurous",
+          "top5": [
+            "kandy",
+            "arugam_bay",
+            "ella",
+            "mirissa",
+            "sinharaja"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5147714448836774,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 3.104
+        },
+        {
+          "id": "S05_cultural_trip",
+          "top5": [
+            "kandy",
+            "galle",
+            "jaffna",
+            "nuwara_eliya",
+            "bentota"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.7227265726449519,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 4.761
+        },
+        {
+          "id": "S06_pilgrimage_relaxed",
+          "top5": [
+            "anuradhapura",
+            "weligama",
+            "jaffna",
+            "sinharaja",
+            "nuwara_eliya"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5087403079104241,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 6.625
+        },
+        {
+          "id": "S07_low_budget_solo",
+          "top5": [
+            "weligama",
+            "kandy",
+            "sinharaja",
+            "nuwara_eliya",
+            "arugam_bay"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.4703652827859579,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 4.44
+        },
+        {
+          "id": "S08_luxury_honeymoon",
+          "top5": [
+            "bentota",
+            "tangalle",
+            "nuwara_eliya",
+            "yala",
+            "kandy"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.8687949224876582,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 7.013
+        },
+        {
+          "id": "S09_short_2_day_trip",
+          "top5": [
+            "mirissa",
+            "bentota",
+            "ella"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.21398626473452756,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 5.726
+        },
+        {
+          "id": "S10_long_10_day_trip",
+          "top5": [
+            "mirissa",
+            "bentota",
+            "ella",
+            "kandy",
+            "sinharaja"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.8687949224876582,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.7142857142857143,
+          "runtime_ms": 4.579
+        },
+        {
+          "id": "S11_avoid_hiking",
+          "top5": [
+            "weligama",
+            "kandy",
+            "bentota",
+            "nuwara_eliya",
+            "jaffna"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.16958010263680806,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 7.276
+        },
+        {
+          "id": "S12_elderly_travellers",
+          "top5": [
+            "bentota",
+            "weligama",
+            "kandy",
+            "nuwara_eliya",
+            "yala"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.6548086577531307,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 5.064
+        },
+        {
+          "id": "S13_missing_dates",
+          "top5": [
+            "mirissa",
+            "ella",
+            "bentota",
+            "kandy",
+            "arugam_bay"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.830419897363192,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 3.286
+        },
+        {
+          "id": "S14_missing_budget",
+          "top5": [
+            "kandy",
+            "weligama",
+            "nuwara_eliya",
+            "bentota",
+            "jaffna"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.4703652827859579,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 6.095
+        },
+        {
+          "id": "S15_conflicting_tags",
+          "top5": [
+            "mirissa",
+            "ella",
+            "kandy",
+            "arugam_bay",
+            "bentota"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.36005461457723403,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 5.521
+        },
+        {
+          "id": "S16_must_include_area",
+          "top5": [
+            "jaffna",
+            "kandy",
+            "galle",
+            "nuwara_eliya",
+            "negombo"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5531464700081437,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 4.662
+        },
+        {
+          "id": "S17_family_beach_january",
+          "top5": [
+            "bentota",
+            "weligama",
+            "kandy",
+            "nuwara_eliya",
+            "yala"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.3391602052736161,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 6.19
+        },
+        {
+          "id": "S18_surf_trip_east_coast_season",
+          "top5": [
+            "mirissa",
+            "ella",
+            "arugam_bay",
+            "kandy",
+            "bentota"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5087403079104241,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8571428571428571,
+          "runtime_ms": 7.401
+        },
+        {
+          "id": "S19_wellness_relaxed_luxury",
+          "top5": [
+            "bentota",
+            "galle",
+            "nuwara_eliya",
+            "kandy",
+            "yala"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.7227265726449519,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 6.335
+        },
+        {
+          "id": "S20_wildlife_family",
+          "top5": [
+            "mirissa",
+            "kandy",
+            "bentota",
+            "nuwara_eliya",
+            "yala"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.6843515475204855,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 10.392
+        }
+      ]
+    },
+    {
+      "summary": {
+        "system": "rule_table_baseline",
+        "n_scenarios": 20,
+        "hit@3": 1.0,
+        "hit@5": 1.0,
+        "ndcg@5": 0.8046,
+        "unacceptable_rate@5": 0.03,
+        "interest_coverage": null,
+        "diversity_distinct_region_ratio": 0.71,
+        "avg_runtime_ms": 0.12
+      },
+      "per_scenario": [
+        {
+          "id": "S01_honeymoon_relaxed_luxury",
+          "top5": [
+            "bentota",
+            "tangalle",
+            "mirissa",
+            "nuwara_eliya",
+            "pasikudah"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.288
+        },
+        {
+          "id": "S02_friends_mixed_mid",
+          "top5": [
+            "ella",
+            "kandy",
+            "sigiriya",
+            "mirissa",
+            "arugam_bay"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.117
+        },
+        {
+          "id": "S03_family_relaxed_children",
+          "top5": [
+            "bentota",
+            "kandy",
+            "nuwara_eliya",
+            "galle",
+            "pasikudah"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.8687949224876582,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 0.07
+        },
+        {
+          "id": "S04_solo_adventurous",
+          "top5": [
+            "ella",
+            "arugam_bay",
+            "sinharaja",
+            "yala",
+            "weligama"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.123
+        },
+        {
+          "id": "S05_cultural_trip",
+          "top5": [
+            "anuradhapura",
+            "polonnaruwa",
+            "kandy",
+            "sigiriya",
+            "jaffna"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.4,
+          "runtime_ms": 0.137
+        },
+        {
+          "id": "S06_pilgrimage_relaxed",
+          "top5": [
+            "anuradhapura",
+            "kandy",
+            "polonnaruwa",
+            "jaffna",
+            "sigiriya"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.4,
+          "runtime_ms": 0.126
+        },
+        {
+          "id": "S07_low_budget_solo",
+          "top5": [
+            "ella",
+            "kandy",
+            "mirissa",
+            "sigiriya",
+            "galle"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.48522855511632257,
+          "unacceptable_rate@5": 0.2,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.1
+        },
+        {
+          "id": "S08_luxury_honeymoon",
+          "top5": [
+            "bentota",
+            "tangalle",
+            "mirissa",
+            "nuwara_eliya",
+            "pasikudah"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.830419897363192,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.132
+        },
+        {
+          "id": "S09_short_2_day_trip",
+          "top5": [
+            "ella",
+            "kandy",
+            "sigiriya",
+            "mirissa",
+            "arugam_bay"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.21398626473452756,
+          "unacceptable_rate@5": 0.2,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.145
+        },
+        {
+          "id": "S10_long_10_day_trip",
+          "top5": [
+            "ella",
+            "kandy",
+            "sigiriya",
+            "mirissa",
+            "arugam_bay"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.8687949224876582,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.09
+        },
+        {
+          "id": "S11_avoid_hiking",
+          "top5": [
+            "mirissa",
+            "ella",
+            "unawatuna",
+            "galle",
+            "negombo"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.7860137352654724,
+          "unacceptable_rate@5": 0.2,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.127
+        },
+        {
+          "id": "S12_elderly_travellers",
+          "top5": [
+            "bentota",
+            "kandy",
+            "nuwara_eliya",
+            "galle",
+            "pasikudah"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.8687949224876582,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 0.069
+        },
+        {
+          "id": "S13_missing_dates",
+          "top5": [
+            "ella",
+            "kandy",
+            "sigiriya",
+            "mirissa",
+            "arugam_bay"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.128
+        },
+        {
+          "id": "S14_missing_budget",
+          "top5": [
+            "anuradhapura",
+            "kandy",
+            "sigiriya",
+            "polonnaruwa",
+            "jaffna"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.4,
+          "runtime_ms": 0.126
+        },
+        {
+          "id": "S15_conflicting_tags",
+          "top5": [
+            "ella",
+            "arugam_bay",
+            "yala",
+            "sinharaja",
+            "trincomalee"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.141
+        },
+        {
+          "id": "S16_must_include_area",
+          "top5": [
+            "anuradhapura",
+            "polonnaruwa",
+            "kandy",
+            "sigiriya",
+            "jaffna"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.4,
+          "runtime_ms": 0.129
+        },
+        {
+          "id": "S17_family_beach_january",
+          "top5": [
+            "bentota",
+            "kandy",
+            "nuwara_eliya",
+            "galle",
+            "pasikudah"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.6164336326286644,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 1.0,
+          "runtime_ms": 0.09
+        },
+        {
+          "id": "S18_surf_trip_east_coast_season",
+          "top5": [
+            "ella",
+            "arugam_bay",
+            "sigiriya",
+            "kandy",
+            "weligama"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.34519134224686937,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.073
+        },
+        {
+          "id": "S19_wellness_relaxed_luxury",
+          "top5": [
+            "mirissa",
+            "ella",
+            "unawatuna",
+            "galle",
+            "negombo"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.48522855511632257,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.085
+        },
+        {
+          "id": "S20_wildlife_family",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "yala",
+            "ella",
+            "galle"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.7227265726449519,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.8,
+          "runtime_ms": 0.112
+        }
+      ]
+    },
+    {
+      "summary": {
+        "system": "popularity_baseline",
+        "n_scenarios": 20,
+        "hit@3": 0.7,
+        "hit@5": 1.0,
+        "ndcg@5": 0.5083,
+        "unacceptable_rate@5": 0.02,
+        "interest_coverage": null,
+        "diversity_distinct_region_ratio": 0.6,
+        "avg_runtime_ms": 0.262
+      },
+      "per_scenario": [
+        {
+          "id": "S01_honeymoon_relaxed_luxury",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 0.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.27727342735504823,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.113
+        },
+        {
+          "id": "S02_friends_mixed_mid",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.8539316501572937,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.148
+        },
+        {
+          "id": "S03_family_relaxed_children",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.4912596920895758,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.237
+        },
+        {
+          "id": "S04_solo_adventurous",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5087403079104241,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.065
+        },
+        {
+          "id": "S05_cultural_trip",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.6992148198508501,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.148
+        },
+        {
+          "id": "S06_pilgrimage_relaxed",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5531464700081437,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.109
+        },
+        {
+          "id": "S07_low_budget_solo",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5087403079104241,
+          "unacceptable_rate@5": 0.2,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.138
+        },
+        {
+          "id": "S08_luxury_honeymoon",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 0.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.14606834984270645,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.966
+        },
+        {
+          "id": "S09_short_2_day_trip",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.36005461457723403,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.461
+        },
+        {
+          "id": "S10_long_10_day_trip",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.396
+        },
+        {
+          "id": "S11_avoid_hiking",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 0.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.27727342735504823,
+          "unacceptable_rate@5": 0.2,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.651
+        },
+        {
+          "id": "S12_elderly_travellers",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.36005461457723403,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.199
+        },
+        {
+          "id": "S13_missing_dates",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 1.0,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.324
+        },
+        {
+          "id": "S14_missing_budget",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.6992148198508501,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.237
+        },
+        {
+          "id": "S15_conflicting_tags",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5087403079104241,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.194
+        },
+        {
+          "id": "S16_must_include_area",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.5531464700081437,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.171
+        },
+        {
+          "id": "S17_family_beach_january",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 0.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.27727342735504823,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.185
+        },
+        {
+          "id": "S18_surf_trip_east_coast_season",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 0.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.13120507751234178,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.146
+        },
+        {
+          "id": "S19_wellness_relaxed_luxury",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 0.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.27727342735504823,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.164
+        },
+        {
+          "id": "S20_wildlife_family",
+          "top5": [
+            "sigiriya",
+            "kandy",
+            "ella",
+            "galle",
+            "mirissa"
+          ],
+          "hit@3": 1.0,
+          "hit@5": 1.0,
+          "ndcg@5": 0.6843515475204855,
+          "unacceptable_rate@5": 0.0,
+          "distinct_region_ratio": 0.6,
+          "runtime_ms": 0.181
+        }
+      ]
+    }
+  ],
+  "ablation": [
+    {
+      "system": "full",
+      "n_scenarios": 20,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "ndcg@5": 0.5835,
+      "unacceptable_rate@5": 0.0,
+      "interest_coverage": null,
+      "diversity_distinct_region_ratio": 0.9786,
+      "avg_runtime_ms": 5.147
+    },
+    {
+      "system": "no_tag_match",
+      "n_scenarios": 20,
+      "hit@3": 0.85,
+      "hit@5": 0.95,
+      "ndcg@5": 0.3764,
+      "unacceptable_rate@5": 0.05,
+      "interest_coverage": null,
+      "diversity_distinct_region_ratio": 0.9929,
+      "avg_runtime_ms": 5.5
+    },
+    {
+      "system": "no_budget_fit",
+      "n_scenarios": 20,
+      "hit@3": 0.95,
+      "hit@5": 1.0,
+      "ndcg@5": 0.4923,
+      "unacceptable_rate@5": 0.01,
+      "interest_coverage": null,
+      "diversity_distinct_region_ratio": 0.9857,
+      "avg_runtime_ms": 5.225
+    },
+    {
+      "system": "no_season_fit",
+      "n_scenarios": 20,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "ndcg@5": 0.5562,
+      "unacceptable_rate@5": 0.0,
+      "interest_coverage": null,
+      "diversity_distinct_region_ratio": 0.9786,
+      "avg_runtime_ms": 4.958
+    },
+    {
+      "system": "no_stay_fit",
+      "n_scenarios": 20,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "ndcg@5": 0.5496,
+      "unacceptable_rate@5": 0.0,
+      "interest_coverage": null,
+      "diversity_distinct_region_ratio": 0.9786,
+      "avg_runtime_ms": 5.223
+    },
+    {
+      "system": "no_practical_fit",
+      "n_scenarios": 20,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "ndcg@5": 0.5854,
+      "unacceptable_rate@5": 0.0,
+      "interest_coverage": null,
+      "diversity_distinct_region_ratio": 0.9857,
+      "avg_runtime_ms": 4.405
+    },
+    {
+      "system": "no_component3_boost",
+      "n_scenarios": 20,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "ndcg@5": 0.5835,
+      "unacceptable_rate@5": 0.0,
+      "interest_coverage": null,
+      "diversity_distinct_region_ratio": 0.9786,
+      "avg_runtime_ms": 5.594
+    }
+  ]
+}

@@ -19,7 +19,13 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.onboarding.vibe_destination_mapping.models import ALLOWED_TAGS, DestinationProfile, PPEProfile
+from app.onboarding.vibe_destination_mapping.models import (
+    ALLOWED_TAGS,
+    DestinationProfile,
+    DestinationShortlist,
+    PPEProfile,
+    ShortlistItem,
+)
 from app.onboarding.vibe_destination_mapping.repository import (
     PostgresProfileRepository,
     SeedProfileRepository,
@@ -28,6 +34,12 @@ from app.onboarding.vibe_destination_mapping.repository import (
 from app.onboarding.vibe_destination_mapping.utils import load_config
 from app.onboarding.vibe_destination_mapping.vibe_profile import VibeProfileBuilder
 from app.onboarding.vibe_destination_mapping.filters import DestinationFilter
+from app.onboarding.vibe_destination_mapping.scorer import DestinationScorer
+from app.onboarding.vibe_destination_mapping.shortlist import ShortlistBuilder, ScoredCandidate
+from app.onboarding.vibe_destination_mapping.explainer import ShortlistExplainer
+from app.onboarding.vibe_destination_mapping.confidence import ConfidenceEstimator
+from app.onboarding.vibe_destination_mapping.mapper import VibeToDestinationMapper
+from app.onboarding.vibe_destination_mapping.baselines import RuleTableBaseline, PopularityBaseline
 
 
 CONFIG_PATH = str(
@@ -386,4 +398,345 @@ def test_filter_returns_reasons_for_every_removal():
     kept, removed = _filter().apply_hard_filters(profile, vp, _seed_destinations())
     assert removed  # should remove something
     assert all("area_id" in r and "reason" in r and r["reason"] for r in removed)
+
+
+# ---------------------------------------------------------------------------
+# Step 5: Scorer tests
+# ---------------------------------------------------------------------------
+
+
+def _scorer() -> DestinationScorer:
+    return DestinationScorer(load_config(CONFIG_PATH))
+
+
+def test_scorer_neutral_values_for_missing_inputs():
+    profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1)  # no budget, no dates, no duration, no departure
+    vp = _builder().build(profile)
+    dest = _dest_by_id("ella")
+    breakdown, assumptions = _scorer().score_with_assumptions(profile, vp, dest)
+    assert breakdown.budget_fit == 0.5
+    assert breakdown.season_fit == 0.5
+    assert breakdown.stay_fit == 0.5
+    # practical_fit still computed (uses accessibility + colombo proxy) but departure assumption recorded
+    assert 0.0 <= breakdown.practical_fit <= 1.0
+    assert any("budget" in a.lower() for a in assumptions)
+    assert any("dates" in a.lower() or "season" in a.lower() for a in assumptions)
+    assert any("duration" in a.lower() or "stay" in a.lower() for a in assumptions)
+    assert any("departure" in a.lower() for a in assumptions)
+
+
+def test_scorer_score_range_and_total():
+    profile = PPEProfile(
+        trip_type="honeymoon", vibe="relaxed", group_size=2,
+        budget_per_person_per_day=120, budget_currency="USD", budget_tier="luxury",
+        start_date="2026-01-10", end_date="2026-01-15", duration_days=6,
+        departure_point="Colombo",
+    )
+    vp = _builder().build(profile)
+    scorer = _scorer()
+    for dest in _seed_destinations():
+        b = scorer.score(profile, vp, dest)
+        assert 0.0 <= b.tag_match <= 1.0
+        assert 0.0 <= b.budget_fit <= 1.0
+        assert 0.0 <= b.season_fit <= 1.0
+        assert 0.0 <= b.stay_fit <= 1.0
+        assert 0.0 <= b.practical_fit <= 1.0
+        assert 0.0 <= b.total <= 1.0
+
+
+def test_scorer_season_fit_changes_with_dates():
+    vp = _builder().build(PPEProfile(trip_type="friends", vibe="mixed", group_size=2))
+    arugam = _dest_by_id("arugam_bay")  # good in Aug, poor in Jan
+    jan = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, start_date="2026-01-10", end_date="2026-01-15")
+    aug = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, start_date="2026-08-10", end_date="2026-08-15")
+    scorer = _scorer()
+    jan_score = scorer.score(jan, vp, arugam)
+    aug_score = scorer.score(aug, vp, arugam)
+    assert aug_score.season_fit > jan_score.season_fit
+    assert aug_score.season_fit >= 0.8
+    assert jan_score.season_fit <= 0.4
+
+
+def test_scorer_tag_match_prefers_relevant_destination():
+    profile = PPEProfile(trip_type="honeymoon", vibe="relaxed", group_size=2)
+    vp = _builder().build(profile)
+    scorer = _scorer()
+    bentota = scorer.score(profile, vp, _dest_by_id("bentota"))  # romantic/wellness/beach
+    sigiriya = scorer.score(profile, vp, _dest_by_id("sigiriya"))  # culture/heritage heavy
+    assert bentota.tag_match > sigiriya.tag_match
+
+
+def test_scorer_penalties_reduce_total():
+    profile = PPEProfile(trip_type="honeymoon", vibe="relaxed", group_size=2, departure_point="Colombo")
+    vp = _builder().build(profile)
+    dest = _dest_by_id("ella")  # crowded, far
+    scorer = _scorer()
+    no_pen = scorer.score(profile, vp, dest, penalties={})
+    with_pen = scorer.score(profile, vp, dest, penalties={"crowded_for_relaxed_vibe": 0.10, "far_from_departure_point": 0.08})
+    assert with_pen.total < no_pen.total
+    assert with_pen.penalties["crowded_for_relaxed_vibe"] == 0.10
+
+
+# ---------------------------------------------------------------------------
+# Step 6: Shortlist / Explainer / Confidence tests
+# ---------------------------------------------------------------------------
+
+
+def _scored_candidates(profile: PPEProfile, destinations=None):
+    vp = _builder().build(profile)
+    scorer = _scorer()
+    dests = destinations or _seed_destinations()
+    candidates = []
+    for dest in dests:
+        breakdown = scorer.score(profile, vp, dest)
+        candidates.append(ScoredCandidate(destination=dest, breakdown=breakdown))
+    return vp, candidates
+
+
+def test_shortlist_size_rule_by_trip_length():
+    short_profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=2)
+    mid_profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=5)
+    long_profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=10)
+    sb = ShortlistBuilder(load_config(CONFIG_PATH))
+    vp, candidates = _scored_candidates(short_profile)
+    primary, reserve = sb.build(candidates, short_profile, vp)
+    assert len(primary) == 3
+    vp, candidates = _scored_candidates(mid_profile)
+    primary, _ = sb.build(candidates, mid_profile, vp)
+    assert len(primary) == 5
+    vp, candidates = _scored_candidates(long_profile)
+    primary, _ = sb.build(candidates, long_profile, vp)
+    assert len(primary) == 7
+
+
+def test_shortlist_diversity_avoids_all_same_region():
+    profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=5)
+    vp, candidates = _scored_candidates(profile)
+    primary, _ = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
+    regions = [item.region for item in primary]
+    # With 5 picks across varied candidates, should not all be same region
+    assert len(set(regions)) >= 2
+
+
+def test_shortlist_must_include_area_is_present():
+    profile = PPEProfile(
+        trip_type="family", vibe="relaxed", group_size=4, duration_days=5,
+        must_include_areas=["jaffna"],
+    )
+    vp, candidates = _scored_candidates(profile)
+    primary, _ = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
+    assert "jaffna" in [item.area_id for item in primary]
+
+
+def test_shortlist_interest_coverage_when_possible():
+    profile = PPEProfile(
+        trip_type="friends", vibe="mixed", group_size=2, duration_days=5,
+        member_top_interests={"alice": ["wildlife"], "bob": ["surf"]},
+    )
+    vp, candidates = _scored_candidates(profile)
+    sb = ShortlistBuilder(load_config(CONFIG_PATH))
+    primary, _ = sb.build(candidates, profile, vp)
+    # At least one wildlife-strong and one surf-strong area should appear
+    assert any(_dest_by_id(item.area_id).tags.get("wildlife", 0) >= 0.5 for item in primary)
+    assert any(_dest_by_id(item.area_id).tags.get("surf", 0) >= 0.5 for item in primary)
+    assert sb.last_interest_coverage
+
+
+def test_shortlist_close_scores_flagged():
+    # Build synthetic close-scored candidates
+    profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=5)
+    vp = _builder().build(profile)
+    dests = _seed_destinations()[:6]
+    candidates = []
+    for i, dest in enumerate(dests):
+        b = _scorer().score(profile, vp, dest)
+        # Force close scores
+        close = b.model_copy(update={"total": 0.70 + i * 0.005})
+        candidates.append(ScoredCandidate(destination=dest, breakdown=close))
+    sb = ShortlistBuilder(load_config(CONFIG_PATH))
+    sb.build(candidates, profile, vp)
+    assert sb.last_close_scores is True
+
+
+def test_shortlist_reserve_list_and_not_in_removed():
+    profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=5)
+    vp, candidates = _scored_candidates(profile)
+    primary, reserve = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
+    assert len(reserve) == 3
+    assert all(r.role == "reserve" for r in reserve)
+    primary_ids = {p.area_id for p in primary}
+    reserve_ids = {r.area_id for r in reserve}
+    assert primary_ids.isdisjoint(reserve_ids)
+    # reserve comes from scored candidates only (hard-filtered never scored/passed)
+    assert reserve_ids.issubset({c.destination.area_id for c in candidates})
+
+
+def test_explainer_reasons_exist_and_under_15_words():
+    profile = PPEProfile(trip_type="honeymoon", vibe="relaxed", group_size=2, departure_point="Colombo")
+    vp = _builder().build(profile)
+    dest = _dest_by_id("bentota")
+    breakdown = _scorer().score(profile, vp, dest)
+    item = ShortlistItem(
+        area_id=dest.area_id, name=dest.name, region=dest.region,
+        score=breakdown.total, rank=1, reasons_for=[], reasons_against=[],
+        breakdown=breakdown, evidence_score=dest.evidence_score, role="primary",
+    )
+    reasons_for, reasons_against = ShortlistExplainer().explain(item, vp, dest)
+    assert reasons_for
+    assert all(len(r.split()) <= 15 for r in reasons_for)
+    assert all(len(r.split()) <= 15 for r in reasons_against)
+    # Bentota is good fit for relaxed honeymoon; should mention at least one positive reason
+    assert any("match" in r.lower() or "fit" in r.lower() or "season" in r.lower() for r in reasons_for)
+
+
+def test_confidence_lower_with_defaults_higher_with_strong_inputs():
+    weak_profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1)  # missing many fields
+    strong_profile = PPEProfile(
+        trip_type="honeymoon", vibe="relaxed", group_size=2,
+        budget_per_person_per_day=120, budget_currency="USD", budget_tier="luxury",
+        start_date="2026-01-10", end_date="2026-01-15", duration_days=6,
+        departure_point="Colombo",
+        field_confidence={
+            "trip_type": 1.0, "vibe": 1.0, "budget_per_person_per_day": 1.0,
+            "start_date": 1.0, "end_date": 1.0, "duration_days": 1.0,
+            "group_size": 1.0, "departure_point": 1.0,
+        },
+    )
+    # build dummy items
+    vp, candidates = _scored_candidates(strong_profile)
+    sb = ShortlistBuilder(load_config(CONFIG_PATH))
+    primary, _ = sb.build(candidates, strong_profile, vp)
+    est = ConfidenceEstimator()
+    weak_conf, weak_expl = est.estimate(weak_profile, primary, ["a1", "a2", "a3", "a4"], close_scores=True)
+    strong_conf, strong_expl = est.estimate(strong_profile, primary, [], close_scores=False)
+    assert 0.0 <= weak_conf <= 1.0
+    assert 0.0 <= strong_conf <= 1.0
+    assert strong_conf > weak_conf
+    assert "Confidence" in weak_expl
+    assert "Confidence" in strong_expl
+
+
+# ---------------------------------------------------------------------------
+# Step 7: Mapper + baselines end-to-end tests
+# ---------------------------------------------------------------------------
+
+
+class _EmptyRepo:
+    def get_all(self):
+        return []
+
+    def get(self, area_id):
+        return None
+
+    def data_source_name(self):
+        return "seed"
+
+
+def _mapper(repo=None):
+    return VibeToDestinationMapper(config_path=CONFIG_PATH, repository=repo or SeedProfileRepository(config=load_config(CONFIG_PATH)))
+
+
+def test_mapper_end_to_end_honeymoon_relaxed():
+    profile = PPEProfile(trip_type="honeymoon", vibe="relaxed", group_size=2, budget_tier="luxury",
+                         budget_per_person_per_day=150, budget_currency="USD",
+                         start_date="2026-01-10", end_date="2026-01-15", duration_days=6,
+                         departure_point="Colombo")
+    result = _mapper().map_to_destinations(profile)
+    assert len(result.items) > 0
+    assert all(item.role == "primary" for item in result.items)
+    assert result.data_source == "seed"
+    assert 0.0 <= result.overall_confidence <= 1.0
+    # should not recommend hard-adventure-only mismatches as top result; top should be beach/relax friendly
+    top_tags = _dest_by_id(result.items[0].area_id).tags
+    assert top_tags.get("beach", 0) >= 0.5 or top_tags.get("romantic", 0) >= 0.5 or top_tags.get("wellness", 0) >= 0.5
+
+
+def test_mapper_end_to_end_friends_adventurous():
+    profile = PPEProfile(trip_type="friends", vibe="adventurous", group_size=4, budget_tier="mid",
+                         budget_per_person_per_day=50, budget_currency="USD",
+                         start_date="2026-08-01", end_date="2026-08-07", duration_days=7,
+                         departure_point="Colombo")
+    result = _mapper().map_to_destinations(profile)
+    ids = [i.area_id for i in result.items]
+    assert len(ids) == 5
+    # at least one strong adventure/surf/hiking area should appear
+    assert any(_dest_by_id(i).tags.get("hiking", 0) >= 0.5 or _dest_by_id(i).tags.get("surf", 0) >= 0.5 or _dest_by_id(i).tags.get("adventure_sports", 0) >= 0.4 for i in ids)
+
+
+def test_mapper_end_to_end_family_with_children_and_elderly():
+    profile = PPEProfile(trip_type="family", vibe="relaxed", group_size=4, has_children=True, has_elderly=True,
+                         budget_tier="mid", duration_days=3, departure_point="Colombo")
+    result = _mapper().map_to_destinations(profile)
+    assert len(result.items) == 3
+    # should avoid very inaccessible places in top picks where possible
+    assert all(_dest_by_id(i.area_id).accessibility_score >= 0.4 for i in result.items)
+
+
+def test_mapper_end_to_end_cultural_trip():
+    profile = PPEProfile(trip_type="cultural", vibe="cultural", group_size=2, budget_tier="budget",
+                         duration_days=5, departure_point="Colombo")
+    result = _mapper().map_to_destinations(profile)
+    ids = [i.area_id for i in result.items]
+    assert any(_dest_by_id(i).tags.get("culture_heritage", 0) >= 0.7 for i in ids)
+
+
+def test_mapper_end_to_end_pilgrimage():
+    profile = PPEProfile(trip_type="pilgrimage", vibe="relaxed", group_size=3, budget_tier="budget",
+                         duration_days=4, departure_point="Colombo")
+    result = _mapper().map_to_destinations(profile)
+    ids = [i.area_id for i in result.items]
+    assert any(_dest_by_id(i).tags.get("spiritual", 0) >= 0.7 for i in ids)
+
+
+def test_mapper_empty_repository_returns_empty_shortlist():
+    result = _mapper(repo=_EmptyRepo()).map_to_destinations(
+        PPEProfile(trip_type="solo", vibe="mixed", group_size=1)
+    )
+    assert result.items == []
+    assert result.reserve == []
+    assert any("No destination profiles" in a for a in result.assumptions)
+
+
+def test_mapper_invalid_input_handled_gracefully():
+    # map_to_destinations expects PPEProfile; bad type should be handled gracefully
+    result = _mapper().map_to_destinations(None)  # type: ignore[arg-type]
+    assert isinstance(result, DestinationShortlist)
+    assert result.items == []
+    assert result.overall_confidence == 0.0
+    assert any("failed gracefully" in a.lower() for a in result.assumptions)
+
+
+def test_mapper_explain_returns_readable_text():
+    profile = PPEProfile(trip_type="honeymoon", vibe="relaxed", group_size=2, duration_days=5, departure_point="Colombo")
+    mapper = _mapper()
+    result = mapper.map_to_destinations(profile)
+    text = mapper.explain(result)
+    assert "Primary areas:" in text
+    assert "Data source:" in text
+    assert result.items[0].name in text
+
+
+def test_mapper_must_include_hard_filtered_recorded_in_assumptions():
+    # arugam_bay is bad in Jan and far for short trip; force must include and short trip
+    profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=1,
+                         start_date="2026-01-10", end_date="2026-01-10",
+                         departure_point="Colombo", must_include_areas=["arugam_bay"])
+    result = _mapper().map_to_destinations(profile)
+    # arugam_bay should be filtered (far/season) and assumption recorded
+    removed_ids = {r["area_id"] for r in result.removed}
+    if "arugam_bay" in removed_ids:
+        assert any("arugam_bay" in a and "hard-filtered" in a.lower() for a in result.assumptions)
+
+
+def test_baselines_return_destination_shortlist():
+    profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2)
+    repo = SeedProfileRepository(config=load_config(CONFIG_PATH))
+    rule = RuleTableBaseline(repository=repo, config=load_config(CONFIG_PATH)).map_to_destinations(profile)
+    pop = PopularityBaseline(repository=repo, config=load_config(CONFIG_PATH)).map_to_destinations(profile)
+    assert isinstance(rule, DestinationShortlist)
+    assert isinstance(pop, DestinationShortlist)
+    assert len(rule.items) > 0
+    assert len(pop.items) > 0
+    assert pop.items[0].area_id == "sigiriya"
+    assert all(item.role == "primary" for item in rule.items)
 
