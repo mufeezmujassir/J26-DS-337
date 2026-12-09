@@ -333,13 +333,16 @@ def test_filter_budget_unknown_does_not_hard_filter():
 
 
 def test_filter_season_hard_filter_when_all_months_bad():
-    # Arugam Bay is poor in Jan (0.3) - use Jan-only trip
+    # Arugam Bay is poor in Jan (0.2) - use Jan-only trip. Threshold comes from config.
+    cfg = load_config(CONFIG_PATH)
+    cfg.setdefault("thresholds", {})["season_hard_filter"] = 0.35  # explicit for test
     profile = PPEProfile(
         trip_type="friends", vibe="mixed", group_size=2,
         start_date="2026-01-10", end_date="2026-01-15", duration_days=6,
     )
-    vp = _builder().build(profile)
-    kept, removed = _filter().apply_hard_filters(profile, vp, [_dest_by_id("arugam_bay"), _dest_by_id("mirissa")])
+    vp = VibeProfileBuilder(cfg).build(profile)
+    f = DestinationFilter(cfg)
+    kept, removed = f.apply_hard_filters(profile, vp, [_dest_by_id("arugam_bay"), _dest_by_id("mirissa")])
     assert "arugam_bay" in {r["area_id"] for r in removed}
     assert "mirissa" in {d.area_id for d in kept}
     reason = next(r["reason"] for r in removed if r["area_id"] == "arugam_bay")
@@ -347,10 +350,11 @@ def test_filter_season_hard_filter_when_all_months_bad():
 
 
 def test_filter_short_trip_distance_hard_filter():
-    # 2-day trip: half trip hours = 24h, round trip to Jaffna = 16h (ok?) wait compute
-    # duration 2 days => trip_hours=48, half=24, Jaffna round trip=16 -> not removed
-    # use 1 day: trip_hours=24, half=12, Jaffna round trip=16 -> removed
-    profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, duration_days=1)
+    # New rule: applies only when departure is Colombo-like (or assumed).
+    # 1 day from Colombo: usable=10h, max_travel=4h, Jaffna round trip=16h -> removed.
+    profile = PPEProfile(
+        trip_type="solo", vibe="mixed", group_size=1, duration_days=1, departure_point="Colombo"
+    )
     vp = _builder().build(profile)
     kept, removed = _filter().apply_hard_filters(profile, vp, [_dest_by_id("jaffna"), _dest_by_id("negombo")])
     assert "jaffna" in {r["area_id"] for r in removed}
@@ -417,12 +421,12 @@ def test_scorer_neutral_values_for_missing_inputs():
     assert breakdown.budget_fit == 0.5
     assert breakdown.season_fit == 0.5
     assert breakdown.stay_fit == 0.5
-    # practical_fit still computed (uses accessibility + colombo proxy) but departure assumption recorded
+    # practical_fit: missing/unknown departure => travel component is neutral (0.5)
     assert 0.0 <= breakdown.practical_fit <= 1.0
     assert any("budget" in a.lower() for a in assumptions)
     assert any("dates" in a.lower() or "season" in a.lower() for a in assumptions)
     assert any("duration" in a.lower() or "stay" in a.lower() for a in assumptions)
-    assert any("departure" in a.lower() for a in assumptions)
+    assert any("travel distance not considered" in a.lower() for a in assumptions)
 
 
 def test_scorer_score_range_and_total():
@@ -740,3 +744,159 @@ def test_baselines_return_destination_shortlist():
     assert pop.items[0].area_id == "sigiriya"
     assert all(item.role == "primary" for item in rule.items)
 
+
+# ---------------------------------------------------------------------------
+# Part 1 fixes: scorer/filter regressions (added by fix task)
+# ---------------------------------------------------------------------------
+
+
+def _make_dest(**overrides):
+    base = dict(
+        area_id="test", name="Test", district="Test", region="Test",
+        latitude=7.0, longitude=80.0, tags={"scenic": 0.5},
+        price_level=2, month_suitability=[0.5] * 12, crowd_level=2,
+        typical_stay_days_min=1, typical_stay_days_max=3,
+        accessibility_score=0.8, hours_from_colombo=2.0,
+        evidence_score=0.3, source="seed",
+    )
+    base.update(overrides)
+    return DestinationProfile(**base)
+
+
+def test_budget_fit_asymmetric_over_vs_under_target():
+    cfg = load_config(CONFIG_PATH)
+    scorer = DestinationScorer(cfg)
+    # mid target is 2.0 (config)
+    mid = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, budget_tier="mid", budget_per_person_per_day=50)
+    # price_level 4 is over target by 2.0 => full penalty 2/3
+    over = _make_dest(area_id="over", name="Over", price_level=4)
+    # price_level 1 is under target by 1.0 => reduced penalty (1/3)*0.3 = 0.1
+    under = _make_dest(area_id="under", name="Under", price_level=1)
+    on_target = _make_dest(area_id="on", name="On", price_level=2)
+
+    over_fit, _ = scorer._budget_fit(mid, over)
+    under_fit, _ = scorer._budget_fit(mid, under)
+    on_fit, _ = scorer._budget_fit(mid, on_target)
+
+    assert on_fit == 1.0
+    assert over_fit == pytest.approx(1.0 - (2.0 / 3.0), abs=1e-6)
+    assert under_fit == pytest.approx(1.0 - (1.0 / 3.0) * 0.3, abs=1e-6)
+    # Over-budget is penalized more than under-budget for same absolute distance.
+    assert over_fit < under_fit
+
+
+def test_budget_fit_luxury_target_is_3_5():
+    cfg = load_config(CONFIG_PATH)
+    scorer = DestinationScorer(cfg)
+    luxury = PPEProfile(trip_type="honeymoon", vibe="relaxed", group_size=2, budget_tier="luxury", budget_per_person_per_day=200)
+    dest_35 = _make_dest(area_id="l", name="L", price_level=4)
+    fit, _ = scorer._budget_fit(luxury, dest_35)
+    # distance from 3.5 to 4.0 is 0.5 over target => 1 - 0.5/3
+    assert fit == pytest.approx(1.0 - (0.5 / 3.0), abs=1e-6)
+
+
+def test_practical_fit_missing_departure_is_neutral_and_assumption_once():
+    cfg = load_config(CONFIG_PATH)
+    scorer = DestinationScorer(cfg)
+    vp = VibeProfileBuilder(cfg).build(PPEProfile(trip_type="solo", vibe="mixed", group_size=1))
+    profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1)  # no departure_point
+    # use two destinations with different distances; travel component must be neutral (0.5)
+    near = _dest_by_id("negombo")   # hours_from_colombo 0.5
+    far = _dest_by_id("jaffna")     # hours_from_colombo 8.0
+
+    near_breakdown, near_assumptions = scorer.score_with_assumptions(profile, vp, near)
+    far_breakdown, far_assumptions = scorer.score_with_assumptions(profile, vp, far)
+
+    # travel component is exactly 0.5, so practical fit depends only on accessibility
+    assert near_breakdown.practical_fit == pytest.approx(0.5 * near.accessibility_score + 0.5 * 0.5, abs=1e-6)
+    assert far_breakdown.practical_fit == pytest.approx(0.5 * far.accessibility_score + 0.5 * 0.5, abs=1e-6)
+    assert "travel distance not considered" in near_assumptions
+    assert "travel distance not considered" in far_assumptions
+
+    # mapper should emit it once
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    result = mapper.map_to_destinations(profile)
+    assert sum(1 for a in result.assumptions if a == "travel distance not considered") == 1
+
+
+def test_stay_fit_long_trip_discriminates_by_per_stop_duration():
+    cfg = load_config(CONFIG_PATH)
+    scorer = DestinationScorer(cfg)
+    profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=10)
+    # shortlist size for 10 days is 7 (config) => target per stop ~1.43 days
+    short_stay = _make_dest(area_id="short", name="Short", typical_stay_days_min=1, typical_stay_days_max=2)
+    long_stay = _make_dest(area_id="long", name="Long", typical_stay_days_min=5, typical_stay_days_max=7)
+    short_fit, _ = scorer._stay_fit(profile, short_stay)
+    long_fit, _ = scorer._stay_fit(profile, long_stay)
+    assert short_fit > long_fit
+    assert short_fit == 1.0  # 1.43 is within [1,2]
+
+
+def test_season_fit_day_weighted_across_month_boundary():
+    cfg = load_config(CONFIG_PATH)
+    scorer = DestinationScorer(cfg)
+    dest = _make_dest(
+        area_id="m", name="M",
+        month_suitability=[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    )
+    # Jan 28 to Feb 3 (2026): Jan has 4 days (28,29,30,31), Feb has 3 days (1,2,3)
+    profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, start_date="2026-01-28", end_date="2026-02-03", duration_days=7)
+    fit, assumption = scorer._season_fit(profile, dest)
+    # weighted = (0.0*4 + 1.0*3) / 7 = 3/7
+    assert fit == pytest.approx(3.0 / 7.0, abs=1e-6)
+    assert assumption is None
+
+
+def test_season_hard_filter_threshold_comes_from_config():
+    # With low threshold, borderline month should not be hard-filtered.
+    cfg = load_config(CONFIG_PATH)
+    cfg.setdefault("thresholds", {})["season_hard_filter"] = 0.1
+    f = DestinationFilter(cfg)
+    profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, start_date="2026-01-10", end_date="2026-01-15", duration_days=6)
+    vp = VibeProfileBuilder(cfg).build(profile)
+    kept, removed = f.apply_hard_filters(profile, vp, [_dest_by_id("arugam_bay")])
+    assert "arugam_bay" in {d.area_id for d in kept}
+    assert not any(r["area_id"] == "arugam_bay" for r in removed)
+
+    # With higher threshold, it becomes a hard filter.
+    cfg2 = load_config(CONFIG_PATH)
+    cfg2.setdefault("thresholds", {})["season_hard_filter"] = 0.35
+    f2 = DestinationFilter(cfg2)
+    kept2, removed2 = f2.apply_hard_filters(profile, vp, [_dest_by_id("arugam_bay")])
+    assert "arugam_bay" in {r["area_id"] for r in removed2}
+
+
+def test_short_trip_distance_rule_1_2_3_days_and_skips_when_departure_missing():
+    cfg = load_config(CONFIG_PATH)
+    vp = VibeProfileBuilder(cfg).build(PPEProfile(trip_type="solo", vibe="mixed", group_size=1))
+    near = _dest_by_id("negombo")  # 0.5h from Colombo
+    far = _dest_by_id("jaffna")    # 8.0h from Colombo
+
+    # 1-day from Colombo: usable=10, max_travel=4, far round trip=16 -> removed, near round trip=1 -> kept
+    p1 = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, duration_days=1, departure_point="Colombo")
+    kept, removed = DestinationFilter(cfg).apply_hard_filters(p1, vp, [near, far])
+    assert "jaffna" in {r["area_id"] for r in removed}
+    assert "negombo" in {d.area_id for d in kept}
+
+    # 2-day from Colombo: usable=20, max_travel=8, far round trip=16 -> removed
+    p2 = p1.model_copy(update={"duration_days": 2})
+    kept, removed = DestinationFilter(cfg).apply_hard_filters(p2, vp, [near, far])
+    assert "jaffna" in {r["area_id"] for r in removed}
+    assert "negombo" in {d.area_id for d in kept}
+
+    # 3-day from Colombo: usable=30, max_travel=12, far round trip=16 -> removed (still too far)
+    p3 = p1.model_copy(update={"duration_days": 3})
+    kept, removed = DestinationFilter(cfg).apply_hard_filters(p3, vp, [near, far])
+    assert "jaffna" in {r["area_id"] for r in removed}
+    assert "negombo" in {d.area_id for d in kept}
+
+    # 4-day: rule does not apply (< short_trip_days default 4 is false)
+    p4 = p1.model_copy(update={"duration_days": 4})
+    kept, removed = DestinationFilter(cfg).apply_hard_filters(p4, vp, [far])
+    assert "jaffna" in {d.area_id for d in kept}
+
+    # Missing departure: rule skipped, no per-area distance message
+    p_missing = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, duration_days=1)
+    kept, removed = DestinationFilter(cfg).apply_hard_filters(p_missing, vp, [far])
+    assert "jaffna" in {d.area_id for d in kept}
+    assert not any(r["area_id"] == "jaffna" for r in removed)

@@ -33,11 +33,6 @@ class VibeToDestinationMapper:
         repository: ProfileRepository | None = None,
     ) -> None:
         """Create a mapper.
-
-        Args:
-            config_path: Path to YAML config.
-            repository: Optional destination profile repository. When omitted,
-                a repository is selected from config.
         """
         self.config = load_config(config_path)
         configure_logging(self.config)
@@ -266,8 +261,8 @@ class VibeToDestinationMapper:
                 assumptions.append("No complete trip dates provided; season fit may be neutral.")
         if profile.duration_days is None:
             assumptions.append("No trip duration provided; stay fit will be neutral.")
-        if not profile.departure_point:
-            assumptions.append("No departure point provided; travel-time fit will be neutral.")
+        # Departure-distance assumption is emitted by the scorer as
+        # "travel distance not considered" (deduped once across areas).
         if not profile.field_confidence:
             assumptions.append("No field confidence scores provided; using neutral confidence assumptions.")
         return assumptions
@@ -303,12 +298,6 @@ class VibeToDestinationMapper:
 
     def explain(self, shortlist: DestinationShortlist) -> str:
         """Return a human-readable explanation of a shortlist.
-
-        Args:
-            shortlist: Mapper output.
-
-        Returns:
-            Multi-line explanation string.
         """
         lines: List[str] = []
         lines.append("Vibe-to-Destination shortlist (destination areas, not individual attractions):")

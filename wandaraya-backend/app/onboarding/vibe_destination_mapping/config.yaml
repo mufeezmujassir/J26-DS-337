@@ -86,12 +86,58 @@ scoring_weights:
   stay_fit: 0.05
   practical_fit: 0.10
 
+# Budget fit: target price levels per tier. Fit is asymmetric:
+# - over target (destination more expensive than tier target): full penalty
+# - under target (destination cheaper than tier target): reduced penalty
+budget_fit:
+  tier_targets:
+    budget: 1.0
+    mid: 2.0
+    luxury: 3.5
+  under_tier_penalty_factor: 0.3
+
+# Practical fit: travel-time component uses hours_from_colombo only for
+# Colombo-like departures, or when assume_colombo_arrival is true.
+practical_fit:
+  max_travel_hours: 10.0
+  assume_colombo_arrival: false
+
+# Stay fit: for long trips, compare area typical stay range with
+# duration_days divided by target shortlist size.
+stay_fit:
+  long_trip_days: 4
+
 thresholds:
   avoid_tag_strength: 0.5
-  min_month_suitability: 0.35
+  # Season hard filter: only applied when ALL trip months are below this value.
+  # Season fit remains a soft score component regardless of this threshold.
+  season_hard_filter: 0.2
   interest_boost_max: 0.15
   diversity_lambda: 0.7
   close_score_margin: 0.05
+
+filters:
+  # Soft-penalty magnitudes (used by filters.py)
+  high_crowd_level: 4
+  relaxed_crowd_penalty: 0.10
+  far_from_departure_penalty: 0.08
+  low_accessibility_elderly_penalty: 0.10
+  # Departure points treated as Colombo-equivalent for distance heuristics.
+  colombo_like_departure_points:
+    - colombo
+    - colombo airport
+    - cmb
+    - katunayake
+    - bandaranaike international airport
+    - negombo
+  # Distance soft-penalty hour thresholds (Colombo-like departures only)
+  far_departure_hours: 6.0
+  mid_departure_hours: 4.0
+  # Short-trip distance hard filter (B): applies only when duration_days <
+  # short_trip_days AND departure is Colombo-like (or assume_colombo_arrival).
+  short_trip_days: 4
+  usable_hours_per_day: 10
+  max_travel_share: 0.4
 
 shortlist_size:
   short_trip_days: 3

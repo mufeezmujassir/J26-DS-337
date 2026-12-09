@@ -10,18 +10,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .filters import DestinationFilter
 from .models import DestinationProfile, PPEProfile, ScoreBreakdown, VibeProfile
-from .utils import clamp, load_config, month_range
+from .utils import clamp, load_config, month_day_weights
 
 LOGGER = logging.getLogger(__name__)
-
-BUDGET_TIER_TO_PRICE = {
-    "budget": 1.0,
-    "mid": 2.0,
-    "luxury": 3.5,  # luxury travellers can fit 3-4; use 3.5 as target centre
-}
-
-MAX_PRICE_LEVEL = 4.0
-MAX_TRAVEL_HOURS = 10.0
 
 
 class DestinationScorer:
@@ -40,6 +31,41 @@ class DestinationScorer:
         self.weight_season_fit = float(weights.get("season_fit", 0.15))
         self.weight_stay_fit = float(weights.get("stay_fit", 0.05))
         self.weight_practical_fit = float(weights.get("practical_fit", 0.10))
+
+        budget_cfg = self.config.get("budget_fit", {})
+        self.budget_tier_targets: Dict[str, float] = {
+            str(k): float(v)
+            for k, v in (budget_cfg.get("tier_targets", {}) or {}).items()
+        }
+        # Defaults match config.yaml starting values.
+        self.budget_tier_targets.setdefault("budget", 1.0)
+        self.budget_tier_targets.setdefault("mid", 2.0)
+        self.budget_tier_targets.setdefault("luxury", 3.5)
+        self.under_tier_penalty_factor = float(budget_cfg.get("under_tier_penalty_factor", 0.3))
+
+        practical_cfg = self.config.get("practical_fit", {})
+        self.max_travel_hours = float(practical_cfg.get("max_travel_hours", 10.0))
+        self.assume_colombo_arrival = bool(practical_cfg.get("assume_colombo_arrival", False))
+
+        stay_cfg = self.config.get("stay_fit", {})
+        self.long_trip_days = int(stay_cfg.get("long_trip_days", 4))
+
+        filters_cfg = self.config.get("filters", {})
+        colombo_like = filters_cfg.get(
+            "colombo_like_departure_points",
+            [
+                "colombo",
+                "colombo airport",
+                "cmb",
+                "katunayake",
+                "bandaranaike international airport",
+                "negombo",
+            ],
+        )
+        self.colombo_like_departure_points = {
+            str(p).strip().lower() for p in colombo_like if str(p).strip()
+        }
+
         self._filter = DestinationFilter(self.config)
         self.last_assumptions: List[str] = []
 
@@ -51,7 +77,7 @@ class DestinationScorer:
         penalties: Optional[Dict[str, float]] = None,
     ) -> ScoreBreakdown:
         """Score a destination area."""
-        
+
         breakdown, _assumptions = self.score_with_assumptions(
             profile, vibe_profile, destination, penalties=penalties
         )
@@ -146,26 +172,39 @@ class DestinationScorer:
         if not tier or tier == "unknown":
             return 0.5, "Budget tier unknown; budget fit set to neutral (0.5)."
 
-        target = BUDGET_TIER_TO_PRICE.get(tier)
+        target = self.budget_tier_targets.get(str(tier))
         if target is None:
             return 0.5, f"Unrecognised budget tier '{tier}'; budget fit set to neutral (0.5)."
 
-        diff = abs(float(destination.price_level) - target)
-        # Max possible diff is 3 (price 1 vs target 4). Normalise by 3.
-        score = 1.0 - (diff / 3.0)
+        diff = float(destination.price_level) - float(target)
+        if diff > 0:
+            # Over budget target: full penalty.
+            penalty = diff / 3.0
+        else:
+            # Under budget target: softer penalty.
+            penalty = (abs(diff) / 3.0) * self.under_tier_penalty_factor
+
+        score = 1.0 - penalty
         return clamp(score, 0.0, 1.0), None
 
     def _season_fit(
         self, profile: PPEProfile, destination: DestinationProfile
     ) -> Tuple[float, Optional[str]]:
         """Compute season fit from month suitability over trip dates."""
-        months = month_range(profile.start_date, profile.end_date)
-        if not months:
+        weights = month_day_weights(profile.start_date, profile.end_date)
+        if not weights:
             return 0.5, "No trip dates provided; season fit set to neutral (0.5)."
-        scores = [float(destination.month_suitability[m - 1]) for m in months]
-        if not scores:
+
+        weighted_sum = 0.0
+        total_days = 0
+        for month, days in weights.items():
+            month_score = float(destination.month_suitability[month - 1])
+            weighted_sum += month_score * days
+            total_days += days
+
+        if total_days <= 0:
             return 0.5, "No trip dates provided; season fit set to neutral (0.5)."
-        return clamp(sum(scores) / len(scores), 0.0, 1.0), None
+        return clamp(weighted_sum / total_days, 0.0, 1.0), None
 
     def _stay_fit(
         self, profile: PPEProfile, destination: DestinationProfile
@@ -175,32 +214,72 @@ class DestinationScorer:
         if duration is None:
             return 0.5, "No trip duration provided; stay fit set to neutral (0.5)."
 
-        min_days = int(destination.typical_stay_days_min)
-        max_days = int(destination.typical_stay_days_max)
-        if min_days <= duration <= max_days:
+        target_days = float(duration)
+        if int(duration) > self.long_trip_days:
+            shortlist_size = self._target_shortlist_size_for_duration(int(duration))
+            shortlist_size = max(1, shortlist_size)
+            target_days = float(duration) / float(shortlist_size)
+
+        min_days = float(destination.typical_stay_days_min)
+        max_days = float(destination.typical_stay_days_max)
+        if min_days <= target_days <= max_days:
             return 1.0, None
 
-        if duration < min_days:
-            distance = min_days - duration
-            scale = max(1, min_days)
+        if target_days < min_days:
+            distance = min_days - target_days
+            scale = max(1.0, min_days)
         else:
-            distance = duration - max_days
-            scale = max(1, max_days)
+            distance = target_days - max_days
+            scale = max(1.0, max_days)
 
         score = 1.0 - (distance / (scale + 2.0))
         return clamp(score, 0.0, 1.0), None
+
+    def _target_shortlist_size_for_duration(self, duration_days: int) -> int:
+        """Return configured shortlist size used as long-trip stay divisor."""
+        shortlist_cfg = self.config.get("shortlist_size", {})
+        short_trip_days = int(shortlist_cfg.get("short_trip_days", 3))
+        long_trip_days = int(shortlist_cfg.get("long_trip_days", 7))
+        if duration_days < short_trip_days:
+            return int(shortlist_cfg.get("short_trip_size", 3))
+        if duration_days >= long_trip_days:
+            return int(shortlist_cfg.get("long_trip_size", 7))
+        return int(shortlist_cfg.get("medium_trip_size", 5))
+
+    def _is_colombo_like_departure(self, profile: PPEProfile) -> bool:
+        """Return True when departure is explicitly Colombo-like."""
+        departure = (profile.departure_point or "").strip().lower()
+        return bool(departure) and departure in self.colombo_like_departure_points
 
     def _practical_fit(
         self, profile: PPEProfile, destination: DestinationProfile
     ) -> Tuple[float, Optional[str]]:
         """Compute practical fit from accessibility and travel time."""
-        assumptions: List[str] = []
         accessibility = clamp(float(destination.accessibility_score), 0.0, 1.0)
 
-        # Travel score: closer is better. Use hours_from_colombo as general proxy.
-        travel_score = 1.0 - clamp(float(destination.hours_from_colombo) / MAX_TRAVEL_HOURS, 0.0, 1.0)
-        if not profile.departure_point:
-            assumptions.append("No departure point provided; travel-time fit used Colombo proxy.")
+        departure = (profile.departure_point or "").strip()
+        colombo_like = self._is_colombo_like_departure(profile)
+        assumption: Optional[str] = None
+
+        if colombo_like:
+            travel_score = 1.0 - clamp(
+                float(destination.hours_from_colombo) / max(self.max_travel_hours, 0.001),
+                0.0,
+                1.0,
+            )
+        elif self.assume_colombo_arrival:
+            travel_score = 1.0 - clamp(
+                float(destination.hours_from_colombo) / max(self.max_travel_hours, 0.001),
+                0.0,
+                1.0,
+            )
+            assumption = "Departure not Colombo-like; assumed Colombo arrival for travel-time estimate."
+        else:
+            # Missing or unknown departure: do not use Colombo proxy.
+            travel_score = 0.5
+            assumption = "travel distance not considered"
+            # Keep local variable referenced for clarity when departure exists but is unknown.
+            _ = departure
 
         # If elderly, accessibility matters more.
         if profile.has_elderly:
@@ -208,4 +287,4 @@ class DestinationScorer:
         else:
             score = 0.5 * accessibility + 0.5 * travel_score
 
-        return clamp(score, 0.0, 1.0), (" ".join(assumptions) if assumptions else None)
+        return clamp(score, 0.0, 1.0), assumption

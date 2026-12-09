@@ -7,7 +7,7 @@ but do not remove candidates. Every removal/penalty includes a reason.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .models import DestinationProfile, PPEProfile, VibeProfile
 from .utils import load_config, month_range
@@ -19,22 +19,6 @@ BUDGET_TIER_LEVEL = {
     "budget": 1,
     "mid": 2,
     "luxury": 3,
-}
-
-# Crowd levels considered "high" for relaxed-vibe soft penalty.
-HIGH_CROWD_LEVEL = 4
-RELAXED_CROWD_PENALTY = 0.10
-FAR_FROM_DEPARTURE_PENALTY = 0.08
-LOW_ACCESSIBILITY_ELDERLY_PENALTY = 0.10
-
-# Departure points treated as Colombo-equivalent for distance heuristics.
-COLOMBO_LIKE_DEPARTURE_POINTS = {
-    "colombo",
-    "colombo airport",
-    "cmb",
-    "katunayake",
-    "bandaranaike international airport",
-    "negombo",
 }
 
 
@@ -49,8 +33,46 @@ class DestinationFilter:
         """
         self.config = config or load_config()
         thresholds = self.config.get("thresholds", {})
+        filters_cfg = self.config.get("filters", {})
+        practical_cfg = self.config.get("practical_fit", {})
+
         self.avoid_tag_strength = float(thresholds.get("avoid_tag_strength", 0.5))
-        self.min_month_suitability = float(thresholds.get("min_month_suitability", 0.35))
+        # Season hard filter: only a hard filter when ALL trip months are below it.
+        self.season_hard_filter = float(thresholds.get("season_hard_filter", 0.2))
+
+        # Soft-penalty magnitudes.
+        self.high_crowd_level = int(filters_cfg.get("high_crowd_level", 4))
+        self.relaxed_crowd_penalty = float(filters_cfg.get("relaxed_crowd_penalty", 0.10))
+        self.far_from_departure_penalty = float(filters_cfg.get("far_from_departure_penalty", 0.08))
+        self.low_accessibility_elderly_penalty = float(
+            filters_cfg.get("low_accessibility_elderly_penalty", 0.10)
+        )
+
+        # Colombo-like departure points for distance heuristics.
+        colombo_like = filters_cfg.get(
+            "colombo_like_departure_points",
+            [
+                "colombo",
+                "colombo airport",
+                "cmb",
+                "katunayake",
+                "bandaranaike international airport",
+                "negombo",
+            ],
+        )
+        self.colombo_like_departure_points = {
+            str(p).strip().lower() for p in colombo_like if str(p).strip()
+        }
+        self.far_departure_hours = float(filters_cfg.get("far_departure_hours", 6.0))
+        self.mid_departure_hours = float(filters_cfg.get("mid_departure_hours", 4.0))
+
+        # Short-trip distance hard filter.
+        self.short_trip_days = int(filters_cfg.get("short_trip_days", 4))
+        self.usable_hours_per_day = float(filters_cfg.get("usable_hours_per_day", 10))
+        self.max_travel_share = float(filters_cfg.get("max_travel_share", 0.4))
+
+        # Shared flag with scorer: when true, treat unknown departure as Colombo arrival.
+        self.assume_colombo_arrival = bool(practical_cfg.get("assume_colombo_arrival", False))
 
     def apply_hard_filters(
         self,
@@ -59,15 +81,6 @@ class DestinationFilter:
         destinations: List[DestinationProfile],
     ) -> Tuple[List[DestinationProfile], List[Dict[str, str]]]:
         """Apply hard filters and return kept destinations and removals.
-
-        Args:
-            profile: PPE profile.
-            vibe_profile: Built vibe profile.
-            destinations: Candidate destination profiles.
-
-        Returns:
-            Tuple of (kept_destinations, removed_records). Each removed record
-            contains ``area_id`` and ``reason``.
         """
         kept: List[DestinationProfile] = []
         removed: List[Dict[str, str]] = []
@@ -88,6 +101,13 @@ class DestinationFilter:
             len(removed),
         )
         return kept, removed
+
+    def _is_colombo_like_departure(self, profile: PPEProfile) -> bool:
+        """Return True when departure can be treated as Colombo-like."""
+        departure = (profile.departure_point or "").strip().lower()
+        if not departure:
+            return self.assume_colombo_arrival
+        return departure in self.colombo_like_departure_points
 
     def _hard_filter_reasons(
         self,
@@ -115,7 +135,7 @@ class DestinationFilter:
         if budget_reason:
             reasons.append(budget_reason)
 
-        # 4. every trip month has suitability below min_month_suitability
+        # 4. every trip month has suitability below season_hard_filter threshold
         season_reason = self._season_hard_filter_reason(profile, destination)
         if season_reason:
             reasons.append(season_reason)
@@ -129,7 +149,7 @@ class DestinationFilter:
 
     def _budget_hard_filter_reason(
         self, profile: PPEProfile, destination: DestinationProfile
-    ) -> str | None:
+    ) -> Optional[str]:
         """Return budget hard-filter reason when destination is too expensive."""
         tier = profile.budget_tier
         if not tier or tier == "unknown":
@@ -147,35 +167,42 @@ class DestinationFilter:
 
     def _season_hard_filter_reason(
         self, profile: PPEProfile, destination: DestinationProfile
-    ) -> str | None:
-        """Return season hard-filter reason when all trip months are poor."""
+    ) -> Optional[str]:
+        """Return season hard-filter reason when all trip months are poor.
+        """
         months = month_range(profile.start_date, profile.end_date)
         if not months:
             return None
         scores = [float(destination.month_suitability[m - 1]) for m in months]
-        if scores and all(score < self.min_month_suitability for score in scores):
+        if scores and all(score < self.season_hard_filter for score in scores):
             months_str = ",".join(str(m) for m in months)
             max_score = max(scores)
             return (
                 f"All trip months [{months_str}] have suitability below "
-                f"{self.min_month_suitability:.2f} (max {max_score:.2f})"
+                f"{self.season_hard_filter:.2f} (max {max_score:.2f})"
             )
         return None
 
     def _short_trip_distance_reason(
         self, profile: PPEProfile, destination: DestinationProfile
-    ) -> str | None:
+    ) -> Optional[str]:
         """Return distance hard-filter reason for very short trips."""
         duration = profile.duration_days
-        if duration is None or duration >= 4:
+        if duration is None or duration >= self.short_trip_days:
             return None
-        trip_hours = float(duration) * 24.0
-        round_trip_hours = float(destination.hours_from_colombo) * 2.0
-        # Spec: "hours_from_colombo × 2 greater than half the trip hours for trips under 4 days"
-        if round_trip_hours > (trip_hours / 2.0):
+
+        # Only apply when departure is Colombo-like / assumed Colombo arrival.
+        if not self._is_colombo_like_departure(profile):
+            return None
+
+        usable_hours = float(duration) * self.usable_hours_per_day
+        round_trip_hours = 2.0 * float(destination.hours_from_colombo)
+        max_travel_hours = self.max_travel_share * usable_hours
+        if round_trip_hours > max_travel_hours:
             return (
-                f"Too far for short trip ({duration} days): round trip "
-                f"{round_trip_hours:.1f}h > half trip hours {trip_hours / 2.0:.1f}h"
+                f"Too far for short trip ({duration} days, usable={usable_hours:.1f}h): "
+                f"round trip {round_trip_hours:.1f}h > "
+                f"{self.max_travel_share:.0%} of usable hours ({max_travel_hours:.1f}h)"
             )
         return None
 
@@ -183,33 +210,24 @@ class DestinationFilter:
         self, profile: PPEProfile, destination: DestinationProfile
     ) -> Dict[str, float]:
         """Compute soft penalties for a destination.
-
-        Args:
-            profile: PPE profile.
-            destination: Destination profile.
-
-        Returns:
-            Dict of penalty_name -> penalty value (positive numbers). Empty dict
-            means no penalties.
         """
         penalties: Dict[str, float] = {}
 
         # Crowd penalty when vibe is relaxed.
-        if profile.vibe == "relaxed" and destination.crowd_level >= HIGH_CROWD_LEVEL:
-            penalties["crowded_for_relaxed_vibe"] = RELAXED_CROWD_PENALTY
+        if profile.vibe == "relaxed" and destination.crowd_level >= self.high_crowd_level:
+            penalties["crowded_for_relaxed_vibe"] = self.relaxed_crowd_penalty
 
-        # Far from departure point (only when we can interpret departure point).
-        departure = (profile.departure_point or "").strip().lower()
-        if departure and departure in COLOMBO_LIKE_DEPARTURE_POINTS:
-            # Use hours_from_colombo as a simple proxy.
-            if destination.hours_from_colombo >= 6.0:
-                penalties["far_from_departure_point"] = FAR_FROM_DEPARTURE_PENALTY
-            elif destination.hours_from_colombo >= 4.0:
-                penalties["far_from_departure_point"] = FAR_FROM_DEPARTURE_PENALTY / 2
+        # Far from departure point (only when departure is Colombo-like/assumed).
+        if self._is_colombo_like_departure(profile):
+            hours = float(destination.hours_from_colombo)
+            if hours >= self.far_departure_hours:
+                penalties["far_from_departure_point"] = self.far_from_departure_penalty
+            elif hours >= self.mid_departure_hours:
+                penalties["far_from_departure_point"] = self.far_from_departure_penalty / 2
 
         # Low accessibility when traveller has elderly members.
         if profile.has_elderly and destination.accessibility_score < 0.5:
-            penalties["low_accessibility_for_elderly"] = LOW_ACCESSIBILITY_ELDERLY_PENALTY
+            penalties["low_accessibility_for_elderly"] = self.low_accessibility_elderly_penalty
 
         if penalties:
             LOGGER.debug("Soft penalties for %s: %s", destination.area_id, penalties)

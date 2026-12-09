@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -123,26 +123,36 @@ def month_range(start: Optional[date], end: Optional[date]) -> List[int]:
     return months
 
 
+def month_day_weights(start: Optional[date], end: Optional[date]) -> Dict[int, int]:
+    """Return trip-day weights per month for a date range.
+    """
+    if start is None or end is None:
+        return {}
+    if end < start:
+        return {}
+
+    weights: Dict[int, int] = {}
+    current = start
+    # Guard against pathological ranges; cap at 366 days.
+    max_days = 366
+    counted = 0
+    while current <= end:
+        weights[current.month] = weights.get(current.month, 0) + 1
+        counted += 1
+        if counted >= max_days:
+            if current < end:
+                LOGGER.warning("month_day_weights capped at %s days for %s..%s", max_days, start, end)
+            break
+        current += timedelta(days=1)
+    return weights
+
+
 def budget_to_tier(
     amount: Optional[float],
     currency: Optional[str],
     config: Dict[str, Any],
 ) -> Tuple[Optional[str], Optional[str]]:
     """Convert a per-person-per-day budget to a tier.
-
-    Supported currencies are USD and LKR (converted using config exchange rate).
-    Unknown currencies are not guessed.
-
-    Args:
-        amount: Budget amount per person per day.
-        currency: Currency code (USD or LKR).
-        config: Loaded configuration containing budget thresholds.
-
-    Returns:
-        Tuple of (tier, assumption). `tier` is one of
-        `"budget"`, `"mid"`, `"luxury"`, `"unknown"` (unsupported
-        currency), or `None` (no amount). `assumption` is a human-readable
-        message when an assumption/default was applied, else `None`.
     """
     if amount is None:
         return None, None
@@ -185,15 +195,6 @@ def budget_to_tier(
 
 def cosine_similarity(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float:
     """Compute cosine similarity between two sparse tag vectors.
-
-    Missing keys are treated as 0. Returns 0.0 when either vector has zero norm.
-
-    Args:
-        vec_a: First vector (tag -> weight).
-        vec_b: Second vector (tag -> weight).
-
-    Returns:
-        Cosine similarity in the range 0..1 for non-negative vectors.
     """
     keys = set(vec_a) | set(vec_b)
     if not keys:
@@ -214,16 +215,6 @@ def cosine_similarity(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float
 
 def overlap_score(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float:
     """Compute weighted overlap between two non-negative tag vectors.
-
-    The score is the sum of `min(a, b)` over shared keys. It is useful as an
-    unnormalised overlap signal; callers normalise as needed.
-
-    Args:
-        vec_a: First vector (tag -> weight).
-        vec_b: Second vector (tag -> weight).
-
-    Returns:
-        Non-negative overlap value.
     """
     keys = set(vec_a) & set(vec_b)
     score = 0.0
@@ -234,12 +225,6 @@ def overlap_score(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float:
 
 def normalise_vector(values: Dict[str, float]) -> Dict[str, float]:
     """Normalise vector values to 0..1 by dividing by the maximum value.
-
-    Args:
-        values: Input vector.
-
-    Returns:
-        Normalised vector. Returns a zero vector when max is <= 0.
     """
     if not values:
         return {}
@@ -250,11 +235,7 @@ def normalise_vector(values: Dict[str, float]) -> Dict[str, float]:
 
 
 def configure_logging(config: Dict[str, Any]) -> None:
-    """Configure root logging from config when no handlers are present.
-
-    Args:
-        config: Loaded configuration dictionary.
-    """
+    """Configure root logging from config when no handlers are present."""
     logging_config = config.get("logging", {})
     level_name = str(logging_config.get("level", "INFO")).upper()
     level = getattr(logging, level_name, logging.INFO)
@@ -272,15 +253,7 @@ def configure_logging(config: Dict[str, Any]) -> None:
 
 
 def format_reason(text: str, max_words: int = 15) -> str:
-    """Normalise a reason string to a short, single-line sentence fragment.
-
-    Args:
-        text: Raw reason text.
-        max_words: Maximum number of words to keep.
-
-    Returns:
-        Cleaned reason string with at most `max_words` words.
-    """
+    """Normalise a reason string to a short, single-line sentence fragment."""
     cleaned = " ".join(str(text).strip().split())
     if not cleaned:
         return ""
