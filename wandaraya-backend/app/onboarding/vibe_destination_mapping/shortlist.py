@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from .models import DestinationProfile, PPEProfile, ScoreBreakdown, ShortlistItem, VibeProfile
-from .utils import cosine_similarity, load_config
+from .utils import cosine_similarity, load_config, target_shortlist_size
 
 LOGGER = logging.getLogger(__name__)
 
@@ -155,14 +155,7 @@ class ShortlistBuilder:
 
     def _target_size(self, profile: PPEProfile) -> int:
         """Determine primary shortlist size by trip length."""
-        days = profile.duration_days
-        if days is None:
-            return self.medium_trip_size
-        if days <= self.short_trip_days:
-            return self.short_trip_size
-        if days > self.long_trip_days:
-            return self.long_trip_size
-        return self.medium_trip_size
+        return target_shortlist_size(profile.duration_days, self.config)
 
     def _has_close_scores(self, ranked: List[ScoredCandidate], target_size: int) -> bool:
         """Return True when top candidates are very close in score."""

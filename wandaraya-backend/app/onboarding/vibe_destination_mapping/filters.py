@@ -10,7 +10,7 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from .models import DestinationProfile, PPEProfile, VibeProfile
-from .utils import load_config, month_range
+from .utils import is_colombo_like_departure, load_config, month_range
 
 LOGGER = logging.getLogger(__name__)
 
@@ -34,7 +34,6 @@ class DestinationFilter:
         self.config = config or load_config()
         thresholds = self.config.get("thresholds", {})
         filters_cfg = self.config.get("filters", {})
-        practical_cfg = self.config.get("practical_fit", {})
 
         self.avoid_tag_strength = float(thresholds.get("avoid_tag_strength", 0.5))
         # Season hard filter: only a hard filter when ALL trip months are below it.
@@ -48,31 +47,13 @@ class DestinationFilter:
             filters_cfg.get("low_accessibility_elderly_penalty", 0.10)
         )
 
-        # Colombo-like departure points for distance heuristics.
-        colombo_like = filters_cfg.get(
-            "colombo_like_departure_points",
-            [
-                "colombo",
-                "colombo airport",
-                "cmb",
-                "katunayake",
-                "bandaranaike international airport",
-                "negombo",
-            ],
-        )
-        self.colombo_like_departure_points = {
-            str(p).strip().lower() for p in colombo_like if str(p).strip()
-        }
         self.far_departure_hours = float(filters_cfg.get("far_departure_hours", 6.0))
         self.mid_departure_hours = float(filters_cfg.get("mid_departure_hours", 4.0))
 
         # Short-trip distance hard filter.
-        self.short_trip_days = int(filters_cfg.get("short_trip_days", 4))
+        self.short_trip_distance_days = int(filters_cfg.get("short_trip_distance_days", 4))
         self.usable_hours_per_day = float(filters_cfg.get("usable_hours_per_day", 10))
         self.max_travel_share = float(filters_cfg.get("max_travel_share", 0.4))
-
-        # Shared flag with scorer: when true, treat unknown departure as Colombo arrival.
-        self.assume_colombo_arrival = bool(practical_cfg.get("assume_colombo_arrival", False))
 
     def apply_hard_filters(
         self,
@@ -104,10 +85,7 @@ class DestinationFilter:
 
     def _is_colombo_like_departure(self, profile: PPEProfile) -> bool:
         """Return True when departure can be treated as Colombo-like."""
-        departure = (profile.departure_point or "").strip().lower()
-        if not departure:
-            return self.assume_colombo_arrival
-        return departure in self.colombo_like_departure_points
+        return is_colombo_like_departure(profile, self.config)
 
     def _hard_filter_reasons(
         self,
@@ -188,7 +166,7 @@ class DestinationFilter:
     ) -> Optional[str]:
         """Return distance hard-filter reason for very short trips."""
         duration = profile.duration_days
-        if duration is None or duration >= self.short_trip_days:
+        if duration is None or duration >= self.short_trip_distance_days:
             return None
 
         # Only apply when departure is Colombo-like / assumed Colombo arrival.

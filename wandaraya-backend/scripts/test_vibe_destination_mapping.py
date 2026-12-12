@@ -890,7 +890,7 @@ def test_short_trip_distance_rule_1_2_3_days_and_skips_when_departure_missing():
     assert "jaffna" in {r["area_id"] for r in removed}
     assert "negombo" in {d.area_id for d in kept}
 
-    # 4-day: rule does not apply (< short_trip_days default 4 is false)
+    # 4-day: rule does not apply (< short_trip_distance_days default 4 is false)
     p4 = p1.model_copy(update={"duration_days": 4})
     kept, removed = DestinationFilter(cfg).apply_hard_filters(p4, vp, [far])
     assert "jaffna" in {d.area_id for d in kept}
@@ -900,3 +900,124 @@ def test_short_trip_distance_rule_1_2_3_days_and_skips_when_departure_missing():
     kept, removed = DestinationFilter(cfg).apply_hard_filters(p_missing, vp, [far])
     assert "jaffna" in {d.area_id for d in kept}
     assert not any(r["area_id"] == "jaffna" for r in removed)
+
+# ---------------------------------------------------------------------------
+# Follow-up Part 1 fixes
+# ---------------------------------------------------------------------------
+
+
+def test_builder_and_scorer_share_target_shortlist_size():
+    from app.onboarding.vibe_destination_mapping.utils import target_shortlist_size
+
+    cfg = load_config(CONFIG_PATH)
+    builder = ShortlistBuilder(cfg)
+    scorer = DestinationScorer(cfg)
+
+    for days in [2, 3, 4, 7, 8, 10]:
+        profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, duration_days=days)
+        expected = target_shortlist_size(days, cfg)
+        assert builder._target_size(profile) == expected
+
+        # Scorer uses the same shared size for long-trip per-stop budgeting.
+        if days > int(cfg.get("stay_fit", {}).get("multi_stop_after_days", 4)):
+            per_stop = days / max(1, expected)
+            # Destination that exactly fits the per-stop target should score 1.0.
+            dest_match = _make_dest(
+                area_id=f"m{days}", name="M",
+                typical_stay_days_min=1, typical_stay_days_max=max(2, int(per_stop) + 1),
+            )
+            fit_match, _ = scorer._stay_fit(profile, dest_match)
+            assert fit_match == 1.0
+
+            # Destination that only fits the whole trip but not per-stop should score lower.
+            whole_trip_only = _make_dest(
+                area_id=f"w{days}", name="W",
+                typical_stay_days_min=days, typical_stay_days_max=days,
+            )
+            fit_whole, _ = scorer._stay_fit(profile, whole_trip_only)
+            assert fit_match > fit_whole
+
+
+def test_is_colombo_like_departure_helper_rules():
+    from app.onboarding.vibe_destination_mapping.utils import is_colombo_like_departure
+
+    cfg = load_config(CONFIG_PATH)
+    cfg.setdefault("practical_fit", {})["assume_colombo_arrival"] = False
+
+    missing = PPEProfile(trip_type="solo", vibe="mixed", group_size=1)
+    kandy = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, departure_point="Kandy")
+    colombo = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, departure_point="Colombo")
+
+    assert is_colombo_like_departure(missing, cfg) is False
+    assert is_colombo_like_departure(kandy, cfg) is False
+    assert is_colombo_like_departure(colombo, cfg) is True
+
+    cfg2 = load_config(CONFIG_PATH)
+    cfg2.setdefault("practical_fit", {})["assume_colombo_arrival"] = True
+    assert is_colombo_like_departure(missing, cfg2) is True
+    assert is_colombo_like_departure(kandy, cfg2) is True
+    assert is_colombo_like_departure(colombo, cfg2) is True
+
+
+def test_departure_helper_drives_scorer_and_filter_assumptions():
+    from app.onboarding.vibe_destination_mapping.utils import is_colombo_like_departure
+
+    near = _dest_by_id("negombo")
+    far = _dest_by_id("jaffna")
+
+    # assume_colombo_arrival false
+    cfg = load_config(CONFIG_PATH)
+    cfg.setdefault("practical_fit", {})["assume_colombo_arrival"] = False
+    scorer = DestinationScorer(cfg)
+    filt = DestinationFilter(cfg)
+    vp = VibeProfileBuilder(cfg).build(PPEProfile(trip_type="solo", vibe="mixed", group_size=1))
+
+    missing = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, duration_days=1)
+    kandy = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, duration_days=1, departure_point="Kandy")
+    colombo = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, duration_days=1, departure_point="Colombo")
+
+    # missing departure: scorer neutral travel, assumption recorded; short-trip rule skipped
+    b, a = scorer.score_with_assumptions(missing, vp, far)
+    assert b.practical_fit == pytest.approx(0.5 * far.accessibility_score + 0.5 * 0.5, abs=1e-6)
+    assert "travel distance not considered" in a
+    kept, removed = filt.apply_hard_filters(missing, vp, [far])
+    assert "jaffna" in {d.area_id for d in kept}
+
+    # Kandy (not Colombo-like): same as missing when assume flag false
+    b, a = scorer.score_with_assumptions(kandy, vp, far)
+    assert b.practical_fit == pytest.approx(0.5 * far.accessibility_score + 0.5 * 0.5, abs=1e-6)
+    assert "travel distance not considered" in a
+    kept, removed = filt.apply_hard_filters(kandy, vp, [far])
+    assert "jaffna" in {d.area_id for d in kept}
+
+    # Colombo: uses distance, no 'travel distance not considered'
+    b, a = scorer.score_with_assumptions(colombo, vp, far)
+    assert b.practical_fit != pytest.approx(0.5 * far.accessibility_score + 0.5 * 0.5, abs=1e-6)
+    assert not any("travel distance not considered" in x.lower() for x in a)
+    kept, removed = filt.apply_hard_filters(colombo, vp, [far])
+    assert "jaffna" in {r["area_id"] for r in removed}
+
+    # assume_colombo_arrival true
+    cfg2 = load_config(CONFIG_PATH)
+    cfg2.setdefault("practical_fit", {})["assume_colombo_arrival"] = True
+    scorer2 = DestinationScorer(cfg2)
+    filt2 = DestinationFilter(cfg2)
+
+    # missing departure: uses Colombo distance, records assumed-Colombo assumption
+    b, a = scorer2.score_with_assumptions(missing, vp, far)
+    assert not any(x == "travel distance not considered" for x in a)
+    assert any("assumed colombo arrival" in x.lower() for x in a)
+    kept, removed = filt2.apply_hard_filters(missing, vp, [far])
+    assert "jaffna" in {r["area_id"] for r in removed}
+
+    # Kandy: treated as Colombo because of flag, assumption recorded
+    b, a = scorer2.score_with_assumptions(kandy, vp, far)
+    assert any("assumed colombo arrival" in x.lower() for x in a)
+    kept, removed = filt2.apply_hard_filters(kandy, vp, [far])
+    assert "jaffna" in {r["area_id"] for r in removed}
+
+    # Colombo explicit: uses Colombo distance, no assumed-arrival assumption
+    b, a = scorer2.score_with_assumptions(colombo, vp, far)
+    assert not any("assumed colombo arrival" in x.lower() for x in a)
+    assert not any("travel distance not considered" in x.lower() for x in a)
+

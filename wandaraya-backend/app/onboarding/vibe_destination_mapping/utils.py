@@ -10,7 +10,10 @@ import logging
 import math
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .models import PPEProfile
 
 import yaml
 
@@ -261,3 +264,74 @@ def format_reason(text: str, max_words: int = 15) -> str:
     if len(words) > max_words:
         cleaned = " ".join(words[:max_words]).rstrip(".,;:") + "..."
     return cleaned
+
+
+def target_shortlist_size(duration_days: Optional[int], config: Dict[str, Any]) -> int:
+    """Return the target primary shortlist size for a trip duration.
+
+    This implements the shortlist sizing rule used by both ShortlistBuilder and
+    stay-fit scoring:
+      - days is None -> medium size
+      - days <= shortlist_size.short_trip_days -> short size
+      - days > shortlist_size.long_trip_days -> long size
+      - otherwise -> medium size
+
+    Args:
+        duration_days: Trip duration in days, or None when unknown.
+        config: Loaded configuration.
+
+    Returns:
+        Target primary shortlist size (integer >= 1).
+    """
+    shortlist_cfg = (config or {}).get("shortlist_size", {})
+    short_trip_days = int(shortlist_cfg.get("short_trip_days", 3))
+    short_trip_size = int(shortlist_cfg.get("short_trip_size", 3))
+    medium_trip_size = int(shortlist_cfg.get("medium_trip_size", 5))
+    long_trip_days = int(shortlist_cfg.get("long_trip_days", 7))
+    long_trip_size = int(shortlist_cfg.get("long_trip_size", 7))
+
+    if duration_days is None:
+        return medium_trip_size
+    days = int(duration_days)
+    if days <= short_trip_days:
+        return short_trip_size
+    if days > long_trip_days:
+        return long_trip_size
+    return medium_trip_size
+
+
+def is_colombo_like_departure(profile: "PPEProfile", config: Dict[str, Any]) -> bool:
+    """Return whether travel distance can be treated as Colombo-based.
+
+    Rules:
+    - departure explicitly in filters.colombo_like_departure_points -> True
+    - otherwise (missing or not Colombo-like) -> practical_fit.assume_colombo_arrival
+
+    Args:
+        profile: PPE profile containing departure_point.
+        config: Loaded configuration.
+
+    Returns:
+        True when Colombo-based travel distance should be used.
+    """
+    filters_cfg = (config or {}).get("filters", {})
+    practical_cfg = (config or {}).get("practical_fit", {})
+
+    colombo_like = filters_cfg.get(
+        "colombo_like_departure_points",
+        [
+            "colombo",
+            "colombo airport",
+            "cmb",
+            "katunayake",
+            "bandaranaike international airport",
+            "negombo",
+        ],
+    )
+    colombo_like_set = {str(p).strip().lower() for p in colombo_like if str(p).strip()}
+
+    departure = str(getattr(profile, "departure_point", "") or "").strip().lower()
+    if departure and departure in colombo_like_set:
+        return True
+
+    return bool(practical_cfg.get("assume_colombo_arrival", False))

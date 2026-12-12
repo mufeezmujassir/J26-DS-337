@@ -105,7 +105,7 @@ practical_fit:
 # Stay fit: for long trips, compare area typical stay range with
 # duration_days divided by target shortlist size.
 stay_fit:
-  long_trip_days: 4
+  multi_stop_after_days: 4
 
 thresholds:
   avoid_tag_strength: 0.5
@@ -134,8 +134,8 @@ filters:
   far_departure_hours: 6.0
   mid_departure_hours: 4.0
   # Short-trip distance hard filter (B): applies only when duration_days <
-  # short_trip_days AND departure is Colombo-like (or assume_colombo_arrival).
-  short_trip_days: 4
+  # short_trip_distance_days AND departure is Colombo-like (or assume_colombo_arrival).
+  short_trip_distance_days: 4
   usable_hours_per_day: 10
   max_travel_share: 0.4
 

@@ -10,7 +10,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .filters import DestinationFilter
 from .models import DestinationProfile, PPEProfile, ScoreBreakdown, VibeProfile
-from .utils import clamp, load_config, month_day_weights
+from .utils import (
+    clamp,
+    is_colombo_like_departure,
+    load_config,
+    month_day_weights,
+    target_shortlist_size,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -48,23 +54,7 @@ class DestinationScorer:
         self.assume_colombo_arrival = bool(practical_cfg.get("assume_colombo_arrival", False))
 
         stay_cfg = self.config.get("stay_fit", {})
-        self.long_trip_days = int(stay_cfg.get("long_trip_days", 4))
-
-        filters_cfg = self.config.get("filters", {})
-        colombo_like = filters_cfg.get(
-            "colombo_like_departure_points",
-            [
-                "colombo",
-                "colombo airport",
-                "cmb",
-                "katunayake",
-                "bandaranaike international airport",
-                "negombo",
-            ],
-        )
-        self.colombo_like_departure_points = {
-            str(p).strip().lower() for p in colombo_like if str(p).strip()
-        }
+        self.multi_stop_after_days = int(stay_cfg.get("multi_stop_after_days", 4))
 
         self._filter = DestinationFilter(self.config)
         self.last_assumptions: List[str] = []
@@ -209,15 +199,29 @@ class DestinationScorer:
     def _stay_fit(
         self, profile: PPEProfile, destination: DestinationProfile
     ) -> Tuple[float, Optional[str]]:
-        """Compute stay fit from trip duration vs typical stay range."""
+        """Compute stay fit from trip duration vs typical stay range.
+
+        For short/medium trips (duration_days <= stay_fit.multi_stop_after_days),
+        the destination's typical stay range is compared directly to duration_days.
+
+        For long trips (duration_days > stay_fit.multi_stop_after_days), the trip
+        is assumed to be split across roughly the shortlist-size number of stops;
+        this is a heuristic, not an itinerary. The destination is compared to the
+        per-stop budget:
+            target_days = duration_days / target_shortlist_size(duration_days, config)
+        This prevents long multi-stop itineraries from unfairly penalising areas
+        that are good 2-3 day stops.
+
+        The score is 1.0 when target_days is inside [min_days, max_days], and
+        decays linearly with distance outside that range.
+        """
         duration = profile.duration_days
         if duration is None:
             return 0.5, "No trip duration provided; stay fit set to neutral (0.5)."
 
         target_days = float(duration)
-        if int(duration) > self.long_trip_days:
-            shortlist_size = self._target_shortlist_size_for_duration(int(duration))
-            shortlist_size = max(1, shortlist_size)
+        if int(duration) > self.multi_stop_after_days:
+            shortlist_size = max(1, target_shortlist_size(int(duration), self.config))
             target_days = float(duration) / float(shortlist_size)
 
         min_days = float(destination.typical_stay_days_min)
@@ -235,51 +239,47 @@ class DestinationScorer:
         score = 1.0 - (distance / (scale + 2.0))
         return clamp(score, 0.0, 1.0), None
 
-    def _target_shortlist_size_for_duration(self, duration_days: int) -> int:
-        """Return configured shortlist size used as long-trip stay divisor."""
-        shortlist_cfg = self.config.get("shortlist_size", {})
-        short_trip_days = int(shortlist_cfg.get("short_trip_days", 3))
-        long_trip_days = int(shortlist_cfg.get("long_trip_days", 7))
-        if duration_days < short_trip_days:
-            return int(shortlist_cfg.get("short_trip_size", 3))
-        if duration_days >= long_trip_days:
-            return int(shortlist_cfg.get("long_trip_size", 7))
-        return int(shortlist_cfg.get("medium_trip_size", 5))
-
-    def _is_colombo_like_departure(self, profile: PPEProfile) -> bool:
-        """Return True when departure is explicitly Colombo-like."""
-        departure = (profile.departure_point or "").strip().lower()
-        return bool(departure) and departure in self.colombo_like_departure_points
-
     def _practical_fit(
         self, profile: PPEProfile, destination: DestinationProfile
     ) -> Tuple[float, Optional[str]]:
-        """Compute practical fit from accessibility and travel time."""
+        """Compute practical fit from accessibility and travel time.
+
+        Travel-time component:
+        - If departure is Colombo-like, use hours_from_colombo.
+        - If Colombo-based distance is used only because
+          practical_fit.assume_colombo_arrival is true, use hours_from_colombo
+          and record that assumption.
+        - Otherwise (missing/unknown departure and no assumption), travel
+          component is exactly 0.5 and "travel distance not considered" is
+          recorded.
+
+        Accessibility is always used. For elderly travellers, accessibility has
+        higher weight.
+        """
         accessibility = clamp(float(destination.accessibility_score), 0.0, 1.0)
 
-        departure = (profile.departure_point or "").strip()
-        colombo_like = self._is_colombo_like_departure(profile)
-        assumption: Optional[str] = None
+        use_colombo_distance = is_colombo_like_departure(profile, self.config)
+        # Explicit Colombo-like means the departure matches configured points
+        # even when assume_colombo_arrival is disabled (single source of truth).
+        cfg_no_assume = {
+            **self.config,
+            "practical_fit": {**(self.config.get("practical_fit") or {}), "assume_colombo_arrival": False},
+        }
+        departure_explicitly_colombo = is_colombo_like_departure(profile, cfg_no_assume)
 
-        if colombo_like:
+        assumption: Optional[str] = None
+        if use_colombo_distance:
             travel_score = 1.0 - clamp(
                 float(destination.hours_from_colombo) / max(self.max_travel_hours, 0.001),
                 0.0,
                 1.0,
             )
-        elif self.assume_colombo_arrival:
-            travel_score = 1.0 - clamp(
-                float(destination.hours_from_colombo) / max(self.max_travel_hours, 0.001),
-                0.0,
-                1.0,
-            )
-            assumption = "Departure not Colombo-like; assumed Colombo arrival for travel-time estimate."
+            if self.assume_colombo_arrival and not departure_explicitly_colombo:
+                assumption = "Departure not Colombo-like; assumed Colombo arrival for travel-time estimate."
         else:
             # Missing or unknown departure: do not use Colombo proxy.
             travel_score = 0.5
             assumption = "travel distance not considered"
-            # Keep local variable referenced for clarity when departure exists but is unknown.
-            _ = departure
 
         # If elderly, accessibility matters more.
         if profile.has_elderly:
