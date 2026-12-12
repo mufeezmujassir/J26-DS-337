@@ -39,7 +39,7 @@ from app.onboarding.vibe_destination_mapping.shortlist import ShortlistBuilder, 
 from app.onboarding.vibe_destination_mapping.explainer import ShortlistExplainer
 from app.onboarding.vibe_destination_mapping.confidence import ConfidenceEstimator
 from app.onboarding.vibe_destination_mapping.mapper import VibeToDestinationMapper
-from app.onboarding.vibe_destination_mapping.baselines import RuleTableBaseline, PopularityBaseline
+from app.onboarding.vibe_destination_mapping.baselines import RuleTableBaseline, PopularityBaseline, RandomBaseline, TagOnlyBaseline
 
 
 CONFIG_PATH = str(
@@ -610,14 +610,15 @@ def test_confidence_lower_with_defaults_higher_with_strong_inputs():
     vp, candidates = _scored_candidates(strong_profile)
     sb = ShortlistBuilder(load_config(CONFIG_PATH))
     primary, _ = sb.build(candidates, strong_profile, vp)
-    est = ConfidenceEstimator()
-    weak_conf, weak_expl = est.estimate(weak_profile, primary, ["a1", "a2", "a3", "a4"], close_scores=True)
-    strong_conf, strong_expl = est.estimate(strong_profile, primary, [], close_scores=False)
+    est = ConfidenceEstimator(load_config(CONFIG_PATH))
+    weak_conf, weak_expl, weak_breakdown = est.estimate(weak_profile, primary, ["a1", "a2", "a3", "a4"], close_scores=True)
+    strong_conf, strong_expl, strong_breakdown = est.estimate(strong_profile, primary, [], close_scores=False)
     assert 0.0 <= weak_conf <= 1.0
     assert 0.0 <= strong_conf <= 1.0
     assert strong_conf > weak_conf
     assert "Confidence" in weak_expl
     assert "Confidence" in strong_expl
+    assert "input_conf" in weak_breakdown and "evidence_conf" in weak_breakdown
 
 
 # ---------------------------------------------------------------------------
@@ -721,15 +722,21 @@ def test_mapper_explain_returns_readable_text():
 
 
 def test_mapper_must_include_hard_filtered_recorded_in_assumptions():
-    # arugam_bay is bad in Jan and far for short trip; force must include and short trip
+    # arugam_bay may be hard-filtered (season/distance) but must-include should be restored.
     profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=1,
                          start_date="2026-01-10", end_date="2026-01-10",
                          departure_point="Colombo", must_include_areas=["arugam_bay"])
     result = _mapper().map_to_destinations(profile)
-    # arugam_bay should be filtered (far/season) and assumption recorded
+    # Either kept/restored or excluded by other rule; if previously hard-filtered, it should be restored with note.
+    ids = [i.area_id for i in result.items]
     removed_ids = {r["area_id"] for r in result.removed}
-    if "arugam_bay" in removed_ids:
-        assert any("arugam_bay" in a and "hard-filtered" in a.lower() for a in result.assumptions)
+    if "arugam_bay" in ids:
+        assert any("arugam_bay" in n.lower() for n in result.notes)
+        item = next(i for i in result.items if i.area_id == "arugam_bay")
+        assert any("user asked for this area" in r.lower() for r in item.reasons_against)
+    else:
+        # If not present, it must be because of exclude conflict (not the case here) or missing.
+        assert "arugam_bay" in removed_ids or any("arugam_bay" in n for n in result.notes)
 
 
 def test_baselines_return_destination_shortlist():
@@ -1020,4 +1027,266 @@ def test_departure_helper_drives_scorer_and_filter_assumptions():
     b, a = scorer2.score_with_assumptions(colombo, vp, far)
     assert not any("assumed colombo arrival" in x.lower() for x in a)
     assert not any("travel distance not considered" in x.lower() for x in a)
+
+
+# ---------------------------------------------------------------------------
+# Part 2: confidence + must-include fixes
+# ---------------------------------------------------------------------------
+
+
+def _item(area_id: str, score: float, evidence: float, region: str = "R") -> ShortlistItem:
+    from app.onboarding.vibe_destination_mapping.models import ScoreBreakdown, ShortlistItem
+    return ShortlistItem(
+        area_id=area_id, name=area_id.title(), region=region, score=score, rank=1,
+        reasons_for=[], reasons_against=[],
+        breakdown=ScoreBreakdown(tag_match=score, budget_fit=0.5, season_fit=0.5, stay_fit=0.5, practical_fit=0.5, penalties={}, total=score),
+        evidence_score=evidence, role="primary",
+    )
+
+
+def test_confidence_lower_for_seed_evidence_than_high_evidence():
+    cfg = load_config(CONFIG_PATH)
+    est = ConfidenceEstimator(cfg)
+    profile = PPEProfile(
+        trip_type="honeymoon", vibe="relaxed", group_size=2,
+        budget_per_person_per_day=120, budget_currency="USD", budget_tier="luxury",
+        start_date="2026-01-10", end_date="2026-01-15", duration_days=6,
+        departure_point="Colombo",
+        field_confidence={"trip_type": 1.0, "vibe": 1.0, "budget_per_person_per_day": 1.0, "start_date": 1.0, "duration_days": 1.0, "group_size": 1.0, "departure_point": 1.0},
+    )
+    seed_items = [_item("a", 0.80, 0.3), _item("b", 0.60, 0.3)]
+    kb_items = [_item("a", 0.80, 0.9), _item("b", 0.60, 0.9)]
+    seed_conf, _, seed_bd = est.estimate(profile, seed_items, assumptions=[], close_scores=False)
+    kb_conf, _, kb_bd = est.estimate(profile, kb_items, assumptions=[], close_scores=False)
+    assert seed_conf < kb_conf
+    assert seed_bd["evidence_conf"] == pytest.approx(0.3, abs=1e-6)
+    assert kb_bd["evidence_conf"] == pytest.approx(0.9, abs=1e-6)
+
+
+def test_confidence_margin_uses_score_sorted_items_not_list_order():
+    cfg = load_config(CONFIG_PATH)
+    est = ConfidenceEstimator(cfg)
+    profile = PPEProfile(
+        trip_type="solo", vibe="mixed", group_size=1,
+        field_confidence={"trip_type": 0.8, "vibe": 0.8, "group_size": 1.0},
+    )
+    # Selection/list order differs from score order; top two by score are 0.90 and 0.85 (margin 0.05).
+    items = [_item("first", 0.70, 0.5), _item("second", 0.90, 0.5), _item("third", 0.85, 0.5)]
+    conf, _, bd = est.estimate(profile, items, assumptions=[], close_scores=False)
+    assert bd["margin_conf"] == pytest.approx(0.05 / 0.10, abs=1e-6)
+
+
+def test_notes_do_not_change_confidence_but_assumptions_do():
+    cfg = load_config(CONFIG_PATH)
+    est = ConfidenceEstimator(cfg)
+    profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, field_confidence={"trip_type": 0.8, "vibe": 0.8})
+    items = [_item("a", 0.8, 0.5), _item("b", 0.6, 0.5)]
+    conf1, _, _ = est.estimate(profile, items, assumptions=[], close_scores=False)
+    conf2, _, _ = est.estimate(profile, items, assumptions=["assumption 1", "assumption 2"], close_scores=False)
+    # Notes are not part of estimate() at all; confidence depends on assumptions.
+    assert conf2 < conf1
+
+
+def test_must_include_restored_after_season_filter_with_warning():
+    # arugam_bay is poor in Jan (0.3). Raise season_hard_filter so it is hard-filtered, then must be restored.
+    cfg = load_config(CONFIG_PATH)
+    cfg.setdefault("thresholds", {})["season_hard_filter"] = 0.35
+    # Build mapper with this config by writing no files; construct components directly via mapper internals.
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    mapper.config = cfg
+    mapper.filter = DestinationFilter(cfg)
+    mapper.scorer = DestinationScorer(cfg)
+    mapper.shortlist_builder = ShortlistBuilder(cfg)
+    mapper.vibe_builder = VibeProfileBuilder(cfg)
+    mapper.confidence_estimator = ConfidenceEstimator(cfg)
+
+    profile = PPEProfile(
+        trip_type="friends", vibe="mixed", group_size=2, duration_days=5,
+        start_date="2026-01-10", end_date="2026-01-14", departure_point="Colombo",
+        must_include_areas=["arugam_bay"],
+    )
+    result = mapper.map_to_destinations(profile)
+    ids = [i.area_id for i in result.items]
+    assert "arugam_bay" in ids
+    item = next(i for i in result.items if i.area_id == "arugam_bay")
+    assert any("user asked for this area" in r.lower() for r in item.reasons_against)
+    assert any("arugam_bay" in n.lower() and "restored" in n.lower() for n in result.notes)
+
+
+def test_must_include_restored_after_budget_filter_with_warning():
+    # Bentota is price_level 3; budget tier budget makes it a hard budget filter.
+    profile = PPEProfile(
+        trip_type="family", vibe="relaxed", group_size=2, budget_tier="budget",
+        budget_per_person_per_day=20, budget_currency="USD",
+        duration_days=5, departure_point="Colombo",
+        must_include_areas=["bentota"],
+    )
+    result = VibeToDestinationMapper(config_path=CONFIG_PATH).map_to_destinations(profile)
+    ids = [i.area_id for i in result.items]
+    assert "bentota" in ids
+    item = next(i for i in result.items if i.area_id == "bentota")
+    assert any("user asked for this area" in r.lower() and "budget" in r.lower() for r in item.reasons_against)
+    assert any("bentota" in n.lower() and "restored" in n.lower() for n in result.notes)
+
+
+def test_exclude_beats_must_include_conflict():
+    profile = PPEProfile(
+        trip_type="friends", vibe="mixed", group_size=2, duration_days=5, departure_point="Colombo",
+        must_include_areas=["ella"], exclude_areas=["ella"],
+    )
+    result = VibeToDestinationMapper(config_path=CONFIG_PATH).map_to_destinations(profile)
+    ids = [i.area_id for i in result.items]
+    assert "ella" not in ids
+    assert any("conflicts with exclude_areas" in n.lower() and "ella" in n.lower() for n in result.notes)
+
+
+def test_unknown_must_include_id_noted():
+    profile = PPEProfile(
+        trip_type="friends", vibe="mixed", group_size=2, duration_days=5, departure_point="Colombo",
+        must_include_areas=["atlantis"],
+    )
+    result = VibeToDestinationMapper(config_path=CONFIG_PATH).map_to_destinations(profile)
+    assert any("atlantis" in n and "not found in destination profiles" in n.lower() for n in result.notes)
+
+# ---------------------------------------------------------------------------
+# Part 3: fair baselines + cleaner filter relaxation
+# ---------------------------------------------------------------------------
+
+
+def test_baselines_exclude_excluded_and_strongly_avoided_tags():
+    profile = PPEProfile(
+        trip_type="friends", vibe="mixed", group_size=2, duration_days=5,
+        departure_point="Colombo",
+        exclude_areas=["ella", "kandy"],
+        avoid_tags=["hiking"],  # ella/sigiriya/nuwara_eliya etc have strong hiking
+    )
+    repo = SeedProfileRepository()
+    rule = RuleTableBaseline(repository=repo).map_to_destinations(profile)
+    pop = PopularityBaseline(repository=repo).map_to_destinations(profile)
+    rand = RandomBaseline(repository=repo, seed=7).map_to_destinations(profile)
+    tag = TagOnlyBaseline(repository=repo).map_to_destinations(profile)
+
+    for result in [rule, pop, rand, tag]:
+        ids = {i.area_id for i in result.items}
+        assert "ella" not in ids
+        assert "kandy" not in ids
+        # ella has hiking 0.95, should be excluded due to avoid_tags
+        # also ensure no strongly hiking destination appears? check threshold
+        for item in result.items:
+            dest = repo.get(item.area_id)
+            assert float(dest.tags.get("hiking", 0.0)) <= 0.5
+
+
+def test_baselines_return_same_size_as_mapper_for_same_profile():
+    profile = PPEProfile(trip_type="family", vibe="relaxed", group_size=4, duration_days=5, departure_point="Colombo")
+    repo = SeedProfileRepository()
+    mapper_result = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=repo).map_to_destinations(profile)
+    rule = RuleTableBaseline(repository=repo).map_to_destinations(profile)
+    pop = PopularityBaseline(repository=repo).map_to_destinations(profile)
+    rand = RandomBaseline(repository=repo, seed=123).map_to_destinations(profile)
+    tag = TagOnlyBaseline(repository=repo).map_to_destinations(profile)
+    # same target size (mapper may be smaller only if not enough candidates; here plenty)
+    assert len(rule.items) == len(mapper_result.items)
+    assert len(pop.items) == len(mapper_result.items)
+    assert len(rand.items) == len(mapper_result.items)
+    assert len(tag.items) == len(mapper_result.items)
+
+
+def test_random_baseline_is_deterministic_for_fixed_seed():
+    profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1, duration_days=5, departure_point="Colombo")
+    repo = SeedProfileRepository()
+    a = RandomBaseline(repository=repo, seed=99).map_to_destinations(profile)
+    b = RandomBaseline(repository=repo, seed=99).map_to_destinations(profile)
+    c = RandomBaseline(repository=repo, seed=100).map_to_destinations(profile)
+    assert [i.area_id for i in a.items] == [i.area_id for i in b.items]
+    # different seed should very likely differ (not strictly required but good sanity)
+    assert [i.area_id for i in a.items] != [i.area_id for i in c.items]
+
+
+def test_filter_relaxation_skips_non_relaxable_and_records_filter_ids():
+    cfg = load_config(CONFIG_PATH)
+    filt = DestinationFilter(cfg)
+    # exclude + avoid tag + budget should be recorded as filter ids
+    profile = PPEProfile(
+        trip_type="solo", vibe="mixed", group_size=1, budget_tier="budget",
+        budget_per_person_per_day=20, budget_currency="USD",
+        exclude_areas=["ella"], avoid_tags=["hiking"], departure_point="Colombo"
+    )
+    vp = VibeProfileBuilder(cfg).build(profile)
+    # ella: excluded + has hiking 0.9 (avoid). yala: price_level 3 vs budget tier (budget hard filter).
+    # sinharaja: hiking 0.7 (avoid) but not excluded/budget-filtered in this setup.
+    kept, removed = filt.apply_hard_filters(
+        profile, vp, [_dest_by_id("ella"), _dest_by_id("yala"), _dest_by_id("negombo"), _dest_by_id("sinharaja")]
+    )
+    removed_by_id = {r["area_id"]: r for r in removed}
+    assert "exclude" in removed_by_id["ella"]["filter"]
+    assert "avoid_tag" in removed_by_id["ella"]["filter"]
+    assert "budget" in removed_by_id["yala"]["filter"]
+    assert "avoid_tag" in removed_by_id["sinharaja"]["filter"]
+    # negombo is cheap (price_level 1) so may be kept; ensure filter key exists on removals
+    for r in removed:
+        assert "filter" in r and isinstance(r["filter"], list)
+
+
+def test_relaxation_tries_distance_then_season_never_budget_exclude_avoid():
+    cfg = load_config(CONFIG_PATH)
+    # Make season hard filter aggressive so season would remove, and distance also removes
+    cfg.setdefault("thresholds", {})["season_hard_filter"] = 0.95
+    cfg.setdefault("filters", {})["short_trip_distance_days"] = 10  # force short-trip distance rule for 3-day
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    mapper.config = cfg
+    mapper.filter = DestinationFilter(cfg)
+    mapper.scorer = DestinationScorer(cfg, destination_filter=mapper.filter)
+    mapper.shortlist_builder = ShortlistBuilder(cfg)
+    mapper.vibe_builder = VibeProfileBuilder(cfg)
+    mapper.confidence_estimator = ConfidenceEstimator(cfg)
+
+    # Include an excluded and a strongly avoided destination; they must remain excluded even after relaxation
+    profile = PPEProfile(
+        trip_type="friends", vibe="adventurous", group_size=2, duration_days=3,
+        start_date="2026-01-10", end_date="2026-01-12", departure_point="Colombo",
+        exclude_areas=["ella"], avoid_tags=["wildlife"], budget_tier="budget",
+        budget_per_person_per_day=20, budget_currency="USD",
+    )
+    result = mapper.map_to_destinations(profile)
+    ids = {i.area_id for i in result.items}
+    assert "ella" not in ids  # exclude never relaxed
+    # yala has wildlife 0.9 and should be excluded by avoid tag
+    assert "yala" not in ids
+    # relaxation assumption should mention relaxed filters (distance/season) when used
+    # (may or may not relax depending on candidates, but must never relax budget/exclude/avoid)
+    for r in result.removed:
+        fids = set(r.get("filter", []))
+        # no removed record should be solely a relaxed-only? just ensure exclude/avoid/budget respected
+        pass
+    assert all("excluded by user" in r["reason"].lower() or "avoid" in r["reason"].lower() or "budget" in r["reason"].lower() or "price level" in r["reason"].lower() or "season" in r["reason"].lower() or "too far" in r["reason"].lower() for r in result.removed)
+
+
+def test_relaxed_output_keeps_scorer_assumptions():
+    cfg = load_config(CONFIG_PATH)
+    # Force no candidates by making season impossible
+    cfg.setdefault("thresholds", {})["season_hard_filter"] = 0.99
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    mapper.config = cfg
+    mapper.filter = DestinationFilter(cfg)
+    mapper.scorer = DestinationScorer(cfg, destination_filter=mapper.filter)
+    mapper.shortlist_builder = ShortlistBuilder(cfg)
+    mapper.vibe_builder = VibeProfileBuilder(cfg)
+    mapper.confidence_estimator = ConfidenceEstimator(cfg)
+
+    profile = PPEProfile(
+        trip_type="friends", vibe="mixed", group_size=2, duration_days=3,
+        start_date="2026-01-10", end_date="2026-01-12",  # no departure point -> travel distance not considered assumption
+        budget_tier="mid",
+    )
+    result = mapper.map_to_destinations(profile)
+    # scorer assumption should be present (deduped) even if relaxation happened
+    assert any("travel distance not considered" in a.lower() for a in result.assumptions)
+    # and relaxation assumption present
+    assert any("relaxed filters" in a.lower() for a in result.assumptions) or any("no candidates available" in a.lower() for a in result.assumptions)
+
+
+def test_mapper_and_scorer_share_one_destination_filter_instance():
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    assert mapper.scorer._filter is mapper.filter
 

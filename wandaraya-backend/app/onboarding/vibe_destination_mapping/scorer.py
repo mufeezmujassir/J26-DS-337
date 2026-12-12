@@ -24,11 +24,16 @@ LOGGER = logging.getLogger(__name__)
 class DestinationScorer:
     """Score destinations against a vibe profile."""
 
-    def __init__(self, config: Dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        config: Dict[str, Any] | None = None,
+        destination_filter: DestinationFilter | None = None,
+    ) -> None:
         """Create a scorer.
 
         Args:
             config: Optional loaded configuration.
+            destination_filter: Optional shared DestinationFilter instance.
         """
         self.config = config or load_config()
         weights = self.config.get("scoring_weights", {})
@@ -56,7 +61,7 @@ class DestinationScorer:
         stay_cfg = self.config.get("stay_fit", {})
         self.multi_stop_after_days = int(stay_cfg.get("multi_stop_after_days", 4))
 
-        self._filter = DestinationFilter(self.config)
+        self._filter = destination_filter or DestinationFilter(self.config)
         self.last_assumptions: List[str] = []
 
     def score(

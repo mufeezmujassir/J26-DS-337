@@ -2,14 +2,19 @@
 
 These baselines are intentionally simple and are used only for evaluation.
 They are not the production mapping logic.
+
+NOTE: RULE_TABLE is author-written and is a baseline, not ground truth.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Dict, List, Tuple
+import random
+from typing import Dict, List, Optional, Tuple
 
+from .filters import DestinationFilter
 from .models import (
+    DestinationProfile,
     DestinationShortlist,
     PPEProfile,
     ScoreBreakdown,
@@ -17,10 +22,13 @@ from .models import (
     VibeProfile,
 )
 from .repository import ProfileRepository, get_repository
-from .utils import load_config
+from .shortlist import ShortlistBuilder
+from .utils import cosine_similarity, load_config
+from .vibe_profile import VibeProfileBuilder
 
 LOGGER = logging.getLogger(__name__)
 
+# Author-written baseline mapping (not ground truth).
 RULE_TABLE: Dict[Tuple[str, str], List[str]] = {
     ("honeymoon", "relaxed"): ["bentota", "tangalle", "mirissa", "nuwara_eliya", "pasikudah"],
     ("honeymoon", "active"): ["ella", "mirissa", "kandy", "sigiriya", "trincomalee"],
@@ -71,88 +79,219 @@ def _make_breakdown(score: float) -> ScoreBreakdown:
     )
 
 
-class RuleTableBaseline:
-    """Fixed rule-table baseline: (trip_type, vibe) -> area list."""
+class BaseBaseline:
+    """Common baseline interface."""
+
+    name: str = "baseline"
+
+    def map_to_destinations(self, profile: PPEProfile) -> DestinationShortlist:  # pragma: no cover - interface
+        raise NotImplementedError
+
+
+class _ConstraintAwareBaseline(BaseBaseline):
+    """Shared helpers for baselines that respect explicit user constraints."""
 
     def __init__(self, repository: ProfileRepository | None = None, config: Dict | None = None) -> None:
-        """Create baseline.
-
-        Args:
-            repository: Destination repository.
-            config: Optional config.
-        """
         self.config = config or load_config()
         self.repository = repository or get_repository(self.config)
+        self.filter = DestinationFilter(self.config)
+        self.vibe_builder = VibeProfileBuilder(self.config)
+        self.shortlist_builder = ShortlistBuilder(self.config)
+
+    def _allowed_destinations(self, profile: PPEProfile) -> Tuple[List[DestinationProfile], List[Dict[str, object]], VibeProfile]:
+        """Return destinations allowed by explicit constraints (exclude/avoid only)."""
+        vibe_profile = self.vibe_builder.build(profile)
+        all_destinations = self.repository.get_all()
+        kept, removed = self.filter.apply_explicit_constraints(profile, vibe_profile, all_destinations)
+        return kept, removed, vibe_profile
+
+    def _target_size(self, profile: PPEProfile) -> int:
+        return self.shortlist_builder.target_size(profile)
+
+    def _build_shortlist(
+        self,
+        profile: PPEProfile,
+        ordered_ids: List[str],
+        label: str,
+    ) -> DestinationShortlist:
+        """Build baseline shortlist from ordered area IDs with constraint filtering."""
+        allowed, removed, _vibe_profile = self._allowed_destinations(profile)
+        allowed_ids = [d.area_id for d in allowed]
+        allowed_set = set(allowed_ids)
+
+        # Keep requested order, but only allowed IDs.
+        selected_ids: List[str] = [aid for aid in ordered_ids if aid in allowed_set]
+
+        assumptions = [f"Baseline output ({label}); not personalized scoring."]
+        # Fill from remaining areas in list order when fixed list runs out after filtering.
+        if len(selected_ids) < self._target_size(profile):
+            for aid in allowed_ids:
+                if aid not in selected_ids:
+                    selected_ids.append(aid)
+                if len(selected_ids) >= self._target_size(profile):
+                    break
+            if len(selected_ids) < len([aid for aid in ordered_ids if aid in allowed_set]) or len(ordered_ids) > 0:
+                # Note when fill was needed (including when filtered items removed candidates).
+                if any(aid not in allowed_set for aid in ordered_ids) or len([aid for aid in ordered_ids if aid in allowed_set]) < self._target_size(profile):
+                    assumptions.append(
+                        f"Baseline {label} filled remaining slots from allowed areas in repository order after constraint filtering."
+                    )
+
+        target = self._target_size(profile)
+        selected_ids = selected_ids[:target]
+
+        items: List[ShortlistItem] = []
+        score = 1.0
+        for rank, area_id in enumerate(selected_ids, start=1):
+            dest = self.repository.get(area_id)
+            if dest is None or dest.area_id not in allowed_set:
+                continue
+            items.append(
+                ShortlistItem(
+                    area_id=dest.area_id,
+                    name=dest.name,
+                    region=dest.region,
+                    score=round(score, 4),
+                    rank=rank,
+                    reasons_for=[f"Baseline suggestion ({label})"],
+                    reasons_against=[],
+                    breakdown=_make_breakdown(score),
+                    evidence_score=dest.evidence_score,
+                    role="primary",
+                )
+            )
+            score -= 0.05
+
+        return DestinationShortlist(
+            items=items,
+            reserve=[],
+            vibe_profile=VibeProfile(weights={}, hard_avoid=[], sources={"baseline": label}),
+            assumptions=assumptions,
+            removed=removed,
+            overall_confidence=0.2,
+            data_source=self.repository.data_source_name(),
+        )
+
+
+class RuleTableBaseline(_ConstraintAwareBaseline):
+    """Fixed rule-table baseline: (trip_type, vibe) -> area list."""
+
+    name = "rule_table"
 
     def map_to_destinations(self, profile: PPEProfile) -> DestinationShortlist:
         """Return a fixed shortlist based on trip type and vibe."""
-        area_ids = RULE_TABLE.get((profile.trip_type, profile.vibe), POPULARITY_LIST[:5])
-        return _build_shortlist_from_ids(
-            repository=self.repository,
-            area_ids=area_ids,
-            profile=profile,
-            label="rule_table_baseline",
-        )
+        area_ids = RULE_TABLE.get((profile.trip_type, profile.vibe), POPULARITY_LIST[:])
+        return self._build_shortlist(profile, area_ids, label="rule_table_baseline")
 
 
-class PopularityBaseline:
+class PopularityBaseline(_ConstraintAwareBaseline):
     """Popularity baseline: same most-visited areas regardless of input."""
 
-    def __init__(self, repository: ProfileRepository | None = None, config: Dict | None = None) -> None:
-        """Create baseline.
-
-        Args:
-            repository: Destination repository.
-            config: Optional config.
-        """
-        self.config = config or load_config()
-        self.repository = repository or get_repository(self.config)
+    name = "popularity"
 
     def map_to_destinations(self, profile: PPEProfile) -> DestinationShortlist:
         """Return a fixed popularity shortlist."""
-        return _build_shortlist_from_ids(
-            repository=self.repository,
-            area_ids=POPULARITY_LIST[:5],
-            profile=profile,
-            label="popularity_baseline",
-        )
+        return self._build_shortlist(profile, POPULARITY_LIST[:], label="popularity_baseline")
 
 
-def _build_shortlist_from_ids(
-    repository: ProfileRepository,
-    area_ids: List[str],
-    profile: PPEProfile,
-    label: str,
-) -> DestinationShortlist:
-    """Build a DestinationShortlist from area IDs."""
-    items: List[ShortlistItem] = []
-    score = 1.0
-    for rank, area_id in enumerate(area_ids, start=1):
-        dest = repository.get(area_id)
-        if dest is None:
-            continue
-        items.append(
-            ShortlistItem(
-                area_id=dest.area_id,
-                name=dest.name,
-                region=dest.region,
-                score=round(score, 4),
-                rank=rank,
-                reasons_for=[f"Baseline suggestion ({label})"],
-                reasons_against=[],
-                breakdown=_make_breakdown(score),
-                evidence_score=dest.evidence_score,
-                role="primary",
+class RandomBaseline(_ConstraintAwareBaseline):
+    """Random valid-areas baseline with fixed seed (deterministic)."""
+
+    name = "random"
+
+    def __init__(
+        self,
+        repository: ProfileRepository | None = None,
+        config: Dict | None = None,
+        seed: int = 42,
+    ) -> None:
+        super().__init__(repository=repository, config=config)
+        self.seed = seed
+
+    def map_to_destinations(self, profile: PPEProfile) -> DestinationShortlist:
+        """Return a deterministic random shortlist from allowed areas."""
+        allowed, removed, _vibe_profile = self._allowed_destinations(profile)
+        ids = [d.area_id for d in allowed]
+        rng = random.Random(self.seed)
+        rng.shuffle(ids)
+        target = self._target_size(profile)
+        selected = ids[:target]
+
+        items: List[ShortlistItem] = []
+        score = 1.0
+        for rank, area_id in enumerate(selected, start=1):
+            dest = self.repository.get(area_id)
+            if dest is None:
+                continue
+            items.append(
+                ShortlistItem(
+                    area_id=dest.area_id,
+                    name=dest.name,
+                    region=dest.region,
+                    score=round(score, 4),
+                    rank=rank,
+                    reasons_for=[f"Baseline suggestion (random_baseline, seed={self.seed})"],
+                    reasons_against=[],
+                    breakdown=_make_breakdown(score),
+                    evidence_score=dest.evidence_score,
+                    role="primary",
+                )
             )
-        )
-        score -= 0.05
+            score -= 0.05
 
-    return DestinationShortlist(
-        items=items,
-        reserve=[],
-        vibe_profile=VibeProfile(weights={}, hard_avoid=[], sources={"baseline": label}),
-        assumptions=[f"Baseline output ({label}); not personalized scoring."],
-        removed=[],
-        overall_confidence=0.2,
-        data_source=repository.data_source_name(),
-    )
+        return DestinationShortlist(
+            items=items,
+            reserve=[],
+            vibe_profile=VibeProfile(weights={}, hard_avoid=[], sources={"baseline": "random_baseline", "seed": str(self.seed)}),
+            assumptions=[f"Baseline output (random_baseline, seed={self.seed}); not personalized scoring."],
+            removed=removed,
+            overall_confidence=0.2,
+            data_source=self.repository.data_source_name(),
+        )
+
+
+class TagOnlyBaseline(_ConstraintAwareBaseline):
+    """Tag-only baseline: cosine similarity between vibe vector and area tags.
+
+    No budget, season, stay, penalties, or MMR.
+    """
+
+    name = "tag_only"
+
+    def map_to_destinations(self, profile: PPEProfile) -> DestinationShortlist:
+        """Rank allowed areas by plain tag cosine similarity."""
+        allowed, removed, vibe_profile = self._allowed_destinations(profile)
+        scored: List[Tuple[float, DestinationProfile]] = []
+        for dest in allowed:
+            sim = cosine_similarity(vibe_profile.weights, dest.tags)
+            scored.append((sim, dest))
+        scored.sort(key=lambda x: x[0], reverse=True)
+
+        target = self._target_size(profile)
+        selected = scored[:target]
+        items: List[ShortlistItem] = []
+        for rank, (sim, dest) in enumerate(selected, start=1):
+            items.append(
+                ShortlistItem(
+                    area_id=dest.area_id,
+                    name=dest.name,
+                    region=dest.region,
+                    score=round(max(0.0, min(1.0, float(sim))), 4),
+                    rank=rank,
+                    reasons_for=[f"Baseline suggestion (tag_only_baseline)"],
+                    reasons_against=[],
+                    breakdown=_make_breakdown(sim),
+                    evidence_score=dest.evidence_score,
+                    role="primary",
+                )
+            )
+
+        return DestinationShortlist(
+            items=items,
+            reserve=[],
+            vibe_profile=VibeProfile(weights=vibe_profile.weights, hard_avoid=vibe_profile.hard_avoid, sources={"baseline": "tag_only_baseline"}),
+            assumptions=["Baseline output (tag_only_baseline); not personalized scoring (no budget/season/stay/penalties/MMR)."],
+            removed=removed,
+            overall_confidence=0.2,
+            data_source=self.repository.data_source_name(),
+        )

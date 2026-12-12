@@ -264,7 +264,10 @@ class DestinationShortlist(BaseModel):
     reserve: List[ShortlistItem] = Field(default_factory=list)
     vibe_profile: VibeProfile
     assumptions: List[str] = Field(default_factory=list)
+    notes: List[str] = Field(default_factory=list)
     removed: List[Dict[str, Any]] = Field(default_factory=list)
     overall_confidence: float = Field(ge=0.0, le=1.0)
+    confidence_breakdown: Dict[str, float] = Field(default_factory=dict)
+    confidence_explanation: str = ""
     data_source: str
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

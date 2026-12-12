@@ -83,11 +83,7 @@ class ShortlistBuilder:
             else:
                 remaining.append(cand)
 
-        missing_must = [a for a in must_include if a not in {c.destination.area_id for c in must_items}]
-        for area_id in missing_must:
-            self.last_notes.append(
-                f"Must-include area '{area_id}' was not available in scored candidates (may have been filtered)."
-            )
+        # Missing must-include IDs are handled by the mapper (unknown vs restored/filtered).
 
         selected: List[ScoredCandidate] = []
         # Add must-include first (they are always included).
@@ -153,9 +149,13 @@ class ShortlistBuilder:
         )
         return primary, reserve
 
-    def _target_size(self, profile: PPEProfile) -> int:
-        """Determine primary shortlist size by trip length."""
+    def target_size(self, profile: PPEProfile) -> int:
+        """Determine primary shortlist size by trip length (public API)."""
         return target_shortlist_size(profile.duration_days, self.config)
+
+    def _target_size(self, profile: PPEProfile) -> int:
+        """Backward-compatible alias for target_size()."""
+        return self.target_size(profile)
 
     def _has_close_scores(self, ranked: List[ScoredCandidate], target_size: int) -> bool:
         """Return True when top candidates are very close in score."""

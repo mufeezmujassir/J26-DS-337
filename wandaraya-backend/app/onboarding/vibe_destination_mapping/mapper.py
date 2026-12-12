@@ -8,7 +8,7 @@ selected areas.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .confidence import ConfidenceEstimator
 from .explainer import ShortlistExplainer
@@ -32,8 +32,7 @@ class VibeToDestinationMapper:
         config_path: str = "config.yaml",
         repository: ProfileRepository | None = None,
     ) -> None:
-        """Create a mapper.
-        """
+        """Create a mapper."""
         self.config = load_config(config_path)
         configure_logging(self.config)
         self.config_path = config_path
@@ -41,10 +40,10 @@ class VibeToDestinationMapper:
         self.adapter = PPEAdapter(self.config)
         self.vibe_builder = VibeProfileBuilder(self.config)
         self.filter = DestinationFilter(self.config)
-        self.scorer = DestinationScorer(self.config)
+        self.scorer = DestinationScorer(self.config, destination_filter=self.filter)
         self.shortlist_builder = ShortlistBuilder(self.config)
         self.explainer = ShortlistExplainer()
-        self.confidence_estimator = ConfidenceEstimator()
+        self.confidence_estimator = ConfidenceEstimator(self.config)
         LOGGER.info(
             "VibeToDestinationMapper initialized (data_source=%s)",
             self.get_data_source(),
@@ -64,6 +63,7 @@ class VibeToDestinationMapper:
             DestinationShortlist with primary and reserve area suggestions.
         """
         assumptions: List[str] = []
+        notes: List[str] = []
         try:
             # 1. Validate profile and fill defaults, recording assumptions.
             LOGGER.info("Step 1/9: validating PPE profile")
@@ -85,25 +85,34 @@ class VibeToDestinationMapper:
                 return self._empty_shortlist(
                     vibe_profile=vibe_profile,
                     assumptions=assumptions,
+                    notes=notes,
                     removed=[],
                     data_source=data_source,
                     overall_confidence=0.0,
+                    confidence_breakdown={},
+                    confidence_explanation="",
                 )
 
             # 4. Apply hard filters (record removed areas).
             LOGGER.info("Step 4/9: applying hard filters")
             kept, removed = self.filter.apply_hard_filters(normalised_profile, vibe_profile, destinations)
-            assumptions.extend(self._must_include_removed_assumptions(normalised_profile, removed))
+
+            # Must-include handling (rules C1-C5).
+            kept, removed, scored_restored, must_notes, must_warning_by_area = self._apply_must_include_rules(
+                normalised_profile, destinations, kept, removed
+            )
+            notes.extend(must_notes)
 
             # 5. Score each remaining destination.
             LOGGER.info("Step 5/9: scoring destinations")
             scored = self._score_destinations(normalised_profile, vibe_profile, kept, assumptions)
+            scored = self._merge_scored(scored, scored_restored)
 
-            # Relax least important filter if empty.
+            # Relax least important filters if empty (distance first, then season).
             if not scored:
                 LOGGER.warning("No candidates after hard filtering; attempting relaxed fallback")
                 scored, removed, relax_assumption = self._relax_and_score(
-                    normalised_profile, vibe_profile, destinations, removed
+                    normalised_profile, vibe_profile, destinations, assumptions
                 )
                 if relax_assumption:
                     assumptions.append(relax_assumption)
@@ -111,22 +120,21 @@ class VibeToDestinationMapper:
             # 6. Build the diverse shortlist and the reserve list.
             LOGGER.info("Step 6/9: building shortlist")
             primary, reserve = self.shortlist_builder.build(scored, normalised_profile, vibe_profile)
-            assumptions.extend(self.shortlist_builder.last_notes)
+            notes.extend(self.shortlist_builder.last_notes)
 
             # 7. Generate reasons.
             LOGGER.info("Step 7/9: generating reasons")
-            primary = self._attach_reasons(primary, vibe_profile)
-            reserve = self._attach_reasons(reserve, vibe_profile)
+            primary = self._attach_reasons(primary, vibe_profile, must_warning_by_area)
+            reserve = self._attach_reasons(reserve, vibe_profile, must_warning_by_area={})
 
             # 8. Compute confidence.
             LOGGER.info("Step 8/9: computing confidence")
-            overall_confidence, confidence_explanation = self.confidence_estimator.estimate(
+            overall_confidence, confidence_explanation, confidence_breakdown = self.confidence_estimator.estimate(
                 profile=normalised_profile,
                 items=primary,
                 assumptions=assumptions,
                 close_scores=self.shortlist_builder.last_close_scores,
             )
-            assumptions.append(confidence_explanation)
 
             # 9. Return shortlist.
             LOGGER.info("Step 9/9: returning shortlist with %s primary and %s reserve areas", len(primary), len(reserve))
@@ -135,8 +143,11 @@ class VibeToDestinationMapper:
                 reserve=reserve,
                 vibe_profile=vibe_profile,
                 assumptions=assumptions,
+                notes=notes,
                 removed=removed,
                 overall_confidence=overall_confidence,
+                confidence_breakdown=confidence_breakdown,
+                confidence_explanation=confidence_explanation,
                 data_source=data_source,
             )
 
@@ -147,10 +158,93 @@ class VibeToDestinationMapper:
             return self._empty_shortlist(
                 vibe_profile=fallback_vibe,
                 assumptions=assumptions,
+                notes=notes,
                 removed=[],
                 data_source=self.get_data_source(),
                 overall_confidence=0.0,
+                confidence_breakdown={},
+                confidence_explanation="",
             )
+
+    def _apply_must_include_rules(
+        self,
+        profile: PPEProfile,
+        all_destinations: List[Any],
+        kept: List[Any],
+        removed: List[Dict[str, str]],
+    ) -> Tuple[List[Any], List[Dict[str, str]], List[ScoredCandidate], List[str], Dict[str, str]]:
+        """Apply must-include rules (C1-C5).
+
+        Returns:
+            (kept, removed, restored_scored_candidates, notes, warning_by_area_id)
+        """
+        notes: List[str] = []
+        warning_by_area: Dict[str, str] = {}
+        restored_scored: List[ScoredCandidate] = []
+
+        must_include = [a for a in (profile.must_include_areas or []) if a]
+        if not must_include:
+            return kept, removed, restored_scored, notes, warning_by_area
+
+        dest_by_id = {d.area_id: d for d in all_destinations}
+        kept_ids = {d.area_id for d in kept}
+        removed_by_id = {r["area_id"]: r["reason"] for r in removed}
+        exclude_set = set(profile.exclude_areas or [])
+
+        # C1: exclude_areas always wins.
+        conflicting = [a for a in must_include if a in exclude_set]
+        for area_id in conflicting:
+            notes.append(
+                f"Must-include area '{area_id}' conflicts with exclude_areas; exclusion wins (area not included)."
+            )
+
+        for area_id in must_include:
+            if area_id in exclude_set:
+                continue
+
+            # C3: unknown id
+            if area_id not in dest_by_id:
+                notes.append(f"Must-include area '{area_id}' not found in destination profiles.")
+                continue
+
+            # C2: removed by other hard filter -> restore into scored candidates
+            if area_id in removed_by_id:
+                original_reason = removed_by_id[area_id]
+                warning = f"User asked for this area, but: {original_reason}"
+                warning_by_area[area_id] = warning
+                notes.append(
+                    f"Must-include area '{area_id}' was hard-filtered ({original_reason}); restored as primary candidate with warning."
+                )
+
+                # Restore: remove from removed list and score it.
+                removed = [r for r in removed if r["area_id"] != area_id]
+                if area_id not in kept_ids:
+                    dest = dest_by_id[area_id]
+                    breakdown, _score_assumptions = self.scorer.score_with_assumptions(
+                        profile, self.vibe_builder.build(profile), dest
+                    )
+                    restored_scored.append(ScoredCandidate(destination=dest, breakdown=breakdown))
+                    kept_ids.add(area_id)
+                continue
+
+            # Already kept: nothing special.
+
+        return kept, removed, restored_scored, notes, warning_by_area
+
+    @staticmethod
+    def _merge_scored(
+        scored: List[ScoredCandidate], restored: List[ScoredCandidate]
+    ) -> List[ScoredCandidate]:
+        """Merge restored must-include candidates without duplicates."""
+        if not restored:
+            return scored
+        seen = {c.destination.area_id for c in scored}
+        merged = list(scored)
+        for cand in restored:
+            if cand.destination.area_id not in seen:
+                merged.append(cand)
+                seen.add(cand.destination.area_id)
+        return merged
 
     def _score_destinations(
         self,
@@ -178,78 +272,62 @@ class VibeToDestinationMapper:
         profile: PPEProfile,
         vibe_profile: VibeProfile,
         destinations: List[Any],
-        original_removed: List[Dict[str, str]],
-    ) -> tuple[List[ScoredCandidate], List[Dict[str, str]], Optional[str]]:
-        """Relax the least important hard filter when no candidates remain.
+        assumptions: List[str],
+    ) -> Tuple[List[ScoredCandidate], List[Dict[str, str]], Optional[str]]:
+        """Relax least important hard filters when no candidates remain.
 
-        Relaxation order (least important first): short-trip distance, then season.
-        Exclude-areas, avoid-tag, and budget hard filters are not relaxed.
+        Retry order:
+          1) relax {"short_trip_distance"}
+          2) relax {"short_trip_distance", "season"}
+
+        Exclude/avoid_tag/budget are never relaxed (enforced by DestinationFilter).
+        Uses the same scoring path so scorer assumptions are kept/deduped.
         """
-        # Try relaxing short-trip distance first.
-        relaxed_kept: List[Any] = []
-        relaxed_removed: List[Dict[str, str]] = []
-        for dest in destinations:
-            if dest.area_id in set(profile.exclude_areas):
-                relaxed_removed.append({"area_id": dest.area_id, "reason": "Excluded by user (exclude_areas)"})
-                continue
-            # keep avoid-tag and budget hard filters
-            hard_reasons = []
-            for tag in vibe_profile.hard_avoid:
-                strength = float(dest.tags.get(tag, 0.0))
-                if strength > float(self.config.get("thresholds", {}).get("avoid_tag_strength", 0.5)):
-                    hard_reasons.append(f"Has avoided tag '{tag}' with strength {strength:.2f}")
-            # budget hard filter
-            budget_reason = self.filter._budget_hard_filter_reason(profile, dest)
-            if budget_reason:
-                hard_reasons.append(budget_reason)
-            if hard_reasons:
-                relaxed_removed.append({"area_id": dest.area_id, "reason": "; ".join(hard_reasons)})
-            else:
-                relaxed_kept.append(dest)
+        relax_attempts: List[set[str]] = [
+            {"short_trip_distance"},
+            {"short_trip_distance", "season"},
+        ]
 
-        if relaxed_kept:
-            assumptions: List[str] = []
-            scored = self._score_destinations(profile, vibe_profile, relaxed_kept, assumptions)
-            msg = (
-                "No candidates remained after strict hard filters; relaxed short-trip distance "
-                "and season hard filters (kept exclude/avoid/budget constraints)."
+        last_removed: List[Dict[str, str]] = []
+        for relax_set in relax_attempts:
+            kept, removed = self.filter.apply_hard_filters(
+                profile, vibe_profile, destinations, relax=relax_set
             )
-            # Merge scorer assumptions into message context by returning them via caller
-            # (caller already has assumptions list; we return only the relax message).
-            return scored, relaxed_removed, msg
+            last_removed = removed
+            if kept:
+                scored = self._score_destinations(profile, vibe_profile, kept, assumptions)
+                if scored:
+                    relaxed_names = ", ".join(sorted(relax_set))
+                    msg = (
+                        f"Relaxed filters: {relaxed_names} because no area matched all constraints."
+                    )
+                    return scored, removed, msg
 
-        return [], original_removed, "No candidates available even after relaxing softest filters."
+        # Still empty after allowed relaxations.
+        return [], last_removed, "No candidates available even after relaxing softest filters (season, short_trip_distance)."
 
     def _attach_reasons(
         self,
         items: List[ShortlistItem],
         vibe_profile: VibeProfile,
+        must_warning_by_area: Dict[str, str] | None = None,
     ) -> List[ShortlistItem]:
         """Attach reasons to shortlist items."""
+        must_warning_by_area = must_warning_by_area or {}
         explained: List[ShortlistItem] = []
         for item in items:
             destination = self.repository.get(item.area_id)
-            if destination is None:
-                explained.append(item)
-                continue
-            reasons_for, reasons_against = self.explainer.explain(item, vibe_profile, destination)
+            reasons_for = list(item.reasons_for)
+            reasons_against = list(item.reasons_against)
+            if destination is not None:
+                reasons_for, reasons_against = self.explainer.explain(item, vibe_profile, destination)
+            warning = must_warning_by_area.get(item.area_id)
+            if warning:
+                # Prefix as required, keep it prominent.
+                if warning not in reasons_against:
+                    reasons_against = [warning] + reasons_against
             explained.append(item.model_copy(update={"reasons_for": reasons_for, "reasons_against": reasons_against}))
         return explained
-
-    def _must_include_removed_assumptions(
-        self,
-        profile: PPEProfile,
-        removed: List[Dict[str, str]],
-    ) -> List[str]:
-        """Record assumptions for must-include areas that were hard-filtered."""
-        notes: List[str] = []
-        removed_by_id = {r["area_id"]: r["reason"] for r in removed}
-        for area_id in profile.must_include_areas:
-            if area_id in removed_by_id:
-                notes.append(
-                    f"Must-include area '{area_id}' was hard-filtered: {removed_by_id[area_id]}"
-                )
-        return notes
 
     def _profile_assumptions(self, profile: PPEProfile) -> List[str]:
         """Record assumptions for missing key inputs."""
@@ -281,9 +359,12 @@ class VibeToDestinationMapper:
         self,
         vibe_profile: VibeProfile,
         assumptions: List[str],
+        notes: List[str],
         removed: List[Dict[str, str]],
         data_source: str,
         overall_confidence: float,
+        confidence_breakdown: Dict[str, float],
+        confidence_explanation: str,
     ) -> DestinationShortlist:
         """Build an empty but valid shortlist response."""
         return DestinationShortlist(
@@ -291,21 +372,29 @@ class VibeToDestinationMapper:
             reserve=[],
             vibe_profile=vibe_profile,
             assumptions=assumptions,
+            notes=notes,
             removed=removed,
             overall_confidence=overall_confidence,
+            confidence_breakdown=confidence_breakdown,
+            confidence_explanation=confidence_explanation,
             data_source=data_source,
         )
 
     def explain(self, shortlist: DestinationShortlist) -> str:
-        """Return a human-readable explanation of a shortlist.
-        """
+        """Return a human-readable explanation of a shortlist."""
         lines: List[str] = []
         lines.append("Vibe-to-Destination shortlist (destination areas, not individual attractions):")
         lines.append(f"Data source: {shortlist.data_source} | Overall confidence: {shortlist.overall_confidence:.2f}")
+        if shortlist.confidence_explanation:
+            lines.append(f"Confidence: {shortlist.confidence_explanation}")
         if shortlist.assumptions:
             lines.append("Assumptions:")
             for assumption in shortlist.assumptions[:8]:
                 lines.append(f"- {assumption}")
+        if shortlist.notes:
+            lines.append("Notes:")
+            for note in shortlist.notes[:8]:
+                lines.append(f"- {note}")
         lines.append("")
         lines.append("Primary areas:")
         for item in shortlist.items:

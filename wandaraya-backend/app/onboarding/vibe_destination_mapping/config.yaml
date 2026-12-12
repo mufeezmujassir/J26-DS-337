@@ -116,6 +116,14 @@ thresholds:
   diversity_lambda: 0.7
   close_score_margin: 0.05
 
+confidence:
+  # Plain product formula (default): input_conf * evidence_conf * margin_conf * (1 - assumption_share)
+  margin_full: 0.10
+  single_item_margin_conf: 0.6
+  no_input_conf: 0.3
+  max_assumption_slots: 6
+  close_score_cap: 0.4
+
 filters:
   # Soft-penalty magnitudes (used by filters.py)
   high_crowd_level: 4
