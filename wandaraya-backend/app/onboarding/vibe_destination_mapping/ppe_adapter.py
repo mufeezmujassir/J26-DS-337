@@ -19,6 +19,10 @@ from .utils import budget_to_tier, load_config
 LOGGER = logging.getLogger(__name__)
 
 
+class PPEValidationError(ValueError):
+    """Typed validation error for invalid PPE input."""
+
+
 class PPEAdapter:
     """Normalise PPE input into a PPEProfile.
 
@@ -36,16 +40,6 @@ class PPEAdapter:
 
     def adapt(self, payload: Union[PPEProfile, Dict[str, Any]]) -> Tuple[PPEProfile, List[str]]:
         """Validate/coerce input and return a normalised profile.
-
-        Args:
-            payload: A PPEProfile instance or a raw dict payload.
-
-        Returns:
-            Tuple of (profile, assumptions).
-
-        Raises:
-            ValueError: If the payload cannot be validated.
-            TypeError: If the payload type is unsupported.
         """
         assumptions: List[str] = []
 
@@ -58,9 +52,9 @@ class PPEAdapter:
             try:
                 profile = PPEProfile.model_validate(raw)
             except ValidationError as exc:
-                raise ValueError(f"Invalid PPEProfile payload: {exc}") from exc
+                raise PPEValidationError(f"Invalid PPEProfile payload: {exc}") from exc
         else:
-            raise TypeError(
+            raise PPEValidationError(
                 f"Unsupported PPE payload type: {type(payload).__name__}. "
                 "Expected PPEProfile or dict."
             )
@@ -154,15 +148,8 @@ class PPEAdapter:
     def _apply_derivations(
         self, profile: PPEProfile, raw_input: Dict[str, Any]
     ) -> Tuple[PPEProfile, List[str]]:
-        """Apply post-validation derivations.
-
-        Args:
-            profile: Validated PPEProfile.
-            raw_input: Original/raw mapping (may be empty for pass-through instances).
-
-        Returns:
-            Tuple of (updated_profile, assumptions).
-        """
+        """Apply post-validation derivations."""
+        
         assumptions: List[str] = []
         updates: Dict[str, Any] = {}
 

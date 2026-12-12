@@ -24,19 +24,8 @@ DEFAULT_CONFIG_PATH = MODULE_DIR / "config.yaml"
 
 
 def load_config(path: Optional[str] = None) -> Dict[str, Any]:
-    """Load YAML configuration.
-
-    Args:
-        path: Optional path to a YAML config file. When omitted, loads the
-            module's default `config.yaml`.
-
-    Returns:
-        Parsed configuration dictionary.
-
-    Raises:
-        FileNotFoundError: If the config file does not exist.
-        ValueError: If the YAML content is not a mapping.
-    """
+    """Load YAML configuration."""
+    
     config_path = Path(path) if path else DEFAULT_CONFIG_PATH
     if not config_path.is_absolute():
         # Resolve relative paths against the module directory for portability.
@@ -51,19 +40,23 @@ def load_config(path: Optional[str] = None) -> Dict[str, Any]:
 
     if not isinstance(data, dict):
         raise ValueError(f"Config must be a YAML mapping, got {type(data).__name__}")
+
+    # Validate tag vocabulary is a single source of truth.
+    from .tags import ALLOWED_TAGS
+
+    config_tags = data.get("tags")
+    if config_tags is not None:
+        if not isinstance(config_tags, list) or [str(t) for t in config_tags] != list(ALLOWED_TAGS):
+            raise ValueError(
+                "Config tags must exactly match tags.ALLOWED_TAGS. "
+                f"config.yaml tags={config_tags!r} != tags.ALLOWED_TAGS={ALLOWED_TAGS!r}"
+            )
     return data
 
 
 def resolve_module_path(path_value: str, config_path: Optional[str] = None) -> Path:
-    """Resolve a path from config relative to the config/module directory.
+    """Resolve a path from config relative to the config/module directory."""
 
-    Args:
-        path_value: Path string from configuration.
-        config_path: The config file path used, if any.
-
-    Returns:
-        Absolute resolved path.
-    """
     raw = Path(path_value)
     if raw.is_absolute():
         return raw
@@ -72,33 +65,14 @@ def resolve_module_path(path_value: str, config_path: Optional[str] = None) -> P
 
 
 def clamp(value: float, lower: float = 0.0, upper: float = 1.0) -> float:
-    """Clamp a numeric value to a closed interval.
+    """Clamp a numeric value to a closed interval."""
 
-    Args:
-        value: Value to clamp.
-        lower: Minimum allowed value.
-        upper: Maximum allowed value.
-
-    Returns:
-        Clamped value.
-    """
     return max(lower, min(upper, value))
 
 
 def month_range(start: Optional[date], end: Optional[date]) -> List[int]:
-    """Return the list of 1-based month numbers covered by a date range.
+    """Return the list of 1-based month numbers covered by a date range."""
 
-    The range is inclusive of the start and end months. If the range is missing
-    or invalid, an empty list is returned. Months are returned in calendar order
-    without duplicates.
-
-    Args:
-        start: Trip start date.
-        end: Trip end date.
-
-    Returns:
-        List of month numbers (1=January ... 12=December).
-    """
     if start is None or end is None:
         return []
     if end < start:
@@ -127,8 +101,8 @@ def month_range(start: Optional[date], end: Optional[date]) -> List[int]:
 
 
 def month_day_weights(start: Optional[date], end: Optional[date]) -> Dict[int, int]:
-    """Return trip-day weights per month for a date range.
-    """
+    """Return trip-day weights per month for a date range."""
+
     if start is None or end is None:
         return {}
     if end < start:
@@ -155,8 +129,8 @@ def budget_to_tier(
     currency: Optional[str],
     config: Dict[str, Any],
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Convert a per-person-per-day budget to a tier.
-    """
+    """Convert a per-person-per-day budget to a tier."""
+
     if amount is None:
         return None, None
     if amount < 0:
@@ -197,8 +171,8 @@ def budget_to_tier(
 
 
 def cosine_similarity(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float:
-    """Compute cosine similarity between two sparse tag vectors.
-    """
+    """Compute cosine similarity between two sparse tag vectors."""
+
     keys = set(vec_a) | set(vec_b)
     if not keys:
         return 0.0
@@ -217,8 +191,8 @@ def cosine_similarity(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float
 
 
 def overlap_score(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float:
-    """Compute weighted overlap between two non-negative tag vectors.
-    """
+    """Compute weighted overlap between two non-negative tag vectors."""
+
     keys = set(vec_a) & set(vec_b)
     score = 0.0
     for key in keys:
@@ -227,8 +201,8 @@ def overlap_score(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float:
 
 
 def normalise_vector(values: Dict[str, float]) -> Dict[str, float]:
-    """Normalise vector values to 0..1 by dividing by the maximum value.
-    """
+    """Normalise vector values to 0..1 by dividing by the maximum value."""
+
     if not values:
         return {}
     max_value = max(float(v) for v in values.values())
@@ -239,6 +213,7 @@ def normalise_vector(values: Dict[str, float]) -> Dict[str, float]:
 
 def configure_logging(config: Dict[str, Any]) -> None:
     """Configure root logging from config when no handlers are present."""
+
     logging_config = config.get("logging", {})
     level_name = str(logging_config.get("level", "INFO")).upper()
     level = getattr(logging, level_name, logging.INFO)
@@ -257,6 +232,7 @@ def configure_logging(config: Dict[str, Any]) -> None:
 
 def format_reason(text: str, max_words: int = 15) -> str:
     """Normalise a reason string to a short, single-line sentence fragment."""
+
     cleaned = " ".join(str(text).strip().split())
     if not cleaned:
         return ""
@@ -267,22 +243,8 @@ def format_reason(text: str, max_words: int = 15) -> str:
 
 
 def target_shortlist_size(duration_days: Optional[int], config: Dict[str, Any]) -> int:
-    """Return the target primary shortlist size for a trip duration.
+    """Return the target primary shortlist size for a trip duration."""
 
-    This implements the shortlist sizing rule used by both ShortlistBuilder and
-    stay-fit scoring:
-      - days is None -> medium size
-      - days <= shortlist_size.short_trip_days -> short size
-      - days > shortlist_size.long_trip_days -> long size
-      - otherwise -> medium size
-
-    Args:
-        duration_days: Trip duration in days, or None when unknown.
-        config: Loaded configuration.
-
-    Returns:
-        Target primary shortlist size (integer >= 1).
-    """
     shortlist_cfg = (config or {}).get("shortlist_size", {})
     short_trip_days = int(shortlist_cfg.get("short_trip_days", 3))
     short_trip_size = int(shortlist_cfg.get("short_trip_size", 3))
@@ -301,19 +263,8 @@ def target_shortlist_size(duration_days: Optional[int], config: Dict[str, Any]) 
 
 
 def is_colombo_like_departure(profile: "PPEProfile", config: Dict[str, Any]) -> bool:
-    """Return whether travel distance can be treated as Colombo-based.
+    """Return whether travel distance can be treated as Colombo-based."""
 
-    Rules:
-    - departure explicitly in filters.colombo_like_departure_points -> True
-    - otherwise (missing or not Colombo-like) -> practical_fit.assume_colombo_arrival
-
-    Args:
-        profile: PPE profile containing departure_point.
-        config: Loaded configuration.
-
-    Returns:
-        True when Colombo-based travel distance should be used.
-    """
     filters_cfg = (config or {}).get("filters", {})
     practical_cfg = (config or {}).get("practical_fit", {})
 

@@ -1,4 +1,4 @@
-"""Diversity-aware shortlist builder.
+﻿"""Diversity-aware shortlist builder.
 
 Builds a primary shortlist and reserve list from scored destination candidates.
 """
@@ -36,6 +36,8 @@ class ShortlistBuilder:
         thresholds = self.config.get("thresholds", {})
         self.diversity_lambda = float(thresholds.get("diversity_lambda", 0.7))
         self.close_score_margin = float(thresholds.get("close_score_margin", 0.05))
+        self.similarity_region_weight = float(thresholds.get("similarity_region_weight", 0.3))
+        self.similarity_tag_weight = float(thresholds.get("similarity_tag_weight", 0.7))
         shortlist_cfg = self.config.get("shortlist_size", {})
         self.short_trip_days = int(shortlist_cfg.get("short_trip_days", 3))
         self.short_trip_size = int(shortlist_cfg.get("short_trip_size", 3))
@@ -46,6 +48,7 @@ class ShortlistBuilder:
         self.last_notes: List[str] = []
         self.last_close_scores: bool = False
         self.last_interest_coverage: Dict[str, str] = {}
+        self.last_member_coverage: Dict[str, str] = {}
 
     def build(
         self,
@@ -53,56 +56,75 @@ class ShortlistBuilder:
         profile: PPEProfile,
         vibe_profile: VibeProfile,
     ) -> Tuple[List[ShortlistItem], List[ShortlistItem]]:
-        """Build primary and reserve shortlists.
-        """
+        """Build primary and reserve shortlists."""
         self.last_notes = []
         self.last_close_scores = False
         self.last_interest_coverage = {}
+        self.last_member_coverage = {}
 
         if not scored:
             return [], []
 
-        target_size = self._target_size(profile)
+        target = self.target_size(profile)
         ranked = sorted(scored, key=lambda c: c.breakdown.total, reverse=True)
 
         # Determine close-score situation.
-        self.last_close_scores = self._has_close_scores(ranked, target_size)
+        self.last_close_scores = self._has_close_scores(ranked, target)
         if self.last_close_scores:
             self.last_notes.append(
                 "Top candidate scores were very close; shortlist kept diverse candidates within the size limit."
             )
 
+        # Min-max normalise relevance across all scored candidates once, before MMR.
+        norm_relevance = self._normalised_relevance_map(scored)
+
         # Must-include handling (only among available scored candidates).
-        must_include = [a for a in profile.must_include_areas if a]
+        must_include = [a for a in (profile.must_include_areas or []) if a]
+        must_set = set(must_include)
         must_items: List[ScoredCandidate] = []
         remaining: List[ScoredCandidate] = []
-        must_set = set(must_include)
         for cand in ranked:
             if cand.destination.area_id in must_set:
                 must_items.append(cand)
             else:
                 remaining.append(cand)
 
-        # Missing must-include IDs are handled by the mapper (unknown vs restored/filtered).
-
         selected: List[ScoredCandidate] = []
+        selection_reasons: Dict[str, str] = {}
+
         # Add must-include first (they are always included).
         for cand in must_items:
             selected.append(cand)
+            selection_reasons[cand.destination.area_id] = "must include"
+
+        # First non-must pick must always be the highest-scoring non-must-include candidate.
+        if len(selected) < target and remaining:
+            first = remaining.pop(0)  # ranked already sorted desc
+            selected.append(first)
+            selection_reasons[first.destination.area_id] = "top score"
 
         # Fill remaining slots using MMR.
-        while len(selected) < target_size and remaining:
-            best_idx = self._select_next_mmr(remaining, selected)
-            selected.append(remaining.pop(best_idx))
+        while len(selected) < target and remaining:
+            best_idx = self._select_next_mmr(remaining, selected, norm_relevance)
+            chosen = remaining.pop(best_idx)
+            selected.append(chosen)
+            selection_reasons[chosen.destination.area_id] = "diversity pick"
 
-        # Interest coverage: ensure each member's top interest is covered when possible.
+        # Member interest coverage: enforce coverage without reducing covered count.
         if profile.member_top_interests:
-            selected, remaining, coverage_notes = self._ensure_interest_coverage(
-                selected, remaining, ranked, profile, target_size
+            selected, remaining, selection_reasons, coverage, coverage_notes = self._ensure_interest_coverage(
+                selected=selected,
+                remaining=remaining,
+                profile=profile,
+                target_size=target,
+                norm_relevance=norm_relevance,
+                selection_reasons=selection_reasons,
             )
+            self.last_member_coverage = coverage
+            self.last_interest_coverage = coverage
             self.last_notes.extend(coverage_notes)
 
-        # Build primary items.
+        # Build primary items. Keep displayed score as original total.
         primary: List[ShortlistItem] = []
         for rank, cand in enumerate(selected, start=1):
             primary.append(
@@ -117,10 +139,16 @@ class ShortlistBuilder:
                     breakdown=cand.breakdown,
                     evidence_score=cand.destination.evidence_score,
                     role="primary",
+                    selection_reason=selection_reasons.get(cand.destination.area_id),
                 )
             )
 
-        # Reserve list: next best by score, not already selected, never hard-filtered (scored only).
+        # Log when displayed scores are not descending (selection order may differ).
+        totals = [item.score for item in primary]
+        if any(totals[i] < totals[i + 1] for i in range(len(totals) - 1)):
+            LOGGER.info("Primary shortlist selection order is not strictly by score: %s", totals)
+
+        # Reserve list: next best by score, not already selected.
         selected_ids = {c.destination.area_id for c in selected}
         reserve_candidates = [c for c in ranked if c.destination.area_id not in selected_ids]
         reserve: List[ShortlistItem] = []
@@ -137,6 +165,7 @@ class ShortlistBuilder:
                     breakdown=cand.breakdown,
                     evidence_score=cand.destination.evidence_score,
                     role="reserve",
+                    selection_reason="reserve",
                 )
             )
 
@@ -144,7 +173,7 @@ class ShortlistBuilder:
             "Built shortlist: primary=%s reserve=%s target_size=%s close_scores=%s",
             [i.area_id for i in primary],
             [i.area_id for i in reserve],
-            target_size,
+            target,
             self.last_close_scores,
         )
         return primary, reserve
@@ -157,6 +186,23 @@ class ShortlistBuilder:
         """Backward-compatible alias for target_size()."""
         return self.target_size(profile)
 
+    def _normalised_relevance_map(self, scored: List[ScoredCandidate]) -> Dict[str, float]:
+        """Min-max normalise relevance across all scored candidates once.
+
+        If all scores are equal, treat relevance as 1.0 for all.
+        """
+        if not scored:
+            return {}
+        values = [float(c.breakdown.total) for c in scored]
+        lo = min(values)
+        hi = max(values)
+        if hi <= lo:
+            return {c.destination.area_id: 1.0 for c in scored}
+        return {
+            c.destination.area_id: (float(c.breakdown.total) - lo) / (hi - lo)
+            for c in scored
+        }
+
     def _has_close_scores(self, ranked: List[ScoredCandidate], target_size: int) -> bool:
         """Return True when top candidates are very close in score."""
         if len(ranked) < 2:
@@ -168,13 +214,16 @@ class ShortlistBuilder:
         return spread <= self.close_score_margin
 
     def _select_next_mmr(
-        self, remaining: List[ScoredCandidate], selected: List[ScoredCandidate]
+        self,
+        remaining: List[ScoredCandidate],
+        selected: List[ScoredCandidate],
+        norm_relevance: Dict[str, float],
     ) -> int:
-        """Select next candidate index using MMR."""
+        """Select next candidate index using MMR with normalised relevance."""
         best_idx = 0
         best_score = float("-inf")
         for idx, cand in enumerate(remaining):
-            relevance = cand.breakdown.total
+            relevance = float(norm_relevance.get(cand.destination.area_id, cand.breakdown.total))
             redundancy = 0.0
             if selected:
                 redundancy = max(self._similarity(cand.destination, s.destination) for s in selected)
@@ -188,76 +237,109 @@ class ShortlistBuilder:
         """Compute similarity combining region and tag similarity."""
         region_sim = 1.0 if a.region == b.region else 0.0
         tag_sim = cosine_similarity(a.tags, b.tags)
-        # Combine region and tag similarity.
-        return 0.5 * region_sim + 0.5 * tag_sim
+        return self.similarity_region_weight * region_sim + self.similarity_tag_weight * tag_sim
 
     def _ensure_interest_coverage(
         self,
         selected: List[ScoredCandidate],
         remaining: List[ScoredCandidate],
-        ranked: List[ScoredCandidate],
         profile: PPEProfile,
         target_size: int,
-    ) -> Tuple[List[ScoredCandidate], List[ScoredCandidate], List[str]]:
-        """Ensure each member's top interest is covered when possible."""
+        norm_relevance: Dict[str, float],
+        selection_reasons: Dict[str, str],
+    ) -> Tuple[List[ScoredCandidate], List[ScoredCandidate], Dict[str, str], Dict[str, str], List[str]]:
+        """Ensure member top-interest coverage without reducing covered count.
+
+        Coverage: a member is covered when at least one selected area has tag
+        strength >= 0.5 for that member's top interest.
+        """
         notes: List[str] = []
         coverage: Dict[str, str] = {}
+        must_set = set(profile.must_include_areas or [])
+
+        def covered_count(sel: List[ScoredCandidate]) -> int:
+            count = 0
+            for member, interests in (profile.member_top_interests or {}).items():
+                if not interests:
+                    continue
+                if self._interest_covered(interests[0], sel):
+                    count += 1
+            return count
+
+        # Initial coverage state (for reporting only; we compute per member below).
+        for member, interests in (profile.member_top_interests or {}).items():
+            if not interests:
+                continue
+            top_interest = interests[0]
+            coverage[member] = f"{top_interest}:{'covered' if self._interest_covered(top_interest, selected) else 'not_covered'}"
 
         for member, interests in (profile.member_top_interests or {}).items():
             if not interests:
                 continue
             top_interest = interests[0]
-            covered = self._interest_covered(top_interest, selected)
-            if covered:
+            if self._interest_covered(top_interest, selected):
                 coverage[member] = f"{top_interest}:covered"
                 continue
 
-            # Find best candidate in remaining or ranked that covers this interest.
-            replacement = None
-            replacement_idx = None
-            for idx, cand in enumerate(remaining):
-                if self._destination_covers_interest(cand.destination, top_interest):
-                    replacement = cand
-                    replacement_idx = idx
+            # Find replacement candidates that cover this member's top interest.
+            best_swap = None  # (removable_idx, remaining_idx, new_covered_count)
+            current_count = covered_count(selected)
+
+            for rem_idx, cand in enumerate(remaining):
+                if not self._destination_covers_interest(cand.destination, top_interest):
+                    continue
+                # Try replacing the lowest-scoring removable selected area.
+                removable_indices = [
+                    i for i, s in enumerate(selected)
+                    if s.destination.area_id not in must_set
+                ]
+                if not removable_indices:
+                    continue
+                # Prefer replacing lowest-scoring removable area.
+                removable_indices_sorted = sorted(removable_indices, key=lambda i: selected[i].breakdown.total)
+                for worst_idx in removable_indices_sorted:
+                    new_selected = list(selected)
+                    replaced = new_selected[worst_idx]
+                    new_selected[worst_idx] = cand
+                    new_count = covered_count(new_selected)
+                    if new_count > current_count:
+                        # Accept this swap (first that strictly improves; candidate order follows remaining/ranked)
+                        best_swap = (worst_idx, rem_idx, new_count, replaced)
+                        break
+                if best_swap is not None:
                     break
 
-            if replacement is not None and replacement_idx is not None:
-                if len(selected) >= target_size:
-                    # Replace the lowest-scoring selected item that is not must-include and not needed.
-                    must_set = set(profile.must_include_areas or [])
-                    replaceable = [
-                        i for i, c in enumerate(selected)
-                        if c.destination.area_id not in must_set
-                    ]
-                    if replaceable:
-                        # remove lowest score among replaceable
-                        worst = min(replaceable, key=lambda i: selected[i].breakdown.total)
-                        removed = selected.pop(worst)
-                        remaining.append(removed)
-                        selected.append(remaining.pop(replacement_idx))
-                        notes.append(
-                            f"Adjusted shortlist to cover member '{member}' top interest '{top_interest}'."
-                        )
-                        coverage[member] = f"{top_interest}:covered"
-                    else:
-                        notes.append(
-                            f"Could not adjust shortlist for member '{member}' top interest '{top_interest}' (no replaceable slot)."
-                        )
-                        coverage[member] = f"{top_interest}:not_covered"
-                else:
-                    selected.append(remaining.pop(replacement_idx))
-                    notes.append(f"Added area to cover member '{member}' top interest '{top_interest}'.")
-                    coverage[member] = f"{top_interest}:covered"
-            else:
+            if best_swap is not None:
+                worst_idx, rem_idx, _new_count, replaced = best_swap
+                replacement = remaining.pop(rem_idx)
+                removed_item = selected[worst_idx]
+                selected[worst_idx] = replacement
+                remaining.append(removed_item)
+                # update selection reason
+                selection_reasons.pop(removed_item.destination.area_id, None)
+                selection_reasons[replacement.destination.area_id] = "member interest coverage"
                 notes.append(
-                    f"No available area covers member '{member}' top interest '{top_interest}'."
+                    f"Adjusted shortlist to cover member '{member}' top interest '{top_interest}' (replaced {removed_item.destination.area_id})."
                 )
+                # refresh coverage map
+                for m, ints in (profile.member_top_interests or {}).items():
+                    if not ints:
+                        continue
+                    ti = ints[0]
+                    coverage[m] = f"{ti}:{'covered' if self._interest_covered(ti, selected) else 'not_covered'}"
+            else:
                 coverage[member] = f"{top_interest}:not_covered"
+                notes.append(
+                    f"No coverage-improving swap found for member '{member}' top interest '{top_interest}'; left shortlist unchanged."
+                )
 
-        self.last_interest_coverage = coverage
+        # Final coverage notes/field.
+        not_covered = [m for m, v in coverage.items() if v.endswith(':not_covered')]
+        if not_covered:
+            notes.append(f"Members not covered: {not_covered}")
         if coverage:
             notes.append(f"Interest coverage: {coverage}")
-        return selected, remaining, notes
+        return selected, remaining, selection_reasons, coverage, notes
 
     @staticmethod
     def _destination_covers_interest(destination: DestinationProfile, interest: str) -> bool:

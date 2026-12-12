@@ -115,6 +115,8 @@ thresholds:
   interest_boost_max: 0.15
   diversity_lambda: 0.7
   close_score_margin: 0.05
+  similarity_region_weight: 0.3
+  similarity_tag_weight: 0.7
 
 confidence:
   # Plain product formula (default): input_conf * evidence_conf * margin_conf * (1 - assumption_share)

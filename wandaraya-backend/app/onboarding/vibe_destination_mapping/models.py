@@ -11,29 +11,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .utils import clamp, load_config
-
-
-def _allowed_tags() -> List[str]:
-    """Return the configured tag vocabulary.
-
-    Returns:
-        List of allowed tag names.
-    """
-    config = load_config()
-    tags = config.get("tags", [])
-    if not isinstance(tags, list) or not tags:
-        # Safe fallback; config.yaml is the source of truth.
-        return [
-            "beach", "surf", "hiking", "wildlife", "culture_heritage",
-            "spiritual", "wellness", "nightlife", "food", "scenic",
-            "romantic", "family_friendly", "adventure_sports", "tea_country",
-        ]
-    return [str(tag) for tag in tags]
-
-
-ALLOWED_TAGS: List[str] = _allowed_tags()
-ALLOWED_TAG_SET = set(ALLOWED_TAGS)
+from .tags import ALLOWED_TAGS, ALLOWED_TAG_SET
+from .utils import clamp
 
 TripType = Literal["honeymoon", "friends", "family", "solo", "cultural", "pilgrimage"]
 VibeType = Literal["relaxed", "active", "adventurous", "mixed", "cultural"]
@@ -113,18 +92,22 @@ class PPEProfile(BaseModel):
 
     @model_validator(mode="after")
     def validate_dates(self) -> "PPEProfile":
-        """Validate date ordering when both dates are present."""
+        """Validate date ordering and duration consistency."""
         if self.start_date and self.end_date and self.end_date < self.start_date:
             raise ValueError("end_date must be on or after start_date")
+        if self.start_date and self.end_date and self.duration_days is not None:
+            expected = (self.end_date - self.start_date).days + 1
+            if int(self.duration_days) != expected:
+                raise ValueError(
+                    f"duration_days ({self.duration_days}) is inconsistent with "
+                    f"start_date/end_date ({self.start_date} to {self.end_date}); "
+                    f"expected {expected}"
+                )
         return self
 
 
 class DestinationProfile(BaseModel):
-    """Destination area profile used for scoring.
-
-    This represents a destination AREA (e.g. Ella, Mirissa), not an individual
-    attraction.
-    """
+    """Destination area profile used for scoring."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -253,6 +236,7 @@ class ShortlistItem(BaseModel):
     breakdown: ScoreBreakdown
     evidence_score: float = Field(ge=0.0, le=1.0)
     role: RoleType
+    selection_reason: Optional[str] = None
 
 
 class DestinationShortlist(BaseModel):
@@ -270,4 +254,5 @@ class DestinationShortlist(BaseModel):
     confidence_breakdown: Dict[str, float] = Field(default_factory=dict)
     confidence_explanation: str = ""
     data_source: str
+    member_coverage: Dict[str, str] = Field(default_factory=dict)
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

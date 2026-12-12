@@ -42,11 +42,8 @@ class DestinationFilter:
     """Apply hard filters and soft penalties to destination candidates."""
 
     def __init__(self, config: Dict[str, Any] | None = None) -> None:
-        """Create a filter.
-
-        Args:
-            config: Optional loaded configuration.
-        """
+        """Create a filter."""
+        
         self.config = config or load_config()
         thresholds = self.config.get("thresholds", {})
         filters_cfg = self.config.get("filters", {})
@@ -79,16 +76,6 @@ class DestinationFilter:
         relax: Set[str] | None = None,
     ) -> Tuple[List[DestinationProfile], List[Dict[str, Any]]]:
         """Apply hard filters and return kept destinations and removals.
-
-        Args:
-            profile: Normalised PPE profile.
-            vibe_profile: Vibe profile (hard_avoid used for avoid-tag filter).
-            destinations: Candidate destinations.
-            relax: Optional set of filter IDs to skip. Non-relaxable filters
-                (exclude, avoid_tag, budget) are never relaxed even if passed.
-
-        Returns:
-            (kept, removed) where removed items contain area_id, reason, filter.
         """
         relax = self._normalise_relax(relax)
         kept: List[DestinationProfile] = []

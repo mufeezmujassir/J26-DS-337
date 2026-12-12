@@ -14,7 +14,7 @@ from .confidence import ConfidenceEstimator
 from .explainer import ShortlistExplainer
 from .filters import DestinationFilter
 from .models import DestinationShortlist, PPEProfile, ShortlistItem, VibeProfile
-from .ppe_adapter import PPEAdapter
+from .ppe_adapter import PPEAdapter, PPEValidationError
 from .repository import ProfileRepository, get_repository
 from .scorer import DestinationScorer
 from .shortlist import ScoredCandidate, ShortlistBuilder
@@ -151,14 +151,16 @@ class VibeToDestinationMapper:
                 data_source=data_source,
             )
 
+        except PPEValidationError:
+            # Invalid input must propagate as a typed validation error.
+            raise
         except Exception as exc:
-            LOGGER.exception("Failed to map destinations: %s", exc)
+            LOGGER.exception("Mapper failed internally: %s", exc)
             fallback_vibe = VibeProfile(weights={}, hard_avoid=[], sources={})
-            assumptions.append(f"Mapping failed gracefully: {exc}")
             return self._empty_shortlist(
                 vibe_profile=fallback_vibe,
-                assumptions=assumptions,
-                notes=notes,
+                assumptions=["Mapper failed internally; returned empty shortlist."],
+                notes=[],
                 removed=[],
                 data_source=self.get_data_source(),
                 overall_confidence=0.0,
@@ -275,13 +277,6 @@ class VibeToDestinationMapper:
         assumptions: List[str],
     ) -> Tuple[List[ScoredCandidate], List[Dict[str, str]], Optional[str]]:
         """Relax least important hard filters when no candidates remain.
-
-        Retry order:
-          1) relax {"short_trip_distance"}
-          2) relax {"short_trip_distance", "season"}
-
-        Exclude/avoid_tag/budget are never relaxed (enforced by DestinationFilter).
-        Uses the same scoring path so scorer assumptions are kept/deduped.
         """
         relax_attempts: List[set[str]] = [
             {"short_trip_distance"},
