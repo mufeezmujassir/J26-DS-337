@@ -172,6 +172,13 @@ shortlist_size:
   long_trip_size: 7
   reserve_size: 3
 
+# Calibrated shortlist (disabled by default). When enabled, computes diagnostics
+# and can apply a minimum score cutoff before final selection.
+shortlist_calibration:
+  enabled: false
+  min_score: 0.0
+  method: none
+
 budget_tiers_usd_per_day:
   budget_max: 30
   mid_max: 80

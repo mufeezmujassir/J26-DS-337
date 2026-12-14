@@ -45,9 +45,14 @@ class ShortlistBuilder:
         self.long_trip_days = int(shortlist_cfg.get("long_trip_days", 7))
         self.long_trip_size = int(shortlist_cfg.get("long_trip_size", 7))
         self.reserve_size = int(shortlist_cfg.get("reserve_size", 3))
+        calibration_cfg = self.config.get("shortlist_calibration", {}) or {}
+        self.calibration_enabled = bool(calibration_cfg.get("enabled", False))
+        self.calibration_min_score = float(calibration_cfg.get("min_score", 0.0))
+        self.calibration_method = str(calibration_cfg.get("method", "none"))
         self.last_notes: List[str] = []
         self.last_close_scores: bool = False
         self.last_interest_coverage: Dict[str, str] = {}
+        self.last_selection_diagnostics: Dict[str, float] = {}
 
     def build(
         self,
@@ -63,10 +68,17 @@ class ShortlistBuilder:
         self.last_notes = []
         self.last_close_scores = False
         self.last_interest_coverage = {}
+        self.last_selection_diagnostics = {}
         member_coverage: Dict[str, str] = {}
 
         if not scored:
             return [], [], {}
+
+        scored, calibration_diagnostics, calibration_notes = self._apply_calibration(scored)
+        self.last_selection_diagnostics = calibration_diagnostics
+        self.last_notes.extend(calibration_notes)
+        if not scored:
+            return [], [], member_coverage
 
         target = self.target_size(profile)
         ranked = sorted(scored, key=lambda c: c.breakdown.total, reverse=True)
@@ -188,6 +200,50 @@ class ShortlistBuilder:
     def _target_size(self, profile: PPEProfile) -> int:
         """Backward-compatible alias for target_size()."""
         return self.target_size(profile)
+
+    def _apply_calibration(
+        self, scored: List[ScoredCandidate]
+    ) -> Tuple[List[ScoredCandidate], Dict[str, float], List[str]]:
+        """Apply optional shortlist calibration.
+
+        When disabled (default), returns candidates unchanged and no diagnostics.
+        When enabled, computes score-distribution diagnostics and optionally filters
+        by ``min_score``.
+        """
+        if not self.calibration_enabled:
+            return scored, {}, []
+
+        values = [float(c.breakdown.total) for c in scored]
+        if not values:
+            return scored, {}, []
+        mean = sum(values) / len(values)
+        variance = sum((v - mean) ** 2 for v in values) / len(values)
+        std = variance ** 0.5
+        diagnostics: Dict[str, float] = {
+            "candidate_count": float(len(values)),
+            "score_min": round(min(values), 6),
+            "score_max": round(max(values), 6),
+            "score_mean": round(mean, 6),
+            "score_std": round(std, 6),
+            "score_spread": round(max(values) - min(values), 6),
+            "calibration_min_score": round(self.calibration_min_score, 6),
+        }
+        notes: List[str] = []
+        filtered = scored
+        if self.calibration_min_score > 0.0:
+            filtered = [c for c in scored if float(c.breakdown.total) >= self.calibration_min_score]
+            diagnostics["filtered_out_below_min_score"] = float(len(scored) - len(filtered))
+            if len(filtered) != len(scored):
+                notes.append(
+                    f"Calibrated shortlist removed {len(scored) - len(filtered)} candidate(s) below min_score={self.calibration_min_score:.3f}."
+                )
+            if not filtered:
+                # Safety: do not return empty due to aggressive threshold; keep original.
+                notes.append("Calibration min_score removed all candidates; keeping unfiltered candidates.")
+                filtered = scored
+                diagnostics["min_score_fallback_used"] = 1.0
+        diagnostics["kept_count"] = float(len(filtered))
+        return filtered, diagnostics, notes
 
     def _normalised_relevance_map(self, scored: List[ScoredCandidate]) -> Dict[str, float]:
         """Min-max normalise relevance across all scored candidates once.

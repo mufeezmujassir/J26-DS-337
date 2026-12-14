@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .filters import DestinationFilter
 from .models import DestinationProfile, PPEProfile, ScoreBreakdown, VibeProfile
+from .semantic import SemanticMatcher, SemanticPrepareResult
 from .utils import (
     clamp,
     is_colombo_like_departure,
@@ -63,7 +64,19 @@ class DestinationScorer:
         self.multi_stop_after_days = int(stay_cfg.get("multi_stop_after_days", 4))
 
         self._filter = destination_filter or DestinationFilter(self.config)
+        self.semantic_matcher = SemanticMatcher(self.config)
         self.last_assumptions: List[str] = []
+        self.last_semantic: SemanticPrepareResult | None = None
+
+    def prepare(
+        self,
+        profile: PPEProfile,
+        vibe_profile: VibeProfile,
+        candidates: List[DestinationProfile],
+    ) -> SemanticPrepareResult:
+        """Prepare semantic matching for a candidate set (lazy, cached matcher)."""
+        self.last_semantic = self.semantic_matcher.prepare(profile, candidates)
+        return self.last_semantic
 
     def score(
         self,
@@ -112,6 +125,10 @@ class DestinationScorer:
         for assumption in [budget_assumption, season_assumption, stay_assumption, practical_assumption]:
             if assumption:
                 assumptions.append(assumption)
+
+        # Use prepared semantic score when explicit value was not provided.
+        if semantic_match is None and self.last_semantic is not None and self.last_semantic.active:
+            semantic_match = self.last_semantic.scores_by_area_id.get(destination.area_id)
 
         if penalties is None:
             penalties = self._filter.soft_penalties(profile, destination)

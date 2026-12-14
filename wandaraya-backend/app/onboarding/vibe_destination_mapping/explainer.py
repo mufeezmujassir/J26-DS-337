@@ -42,9 +42,12 @@ class ShortlistExplainer:
         item: ShortlistItem,
         vibe_profile: VibeProfile,
         destination: DestinationProfile,
+        best_phrase: str | None = None,
+        semantic_active: bool = False,
+        is_top_third: bool = False,
     ) -> Tuple[List[str], List[str]]:
         """Generate reasons for and against a shortlist item."""
-        reasons_for = self._reasons_for(item, vibe_profile, destination)
+        reasons_for = self._reasons_for(item, vibe_profile, destination, best_phrase, semantic_active, is_top_third)
         reasons_against = self._reasons_against(item)
         return reasons_for, reasons_against
 
@@ -53,9 +56,15 @@ class ShortlistExplainer:
         item: ShortlistItem,
         vibe_profile: VibeProfile,
         destination: DestinationProfile,
+        best_phrase: str | None = None,
+        semantic_active: bool = False,
+        is_top_third: bool = False,
     ) -> List[str]:
         """Build positive reasons."""
         reasons: List[str] = []
+
+        if semantic_active and is_top_third and best_phrase:
+            reasons.append(format_reason(f"Matches your vibe: '{best_phrase}'"))
 
         contributions: List[Tuple[str, float]] = []
         for tag, weight in vibe_profile.weights.items():

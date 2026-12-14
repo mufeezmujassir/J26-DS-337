@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .confidence import ConfidenceEstimator
 from .explainer import ShortlistExplainer
 from .filters import DestinationFilter
-from .models import DestinationShortlist, PPEProfile, ShortlistItem, VibeProfile
+from .models import Counterfactual, DestinationShortlist, PPEProfile, ShortlistItem, VibeProfile
 from .ppe_adapter import PPEAdapter, PPEValidationError
 from .repository import ProfileRepository, get_repository
 from .scorer import DestinationScorer
@@ -111,24 +111,20 @@ class VibeToDestinationMapper:
                 if cand.destination.area_id not in seen_semantic:
                     semantic_candidates.append(cand.destination)
                     seen_semantic.add(cand.destination.area_id)
-            semantic_scores, semantic_used, semantic_notes = self._semantic_scores_for_candidates(
-                normalised_profile, semantic_candidates
-            )
-            notes.extend(semantic_notes)
-            scored = self._score_destinations(normalised_profile, vibe_profile, kept, assumptions, semantic_scores)
-            # Ensure restored must-include candidates carry semantic score when available.
-            if semantic_scores:
+            semantic_result = self.scorer.prepare(normalised_profile, vibe_profile, semantic_candidates)
+            assumptions.extend([a for a in semantic_result.assumptions if a not in assumptions])
+            notes.extend(semantic_result.notes)
+            semantic_used = bool(semantic_result.active)
+
+            scored = self._score_destinations(normalised_profile, vibe_profile, kept, assumptions)
+            # Ensure restored must-include candidates are scored with prepared semantic context.
+            if scored_restored:
                 rescored_restored: List[ScoredCandidate] = []
                 for cand in scored_restored:
-                    sem = semantic_scores.get(cand.destination.area_id)
-                    if sem is None:
-                        rescored_restored.append(cand)
-                        continue
                     breakdown, _score_assumptions = self.scorer.score_with_assumptions(
                         normalised_profile,
                         vibe_profile,
                         cand.destination,
-                        semantic_match=sem,
                     )
                     rescored_restored.append(ScoredCandidate(destination=cand.destination, breakdown=breakdown))
                 scored_restored = rescored_restored
@@ -137,11 +133,12 @@ class VibeToDestinationMapper:
             # Relax least important filters if empty (distance first, then season).
             if not scored:
                 LOGGER.warning("No candidates after hard filtering; attempting relaxed fallback")
-                scored, removed, relax_assumption = self._relax_and_score(
+                scored, removed, relax_assumption, relax_notes = self._relax_and_score(
                     normalised_profile, vibe_profile, destinations, assumptions
                 )
                 if relax_assumption:
                     assumptions.append(relax_assumption)
+                notes.extend(relax_notes)
                 semantic_used = semantic_used or any(c.breakdown.semantic_match is not None for c in scored)
 
             # 6. Build the diverse shortlist and the reserve list.
@@ -150,11 +147,29 @@ class VibeToDestinationMapper:
                 scored, normalised_profile, vibe_profile
             )
             notes.extend(self.shortlist_builder.last_notes)
+            selection_diagnostics = dict(getattr(self.shortlist_builder, "last_selection_diagnostics", {}) or {})
 
             # 7. Generate reasons.
             LOGGER.info("Step 7/9: generating reasons")
-            primary = self._attach_reasons(primary, vibe_profile, must_warning_by_area)
-            reserve = self._attach_reasons(reserve, vibe_profile, must_warning_by_area={})
+            best_phrases = (
+                self.scorer.last_semantic.best_phrase_by_area_id
+                if self.scorer.last_semantic is not None and self.scorer.last_semantic.active
+                else {}
+            )
+            primary = self._attach_reasons(
+                primary,
+                vibe_profile,
+                must_warning_by_area,
+                semantic_active=semantic_used,
+                best_phrases=best_phrases,
+            )
+            reserve = self._attach_reasons(
+                reserve,
+                vibe_profile,
+                must_warning_by_area={},
+                semantic_active=semantic_used,
+                best_phrases=best_phrases,
+            )
 
             # 8. Compute confidence.
             LOGGER.info("Step 8/9: computing confidence")
@@ -172,7 +187,7 @@ class VibeToDestinationMapper:
                 config_hash=config_hash(self.config),
                 data_version=None,
                 scoring_mode="hybrid" if semantic_used else "tags_only",
-                selection_diagnostics={},
+                selection_diagnostics=selection_diagnostics,
                 counterfactuals=[],
                 items=primary,
                 reserve=reserve,
@@ -284,92 +299,6 @@ class VibeToDestinationMapper:
                 seen.add(cand.destination.area_id)
         return merged
 
-    def _semantic_scores_for_candidates(
-        self,
-        profile: PPEProfile,
-        destinations: List[Any],
-    ) -> Tuple[Dict[str, float], bool, List[str]]:
-        """Compute semantic_match scores for destinations when enabled.
-
-        Returns:
-            (scores_by_area_id, semantic_used, notes)
-        """
-        semantic_cfg = (self.config.get("semantic") or {})
-        if not bool(semantic_cfg.get("enabled", False)):
-            return {}, False, []
-
-        notes: List[str] = []
-        phrases = [str(p).strip() for p in (profile.vibe_phrases or []) if str(p).strip()]
-        if not phrases:
-            notes.append("Semantic scoring enabled but no vibe_phrases provided; semantic_match not used.")
-            return {}, False, notes
-
-        try:
-            from .embeddings import (
-                AreaEmbeddingStore,
-                FakeEmbeddingProvider,
-                SentenceTransformerProvider,
-                compute_semantic_scores,
-            )
-
-            provider_name = str(semantic_cfg.get("provider", "sentence_transformer"))
-            if provider_name == "fake":
-                provider = FakeEmbeddingProvider()
-            else:
-                provider = SentenceTransformerProvider(
-                    model_name=str(semantic_cfg.get("model_name", "intfloat/multilingual-e5-small")),
-                    query_prefix=str(semantic_cfg.get("query_prefix", "query: ")),
-                    passage_prefix=str(semantic_cfg.get("passage_prefix", "passage: ")),
-                    cache_dir=semantic_cfg.get("embedding_cache_dir", "data/embedding_cache"),
-                )
-
-            store = AreaEmbeddingStore(
-                embeddings_path=semantic_cfg.get("embeddings_path", "data/area_embeddings.npz"),
-                meta_path=semantic_cfg.get("embedding_meta_path", "data/embedding_meta.json"),
-            )
-
-            # Collect area vectors; only score areas present in store.
-            area_ids: List[str] = []
-            vectors: List[Any] = []
-            missing: List[str] = []
-            for destination in destinations:
-                vector = store.get(destination.area_id)
-                if vector is None:
-                    missing.append(destination.area_id)
-                    continue
-                area_ids.append(destination.area_id)
-                vectors.append(vector)
-
-            if not area_ids:
-                notes.append("Semantic scoring enabled but no area embeddings were available; semantic_match not used.")
-                return {}, False, notes
-            if missing:
-                notes.append(
-                    f"Semantic embeddings missing for {len(missing)} area(s); those areas use no semantic_match."
-                )
-
-            # If store model differs from provider, warn but continue (fake/store or compatible dims).
-            if store.model and provider.name and store.model != provider.name:
-                notes.append(
-                    f"Semantic store model '{store.model}' differs from provider '{provider.name}'; scores may be unreliable."
-                )
-
-            import numpy as np
-
-            query_vectors = provider.embed(phrases, kind="query")
-            area_matrix = np.stack([np.asarray(v, dtype=np.float32) for v in vectors])
-            scores = compute_semantic_scores(
-                query_vectors=query_vectors,
-                area_ids=area_ids,
-                area_matrix=area_matrix,
-                aggregation=str(semantic_cfg.get("phrase_aggregation", "mean")),
-                normalisation=str(semantic_cfg.get("normalisation", "minmax")),
-            )
-            return scores, True, notes
-        except Exception as exc:
-            LOGGER.warning("Semantic scoring unavailable; falling back to tags-only: %s", exc)
-            notes.append(f"Semantic scoring unavailable ({exc}); fell back to tags-only scoring.")
-            return {}, False, notes
 
     def _score_destinations(
         self,
@@ -377,19 +306,15 @@ class VibeToDestinationMapper:
         vibe_profile: VibeProfile,
         destinations: List[Any],
         assumptions: List[str],
-        semantic_scores: Optional[Dict[str, float]] = None,
     ) -> List[ScoredCandidate]:
         """Score destinations and collect assumptions."""
         scored: List[ScoredCandidate] = []
         seen_assumptions = set(assumptions)
-        semantic_scores = semantic_scores or {}
         for destination in destinations:
-            semantic_match = semantic_scores.get(destination.area_id)
             breakdown, score_assumptions = self.scorer.score_with_assumptions(
                 profile,
                 vibe_profile,
                 destination,
-                semantic_match=semantic_match,
             )
             for assumption in score_assumptions:
                 if assumption not in seen_assumptions:
@@ -404,52 +329,62 @@ class VibeToDestinationMapper:
         vibe_profile: VibeProfile,
         destinations: List[Any],
         assumptions: List[str],
-    ) -> Tuple[List[ScoredCandidate], List[Dict[str, str]], Optional[str]]:
-        """Relax least important hard filters when no candidates remain.
-        """
+    ) -> Tuple[List[ScoredCandidate], List[Dict[str, str]], Optional[str], List[str]]:
+        """Relax least important hard filters when no candidates remain."""
         relax_attempts: List[set[str]] = [
             {"short_trip_distance"},
             {"short_trip_distance", "season"},
         ]
 
         last_removed: List[Dict[str, str]] = []
+        notes: List[str] = []
         for relax_set in relax_attempts:
             kept, removed = self.filter.apply_hard_filters(
                 profile, vibe_profile, destinations, relax=relax_set
             )
             last_removed = removed
             if kept:
-                semantic_scores, _semantic_used, semantic_notes = self._semantic_scores_for_candidates(profile, kept)
-                for note in semantic_notes:
-                    if note not in assumptions:
-                        # notes are not assumptions; but keep mapper simple - ignore here
-                        pass
-                scored = self._score_destinations(profile, vibe_profile, kept, assumptions, semantic_scores)
+                semantic_result = self.scorer.prepare(profile, vibe_profile, kept)
+                assumptions.extend([a for a in semantic_result.assumptions if a not in assumptions])
+                notes.extend(semantic_result.notes)
+                scored = self._score_destinations(profile, vibe_profile, kept, assumptions)
                 if scored:
                     relaxed_names = ", ".join(sorted(relax_set))
                     msg = (
                         f"Relaxed filters: {relaxed_names} because no area matched all constraints."
                     )
-                    return scored, removed, msg
+                    return scored, removed, msg, notes
 
         # Still empty after allowed relaxations.
-        return [], last_removed, "No candidates available even after relaxing softest filters (season, short_trip_distance)."
+        return [], last_removed, "No candidates available even after relaxing softest filters (season, short_trip_distance).", notes
 
     def _attach_reasons(
         self,
         items: List[ShortlistItem],
         vibe_profile: VibeProfile,
         must_warning_by_area: Dict[str, str] | None = None,
+        semantic_active: bool = False,
+        best_phrases: Optional[Dict[str, str]] = None,
     ) -> List[ShortlistItem]:
         """Attach reasons to shortlist items."""
         must_warning_by_area = must_warning_by_area or {}
+        best_phrases = best_phrases or {}
         explained: List[ShortlistItem] = []
-        for item in items:
+        n = len(items)
+        top_third_cutoff = max(1, (n + 2) // 3)  # ceil(n/3)
+        for idx, item in enumerate(items, start=1):
             destination = self.repository.get(item.area_id)
             reasons_for = list(item.reasons_for)
             reasons_against = list(item.reasons_against)
             if destination is not None:
-                reasons_for, reasons_against = self.explainer.explain(item, vibe_profile, destination)
+                reasons_for, reasons_against = self.explainer.explain(
+                    item,
+                    vibe_profile,
+                    destination,
+                    best_phrase=best_phrases.get(item.area_id),
+                    semantic_active=semantic_active,
+                    is_top_third=(idx <= top_third_cutoff),
+                )
             warning = must_warning_by_area.get(item.area_id)
             if warning:
                 # Prefix as required, keep it prominent.
@@ -516,6 +451,144 @@ class VibeToDestinationMapper:
             data_source=data_source,
             member_coverage=member_coverage or {},
         )
+
+    def counterfactuals(
+        self,
+        profile: PPEProfile,
+        base_result: DestinationShortlist | None = None,
+        max_items: int = 3,
+    ) -> List[Counterfactual]:
+        """Compute small what-if counterfactuals (explicit call; not run by default).
+
+        Args:
+            profile: Original PPE profile.
+            base_result: Optional already-computed base shortlist.
+            max_items: Maximum number of counterfactuals to return.
+
+        Returns:
+            List of Counterfactual entries describing observed ranking/score changes.
+        """
+        if max_items <= 0:
+            return []
+        normalised_profile, _ = self.adapter.adapt(profile)
+        base = base_result or self.map_to_destinations(normalised_profile)
+        base_rank = {item.area_id: item.rank for item in base.items}
+        base_score = {item.area_id: item.score for item in base.items}
+        base_top = base.items[0].area_id if base.items else None
+
+        candidates: List[Tuple[str, PPEProfile]] = []
+        tier_order = ["budget", "mid", "luxury"]
+        if normalised_profile.budget_tier in tier_order:
+            idx = tier_order.index(normalised_profile.budget_tier)
+            if idx + 1 < len(tier_order):
+                candidates.append(
+                    (
+                        f"budget_tier={tier_order[idx + 1]}",
+                        normalised_profile.model_copy(update={"budget_tier": tier_order[idx + 1]}),
+                    )
+                )
+            if idx - 1 >= 0:
+                candidates.append(
+                    (
+                        f"budget_tier={tier_order[idx - 1]}",
+                        normalised_profile.model_copy(update={"budget_tier": tier_order[idx - 1]}),
+                    )
+                )
+        if normalised_profile.duration_days is not None:
+            longer = int(normalised_profile.duration_days) + 2
+            shorter = int(normalised_profile.duration_days) - 2
+            if shorter >= 2:
+                candidates.append(
+                    (f"duration_days={shorter}", normalised_profile.model_copy(update={"duration_days": shorter}))
+                )
+            candidates.append(
+                (f"duration_days={longer}", normalised_profile.model_copy(update={"duration_days": longer}))
+            )
+        if normalised_profile.avoid_tags:
+            removed = normalised_profile.avoid_tags[0]
+            candidates.append(
+                (
+                    f"remove avoid_tag '{removed}'",
+                    normalised_profile.model_copy(update={"avoid_tags": [t for t in normalised_profile.avoid_tags if t != removed]}),
+                )
+            )
+
+        results: List[Counterfactual] = []
+        seen_changes: set[str] = set()
+        for change, changed_profile in candidates:
+            if change in seen_changes:
+                continue
+            seen_changes.add(change)
+            try:
+                alt = self.map_to_destinations(changed_profile)
+            except Exception:
+                continue
+            alt_rank = {item.area_id: item.rank for item in alt.items}
+            alt_score = {item.area_id: item.score for item in alt.items}
+            alt_top = alt.items[0].area_id if alt.items else None
+
+            # Prefer reporting a top-area change.
+            if base_top and alt_top and alt_top != base_top:
+                results.append(
+                    Counterfactual(
+                        change=change,
+                        effect_text=f"Top area changes from '{base_top}' to '{alt_top}'.",
+                        area_id=alt_top,
+                        direction="promoted",
+                    )
+                )
+                if len(results) >= max_items:
+                    break
+                continue
+
+            # Otherwise report largest rank/score movement among base top items.
+            best_move: Tuple[int, float, str, str] | None = None  # (rank_delta, score_delta, area_id, direction)
+            for area_id, old_rank in base_rank.items():
+                new_rank = alt_rank.get(area_id)
+                new_score = alt_score.get(area_id, base_score.get(area_id, 0.0))
+                old_score = base_score.get(area_id, 0.0)
+                if new_rank is None:
+                    # dropped out of primary shortlist
+                    delta_rank = len(alt.items) + 1 - old_rank
+                    delta_score = new_score - old_score
+                    move = (abs(delta_rank), abs(delta_score), area_id, "demoted")
+                else:
+                    delta_rank = old_rank - new_rank  # positive means promoted
+                    delta_score = new_score - old_score
+                    direction = "promoted" if delta_rank > 0 or delta_score > 0.0001 else ("demoted" if delta_rank < 0 or delta_score < -0.0001 else "unchanged")
+                    move = (abs(delta_rank), abs(delta_score), area_id, direction)
+                if move[3] == "unchanged":
+                    continue
+                if best_move is None or (move[0], move[1]) > (best_move[0], best_move[1]):
+                    best_move = move
+
+            if best_move is None:
+                continue
+            _, _, area_id, direction = best_move
+            old_rank = base_rank.get(area_id)
+            new_rank = alt_rank.get(area_id)
+            if new_rank is None:
+                effect = f"'{area_id}' drops out of the primary shortlist (was rank {old_rank})."
+            elif old_rank is None:
+                effect = f"'{area_id}' enters the primary shortlist at rank {new_rank}."
+            elif new_rank != old_rank:
+                effect = f"'{area_id}' moves from rank {old_rank} to {new_rank}."
+            else:
+                delta = alt_score.get(area_id, 0.0) - base_score.get(area_id, 0.0)
+                sign = "+" if delta >= 0 else ""
+                effect = f"'{area_id}' stays rank {new_rank} but score changes ({sign}{delta:.3f})."
+            results.append(
+                Counterfactual(
+                    change=change,
+                    effect_text=effect,
+                    area_id=area_id,
+                    direction=direction,
+                )
+            )
+            if len(results) >= max_items:
+                break
+
+        return results
 
     def explain(self, shortlist: DestinationShortlist) -> str:
         """Return a human-readable explanation of a shortlist."""
