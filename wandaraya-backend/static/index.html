@@ -1271,6 +1271,10 @@
       <div class="brand-badge">Component 2: Multimodal & Scenic</div>
     </div>
     <div class="header-actions">
+      <button id="open-chatbot-btn" type="button" onclick="toggleChatbotDrawer(true)" style="background: linear-gradient(135deg, #00d2ff, #3b82f6); color: #050a18; border: none; border-radius: 999px; padding: 6px 14px; font-size: 11.5px; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 0 14px rgba(0,210,255,0.35);">
+        <span>💬</span>
+        <span>AI Route Assistant</span>
+      </button>
       <div class="api-status">
         <div class="status-dot"></div>
         <span>All-Island Network Connected</span>
@@ -1354,20 +1358,7 @@
             <div>
               <label style="font-size: 10px; color: #94a3b8; display: block; margin-bottom: 3px;">VEHICLE MODEL / SPECIFICATION</label>
               <select id="vehicle-select" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #f8fafc; font-size: 11px; padding: 6px 8px; border-radius: 6px; outline: none; cursor: pointer;">
-                <option value="1">Suzuki Wagon R FX/FZ (33.4 km/L • JC08 Mild Hybrid)</option>
-                <option value="2">Toyota Prius 4th Gen (3.9 L/100 km • WLTP Full Hybrid)</option>
-                <option value="3">Toyota Aqua / Prius c (3.8 L/100 km • WLTP Full Hybrid)</option>
-                <option value="4">Toyota Corolla Axio Hybrid (33.8 km/L • JC08 Hybrid)</option>
-                <option value="5">Toyota Corolla Axio Petrol (18.0 km/L • JC08 ICE)</option>
-                <option value="6">Honda Vezel / HR-V (27.0 km/L • JC08 Hybrid)</option>
-                <option value="7">Honda Grace / City Hybrid (34.4 km/L • JC08 Hybrid)</option>
-                <option value="8">Suzuki Alto 800 (22.0 km/L • ARAI ICE)</option>
-                <option value="9">Suzuki Alto K10 (24.9 km/L • ARAI ICE)</option>
-                <option value="10">Toyota Raize 1.0T (5.6 L/100 km • WLTP ICE)</option>
-                <option value="11">Toyota Land Cruiser Prado (7.9 L/100 km • WLTP Diesel)</option>
-                <option value="12">Mitsubishi Montero Sport (8.0 L/100 km • ADR Diesel)</option>
-                <option value="13">Perodua Axia 1.0L (21.6 km/L • NEDC ICE)</option>
-                <option value="14">Hyundai Tucson 2.0D (6.3 L/100 km • WLTP Diesel)</option>
+                <option value="1">Loading verified vehicles from /api/vehicles/fuel-efficiency...</option>
                 <option value="custom">⚙ Custom Average Fuel Efficiency (Manual Entry)</option>
               </select>
             </div>
@@ -1388,11 +1379,7 @@
               <div style="flex: 1;">
                 <label style="font-size: 10px; color: #94a3b8; display: block; margin-bottom: 3px;">CEYPETCO FUEL GRADE</label>
                 <select id="fuel-grade-select" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #f8fafc; font-size: 11px; padding: 6px 8px; border-radius: 6px; outline: none; cursor: pointer;">
-                  <option value="Petrol 92 Octane">Petrol 92 Octane (Rs. 414.00/L)</option>
-                  <option value="Petrol 95 Octane">Petrol 95 Octane (Rs. 475.00/L)</option>
-                  <option value="Auto Diesel">Auto Diesel (Rs. 392.00/L)</option>
-                  <option value="Super Diesel">Super Diesel (Rs. 528.00/L)</option>
-                  <option value="Kerosene">Kerosene (Rs. 285.00/L)</option>
+                  <option value="Petrol 92 Octane">Loading Ceypetco tariffs from /api/fuel-prices...</option>
                 </select>
               </div>
               <div style="display: flex; align-items: flex-end; padding-bottom: 4px;">
@@ -1405,9 +1392,66 @@
           </div>
         </div>
 
+        <!-- Route Selection Profile & Constraints Panel -->
+        <div style="margin-top: 10px; margin-bottom: 10px; padding: 10px 12px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <span style="font-size: 11px; font-weight: 700; color: #34d399; text-transform: uppercase; letter-spacing: 0.5px;">🎯 Best Route Profile</span>
+            <button type="button" id="toggle-constraints-btn" style="background: none; border: none; color: #38bdf8; font-size: 10px; font-weight: 700; cursor: pointer;">Constraints & Modes ▼</button>
+          </div>
+          <select id="opt-preference-select" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #f8fafc; font-size: 11px; padding: 6px 8px; border-radius: 6px; outline: none; cursor: pointer;">
+            <option value="best_balanced">Best Balanced (Risk 40%, Time 35%, Cost 15%, Dist 10%)</option>
+            <option value="safest">Safest Eligible Route (Risk 70%)</option>
+            <option value="fastest">Fastest Route (Time 70%)</option>
+            <option value="cheapest">Cheapest Route (Cost 70%)</option>
+            <option value="shortest">Shortest Route (Distance 70%)</option>
+            <option value="min_transfer">Minimum Transfers (Transfers 65%)</option>
+            <option value="custom">Custom Weights (Normalized to 1.0)</option>
+          </select>
+
+          <div id="custom-weights-panel" style="display: none; margin-top: 8px; padding: 8px; background: rgba(30, 41, 59, 0.5); border-radius: 6px; border: 1px dashed #38bdf8;">
+            <div style="font-size: 10px; color: #38bdf8; font-weight: 700; margin-bottom: 6px;">CUSTOM PRIORITY WEIGHTS (AUTO-NORMALIZED)</div>
+            <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;">
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Risk</label><input id="cw-risk" type="number" step="0.05" min="0" value="0.40" style="width: 100%; background: #0b1120; border: 1px solid #475569; color: #fff; font-size: 10px; padding: 3px; border-radius: 4px;"></div>
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Time</label><input id="cw-time" type="number" step="0.05" min="0" value="0.35" style="width: 100%; background: #0b1120; border: 1px solid #475569; color: #fff; font-size: 10px; padding: 3px; border-radius: 4px;"></div>
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Cost</label><input id="cw-cost" type="number" step="0.05" min="0" value="0.15" style="width: 100%; background: #0b1120; border: 1px solid #475569; color: #fff; font-size: 10px; padding: 3px; border-radius: 4px;"></div>
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Dist</label><input id="cw-dist" type="number" step="0.05" min="0" value="0.10" style="width: 100%; background: #0b1120; border: 1px solid #475569; color: #fff; font-size: 10px; padding: 3px; border-radius: 4px;"></div>
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Trf</label><input id="cw-trf" type="number" step="0.05" min="0" value="0.00" style="width: 100%; background: #0b1120; border: 1px solid #475569; color: #fff; font-size: 10px; padding: 3px; border-radius: 4px;"></div>
+            </div>
+          </div>
+
+          <div id="constraints-panel" style="display: none; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);">
+            <div style="font-size: 9.5px; color: #94a3b8; margin-bottom: 4px;">ALLOWED TRANSPORT MODES</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-size: 10.5px; color: #cbd5e1;">
+              <label><input type="checkbox" class="mode-allow-cb" value="train" checked> Train</label>
+              <label><input type="checkbox" class="mode-allow-cb" value="bus" checked> Bus</label>
+              <label><input type="checkbox" class="mode-allow-cb" value="car" checked> Car</label>
+              <label><input type="checkbox" class="mode-allow-cb" value="bike" checked> Bike</label>
+              <label><input type="checkbox" class="mode-allow-cb" value="walking" checked> Walk</label>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px;">
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Max Budget (LKR)</label><input id="max-budget-input" type="number" min="0" placeholder="Any" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff; font-size: 10.5px; padding: 4px 6px; border-radius: 4px;"></div>
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Max Time (min)</label><input id="max-duration-input" type="number" min="1" placeholder="Any" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff; font-size: 10.5px; padding: 4px 6px; border-radius: 4px;"></div>
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Max Transfers</label><input id="max-transfers-input" type="number" min="0" placeholder="Any" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff; font-size: 10.5px; padding: 4px 6px; border-radius: 4px;"></div>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 6px;">
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Travellers</label><input id="num-travellers-input" type="number" min="1" max="20" value="1" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff; font-size: 10.5px; padding: 4px 6px; border-radius: 4px;"></div>
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Max Walk (km)</label><input id="max-walk-input" type="number" min="0" step="0.5" placeholder="Any" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff; font-size: 10.5px; padding: 4px 6px; border-radius: 4px;"></div>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 6px;">
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Travel Date</label><input id="travel-date-input" type="date" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff; font-size: 10.5px; padding: 4px 6px; border-radius: 4px;"></div>
+              <div><label style="font-size: 9px; color: #94a3b8; display: block;">Departure Time</label><input id="departure-time-input" type="time" style="width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff; font-size: 10.5px; padding: 4px 6px; border-radius: 4px;"></div>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px; font-size: 10.5px; color: #cbd5e1;">
+              <label><input type="checkbox" id="avoid-high-susc-cb"> Avoid High Landslide-Susceptibility Segments</label>
+              <label><input type="checkbox" id="avoid-known-hazards-cb"> Avoid Segments with Known Severe Hazards</label>
+              <label><input type="checkbox" id="prefer-high-cov-cb" checked> Prefer Routes with Better Risk-Data Coverage</label>
+            </div>
+          </div>
+        </div>
+
         <!-- Find Routes Button -->
         <button class="calculate-btn" id="route-submit-btn">
-          <span>⚡</span> Compute All 5 Objectives
+          <span>⚡</span> Optimize Routes (Multi-Objective)
         </button>
       </div>
 
@@ -1470,6 +1514,17 @@
           <div id="recommended-route-desc" style="font-size: 11px; color: #cbd5e1; line-height: 1.4; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 6px;">
             Evaluation rationale loading...
           </div>
+          <div id="rec-quality-badges" style="display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px;"></div>
+          <div id="rec-category-pills" style="display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px;"></div>
+        </div>
+
+        <!-- Multi-Objective Candidate Comparison Table -->
+        <div id="ranked-comparison-card" style="display: none; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 10px 12px; margin-bottom: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-size: 11.5px; font-weight: 800; color: #f8fafc;">📊 Ranked Candidate Comparison</span>
+            <span id="ranked-feasible-count" style="font-size: 10px; font-weight: 700; color: #34d399;">0 Feasible</span>
+          </div>
+          <div id="ranked-candidates-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
         </div>
 
         <div class="section-title">
@@ -2178,7 +2233,19 @@
         const startParam = `${p1.lat.toFixed(4)},${p1.lng.toFixed(4)}`;
         const endParam = `${p2.lat.toFixed(4)},${p2.lng.toFixed(4)}`;
 
-        // Extract car fuel estimation parameters
+        // Extract profile, constraints, modes & Ceypetco fuel parameters
+        const optPrefEl = document.getElementById('opt-preference-select');
+        const optimizationPreference = optPrefEl ? optPrefEl.value : 'best_balanced';
+        const allowedModes = Array.from(document.querySelectorAll('.mode-allow-cb:checked')).map(cb => cb.value);
+        const excludedModes = ['train', 'bus', 'car', 'bike', 'walking'].filter(m => !allowedModes.includes(m));
+        const maxBudgetRaw = document.getElementById('max-budget-input')?.value;
+        const maxDurRaw = document.getElementById('max-duration-input')?.value;
+        const maxTrfRaw = document.getElementById('max-transfers-input')?.value;
+        const numTravRaw = document.getElementById('num-travellers-input')?.value;
+        const maxWalkRaw = document.getElementById('max-walk-input')?.value;
+        const travelDateRaw = document.getElementById('travel-date-input')?.value?.trim();
+        const departureTimeRaw = document.getElementById('departure-time-input')?.value?.trim();
+
         const vehSel = document.getElementById('vehicle-select');
         const vehicleId = vehSel ? vehSel.value : '1';
         const fuelSel = document.getElementById('fuel-grade-select');
@@ -2188,21 +2255,50 @@
         const customEff = document.getElementById('custom-efficiency-input') ? document.getElementById('custom-efficiency-input').value.trim() : '';
         const customUnit = document.getElementById('custom-efficiency-unit') ? document.getElementById('custom-efficiency-unit').value : 'km/L';
 
-        let url = `${apiBase}/api/routes/multimodal-plan?start=${startParam}&end=${endParam}&start_name=${encodeURIComponent(originInput)}&end_name=${encodeURIComponent(destInput)}&modes=train,bus,car,bike,walking`;
-        if (vehicleId && vehicleId !== 'custom') {
-          url += `&vehicle_id=${vehicleId}`;
+        const reqBody = {
+          origin: originInput || startParam,
+          destination: destInput || endParam,
+          origin_coord: { latitude: p1.lat, longitude: p1.lng },
+          destination_coord: { latitude: p2.lat, longitude: p2.lng },
+          allowed_modes: allowedModes.length ? allowedModes : ['train', 'bus', 'car', 'bike', 'walking'],
+          excluded_modes: excludedModes,
+          optimization_preference: optimizationPreference,
+          num_travellers: Math.max(1, parseInt(numTravRaw || '1', 10) || 1),
+          safety_preferences: {
+            prioritize_low_risk: true,
+            avoid_high_susceptibility: !!document.getElementById('avoid-high-susc-cb')?.checked,
+            avoid_known_hazards: !!document.getElementById('avoid-known-hazards-cb')?.checked,
+            prefer_high_risk_coverage: document.getElementById('prefer-high-cov-cb') ? !!document.getElementById('prefer-high-cov-cb').checked : true
+          },
+          fuel_type: fuelType,
+          is_return_trip: isReturn
+        };
+        if (optimizationPreference === 'custom') {
+          reqBody.custom_weights = {
+            risk: parseFloat(document.getElementById('cw-risk')?.value || '0.4') || 0,
+            time: parseFloat(document.getElementById('cw-time')?.value || '0.35') || 0,
+            cost: parseFloat(document.getElementById('cw-cost')?.value || '0.15') || 0,
+            distance: parseFloat(document.getElementById('cw-dist')?.value || '0.1') || 0,
+            transfers: parseFloat(document.getElementById('cw-trf')?.value || '0') || 0
+          };
         }
-        if (fuelType) {
-          url += `&fuel_type=${encodeURIComponent(fuelType)}`;
-        }
-        if (vehicleId === 'custom' && customEff) {
-          url += `&custom_efficiency_value=${encodeURIComponent(customEff)}&custom_efficiency_unit=${encodeURIComponent(customUnit)}`;
-        }
-        if (isReturn) {
-          url += `&is_return_trip=true`;
+        if (maxBudgetRaw !== '' && !isNaN(parseFloat(maxBudgetRaw))) reqBody.max_budget_lkr = parseFloat(maxBudgetRaw);
+        if (maxDurRaw !== '' && !isNaN(parseFloat(maxDurRaw))) reqBody.max_duration_min = parseFloat(maxDurRaw);
+        if (maxTrfRaw !== '' && !isNaN(parseInt(maxTrfRaw, 10))) reqBody.max_transfers = parseInt(maxTrfRaw, 10);
+        if (maxWalkRaw !== '' && !isNaN(parseFloat(maxWalkRaw))) reqBody.max_walking_km = parseFloat(maxWalkRaw);
+        if (travelDateRaw) reqBody.travel_date = travelDateRaw;
+        if (departureTimeRaw) reqBody.departure_time = departureTimeRaw;
+        if (vehicleId && vehicleId !== 'custom') reqBody.vehicle_id = parseInt(vehicleId, 10);
+        if (vehicleId === 'custom' && customEff && !isNaN(parseFloat(customEff))) {
+          reqBody.custom_efficiency_value = parseFloat(customEff);
+          reqBody.custom_efficiency_unit = customUnit;
         }
 
-        let response = await fetch(url);
+        let response = await fetch(`${apiBase}/api/routes/best-select`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(reqBody)
+        });
         if (!response.ok) {
           throw new Error(`API returned HTTP ${response.status}`);
         }
@@ -2216,8 +2312,8 @@
 
         renderResults(data);
       } catch (err) {
-        console.warn("Backend API unavailable, using high-precision local fallback model:", err);
-        simulateLocalFallback(originInput, destInput);
+        console.error("Backend API request failed:", err);
+        showApiUnavailableError(originInput, destInput, err && err.message ? err.message : String(err));
       } finally {
         setTimeout(() => {
           progressEl.style.display = 'none';
@@ -2291,32 +2387,98 @@
         }
       }
 
-      // Populate Recommended Lowest-Risk Route Banner
+      // Populate Recommended Route Banner (supports NO_FEASIBLE_ROUTE & BestRouteSelector outputs)
       const recBanner = document.getElementById('recommended-route-banner');
       if (recBanner) {
         recBanner.style.display = 'block';
-        const recRoute = (data.routes && data.routes.find(r => r.is_recommended)) || (data.routes ? data.routes[0] : null);
-        if (recRoute) {
-          const recTitle = document.getElementById('recommended-route-title');
-          const recRisk = document.getElementById('rec-risk-val');
-          const recSafety = document.getElementById('rec-safety-val');
-          const recMax = document.getElementById('rec-max-val');
-          const recDesc = document.getElementById('recommended-route-desc');
-          const recAlgo = document.getElementById('recommended-algo-badge');
+        const recTitle = document.getElementById('recommended-route-title');
+        const recRisk = document.getElementById('rec-risk-val');
+        const recSafety = document.getElementById('rec-safety-val');
+        const recMax = document.getElementById('rec-max-val');
+        const recDesc = document.getElementById('recommended-route-desc');
+        const recAlgo = document.getElementById('recommended-algo-badge');
+        const dqBadgesEl = document.getElementById('rec-quality-badges');
+        const catPillsEl = document.getElementById('rec-category-pills');
 
-          if (recTitle) recTitle.innerText = recRoute.route_name || "Safest Environmental Route";
-          if (recRisk) recRisk.innerText = `${recRoute.environmental_risk_score}/100`;
-          if (recSafety) recSafety.innerText = `${recRoute.safety_indicator}%`;
-          if (recMax) recMax.innerText = `${recRoute.maximum_segment_risk}/100`;
-          if (recDesc) recDesc.innerText = data.risk_explanation || recRoute.risk_explanation || "Optimal risk-minimizing corridor identified.";
-          if (recAlgo) recAlgo.innerText = `${data.optimization_algorithm || 'RAGRO'} (${data.optimization_status || 'OPTIMAL'})`;
+        if (data.status === 'NO_FEASIBLE_ROUTE') {
+          recBanner.style.background = 'rgba(239, 68, 68, 0.14)';
+          recBanner.style.borderColor = 'rgba(239, 68, 68, 0.6)';
+          if (recTitle) recTitle.innerText = 'No Feasible Route Satisfies Constraints';
+          if (recRisk) recRisk.innerText = 'N/A';
+          if (recSafety) recSafety.innerText = 'N/A';
+          if (recMax) recMax.innerText = 'N/A';
+          const suggs = (data.feasibility_diagnostics && data.feasibility_diagnostics.suggestions) ? data.feasibility_diagnostics.suggestions.join(' • ') : '';
+          if (recDesc) recDesc.innerText = `${data.risk_explanation || 'Constraints eliminated all routes.'} ${suggs}`.trim();
+          if (recAlgo) recAlgo.innerText = `${data.optimization_algorithm || 'BEST_SELECT'} (NO_FEASIBLE_ROUTE)`;
+          if (dqBadgesEl) dqBadgesEl.innerHTML = '';
+          if (catPillsEl) catPillsEl.innerHTML = '';
+        } else {
+          recBanner.style.background = 'linear-gradient(135deg, rgba(16, 185, 129, 0.15), rgba(6, 182, 212, 0.08))';
+          recBanner.style.borderColor = 'rgba(16, 185, 129, 0.4)';
+          const recRoute = data.recommended_route || (data.routes && data.routes.find(r => r.is_recommended)) || (data.routes ? data.routes[0] : null);
+          if (recRoute) {
+            const rRiskVal = recRoute.route_risk ?? recRoute.environmental_risk_score;
+            const rSafetyVal = recRoute.safety_score !== undefined ? recRoute.safety_score : recRoute.safety_indicator;
+            const rMaxVal = recRoute.max_segment_risk ?? recRoute.maximum_segment_risk;
+            const rModes = (recRoute.modes || []).map(m => m.toUpperCase()).join(' + ');
+            if (recTitle) recTitle.innerText = `${recRoute.route_name || 'Recommended Route'}${rModes ? ' (' + rModes + ')' : ''}`;
+            if (recRisk) recRisk.innerText = rRiskVal != null ? `${Number(rRiskVal).toFixed(1)}/100` : '--/100';
+            if (recSafety) recSafety.innerText = rSafetyVal != null ? `${Number(rSafetyVal).toFixed(1)}%` : 'Withheld (<50% cov)';
+            if (recMax) recMax.innerText = rMaxVal != null ? `${Number(rMaxVal).toFixed(1)}/100` : '--/100';
+            if (recDesc) recDesc.innerText = recRoute.explanation || data.risk_explanation || 'Multi-objective selection evaluated.';
+            if (recAlgo) recAlgo.innerText = `${data.optimization_algorithm || 'RAGRO_BEST_ROUTE_SELECTOR'} (${data.optimization_preference || 'best_balanced'})`;
+
+            if (dqBadgesEl) {
+              const dq = recRoute.data_quality || {};
+              const badges = [];
+              if (recRoute.weighted_score != null) badges.push(`SCORE ${Number(recRoute.weighted_score).toFixed(3)}`);
+              if (recRoute.transfers != null) badges.push(`${recRoute.transfers} TRANSFERS`);
+              if (recRoute.data_coverage_pct != null) badges.push(`COV ${Number(recRoute.data_coverage_pct).toFixed(0)}% (${recRoute.risk_confidence || ''})`);
+              if (dq.travel_time_status) badges.push(`TIME: ${dq.travel_time_status}`);
+              if (dq.cost_status) badges.push(`COST: ${dq.cost_status}`);
+              if (dq.risk_status) badges.push(`RISK: ${dq.risk_status}`);
+              if (recRoute.is_pareto_optimal) badges.push('PARETO OPTIMAL');
+              dqBadgesEl.innerHTML = badges.map(b => `<span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:5px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:#bae6fd;">${b}</span>`).join('');
+            }
+            if (catPillsEl && data.recommendation_categories) {
+              const cats = Object.entries(data.recommendation_categories).filter(([, v]) => !!v);
+              catPillsEl.innerHTML = cats.map(([k, v]) => `<span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:5px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.35);color:#6ee7b7;cursor:pointer;" onclick="selectRankedCandidate('${v}')">${k.replace(/_/g, ' ').toUpperCase()}: ${v}</span>`).join('');
+            }
+          }
         }
       }
 
-      // Populate 6 Objective Tabs
+      // Render Ranked Candidate Comparison List
+      const rankCard = document.getElementById('ranked-comparison-card');
+      const rankList = document.getElementById('ranked-candidates-list');
+      const rankCountEl = document.getElementById('ranked-feasible-count');
+      if (rankCard && rankList && Array.isArray(data.ranked_routes) && data.ranked_routes.length > 0) {
+        rankCard.style.display = 'block';
+        if (rankCountEl) rankCountEl.innerText = `${data.ranked_routes.length} Feasible • ${(data.pareto_front_ids || []).length} Pareto`;
+        rankList.innerHTML = data.ranked_routes.slice(0, 6).map(r => {
+          const isRec = !!r.is_recommended;
+          const borderCol = isRec ? '#10b981' : 'rgba(255,255,255,0.12)';
+          const bgCol = isRec ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.03)';
+          const costTxt = r.total_cost_lkr != null ? `${Number(r.total_cost_lkr).toFixed(0)} LKR` : 'Cost N/A';
+          const riskTxt = r.route_risk != null ? `${Number(r.route_risk).toFixed(1)}/100` : 'N/A';
+          return `<div onclick="selectRankedCandidate('${r.route_id}')" style="padding:7px 9px;border-radius:8px;border:1px solid ${borderCol};background:${bgCol};cursor:pointer;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:11px;font-weight:700;color:${isRec ? '#34d399' : '#f8fafc'};">#${r.rank} ${r.route_name} (${(r.modes || []).join(', ').toUpperCase()})</span>
+              <span style="font-size:10px;font-weight:700;color:#38bdf8;">Score: ${Number(r.weighted_score || 0).toFixed(3)}</span>
+            </div>
+            <div style="font-size:10px;color:#94a3b8;margin-top:2px;">
+              ${Number(r.distance_km).toFixed(1)} km • ${r.travel_time_formatted} • ${costTxt} • Risk ${riskTxt} • ${r.transfers} trf${r.is_pareto_optimal ? ' • Pareto' : ''}
+            </div>
+          </div>`;
+        }).join('');
+      } else if (rankCard) {
+        rankCard.style.display = 'none';
+      }
+
+      // Populate Objective Tabs (including Min Transfers)
       const grid = document.getElementById('objectives-grid');
       grid.innerHTML = '';
-      const objs = ['shortest', 'fastest', 'cheapest', 'slower', 'scenic', 'safety'];
+      const objs = ['shortest', 'fastest', 'cheapest', 'min_transfer', 'slower', 'scenic', 'safety'];
 
       let firstValidObj = null;
       objs.forEach(obj => {
@@ -2331,6 +2493,7 @@
         let mainMetric = item.distance_km + ' km';
         if (obj === 'fastest') mainMetric = item.travel_time_formatted;
         if (obj === 'cheapest') mainMetric = (item.fare_cost_lkr || 0).toFixed(0) + ' LKR';
+        if (obj === 'min_transfer') mainMetric = (item.transfers || 0) + ' trf';
         if (obj === 'slower') mainMetric = item.travel_time_formatted + ' 🐌';
         if (obj === 'scenic') mainMetric = item.scenic_score + '★';
         if (obj === 'safety') {
@@ -2339,7 +2502,7 @@
         }
 
         tab.innerHTML = `
-          <div class="obj-title">${obj === 'safety' ? 'Safest' : obj}</div>
+          <div class="obj-title">${obj === 'safety' ? 'Safest' : (obj === 'min_transfer' ? 'Min Trf' : obj)}</div>
           <div class="obj-value">${mainMetric}</div>
         `;
 
@@ -2759,7 +2922,10 @@
       if (!data) return;
 
       // Update Summary Card
-      document.getElementById('active-obj-name').innerText = (obj === 'safety' ? 'SAFEST (ENVIRONMENTAL RISK MITIGATED)' : obj.toUpperCase()) + ' ROUTE';
+      const objNameLabel = obj === 'safety'
+        ? 'SAFEST (GEO RISK MITIGATED)'
+        : (obj === 'min_transfer' ? 'MINIMUM TRANSFERS' : obj.toUpperCase());
+      document.getElementById('active-obj-name').innerText = objNameLabel + ' ROUTE';
       document.getElementById('active-obj-modes').innerText = data.modes ? data.modes.join(' + ') : 'Multimodal';
       document.getElementById('metric-dist').innerText = data.distance_km + ' km';
       document.getElementById('metric-time').innerText = data.travel_time_formatted;
@@ -2842,6 +3008,21 @@
       let allCoords = [];
       let segBounds = L.latLngBounds();
 
+      // 0. Draw alternative candidate polylines faintly underneath active route
+      if (currentPlanData && Array.isArray(currentPlanData.ranked_routes)) {
+        currentPlanData.ranked_routes.forEach(r => {
+          if (Array.isArray(r.coordinates) && r.coordinates.length >= 2) {
+            const altLine = L.polyline(r.coordinates.map(c => L.latLng(c[0], c[1])), {
+              color: '#94a3b8',
+              weight: 3,
+              opacity: 0.35,
+              dashArray: '4, 6'
+            }).addTo(map);
+            routeLayers.push(altLine);
+          }
+        });
+      }
+
       // 1. Draw each Turn-by-Turn Multimodal Segment with mode-specific styling
       if (data.legs && data.legs.length > 0) {
         data.legs.forEach((leg, idx) => {
@@ -2885,6 +3066,18 @@
             segDash = '4, 4';
             segWeight = 4;
             modeIcon = '🚴';
+          }
+
+          // Segment-level geographical risk halo (amber >=30, red >=55)
+          const segRiskVal = Number(leg.segment_risk ?? leg.environmental_risk_score ?? 0);
+          if (segRiskVal >= 30) {
+            const riskHalo = L.polyline(polyCoords, {
+              color: segRiskVal >= 55 ? '#ef4444' : '#f59e0b',
+              weight: segWeight + 7,
+              opacity: 0.45,
+              lineCap: 'round'
+            }).addTo(map);
+            routeLayers.push(riskHalo);
           }
 
           // Glowing background underlay
@@ -3291,52 +3484,63 @@
       });
     }
 
-    // Local Fallback Simulation if backend offline
-    function simulateLocalFallback(origin, dest) {
-      const p1 = startMarker.getLatLng();
-      const p2 = endMarker.getLatLng();
-      const dist = Math.hypot(p1.lat - p2.lat, p1.lng - p2.lng) * 111.0;
+    // Explicit error state when backend is unreachable (never fabricate fake route metrics)
+    function showApiUnavailableError(origin, dest, detail) {
+      document.getElementById('results-section').style.display = 'block';
+      const recBanner = document.getElementById('recommended-route-banner');
+      if (recBanner) {
+        recBanner.style.display = 'block';
+        recBanner.style.background = 'rgba(239, 68, 68, 0.14)';
+        recBanner.style.borderColor = 'rgba(239, 68, 68, 0.6)';
+        const recTitle = document.getElementById('recommended-route-title');
+        const recDesc = document.getElementById('recommended-route-desc');
+        const recAlgo = document.getElementById('recommended-algo-badge');
+        if (recTitle) recTitle.innerText = `Backend Unavailable (${origin} -> ${dest})`;
+        if (recAlgo) recAlgo.innerText = 'API_UNAVAILABLE';
+        if (recDesc) recDesc.innerText = `Unable to reach the optimization backend (${detail}). Please ensure run_swagger.py is active on port 8000 and retry.`;
+      }
+      const rankCard = document.getElementById('ranked-comparison-card');
+      if (rankCard) rankCard.style.display = 'none';
+    }
 
-      const fallbackLegs = [
-        { from_name: origin + " Point", to_name: "Central Rail Station", mode: "walking", distance_km: 0.8, travel_time_min: 10, fare_lkr: 0.0, label: "Pedestrian Link", from_coord: [p1.lat, p1.lng], to_coord: [p1.lat + 0.01, p1.lng + 0.01] },
-        { from_name: "Central Rail Station", to_name: dest + " Railway Station", mode: "rail", distance_km: dist, travel_time_min: 150, fare_lkr: 205.0, label: "Coastal Railway Line", from_coord: [p1.lat + 0.01, p1.lng + 0.01], to_coord: [p2.lat - 0.01, p2.lng - 0.01] },
-        { from_name: dest + " Railway Station", to_name: dest + " Point", mode: "walking", distance_km: 0.5, travel_time_min: 6, fare_lkr: 0.0, label: "Pedestrian Link", from_coord: [p2.lat - 0.01, p2.lng - 0.01], to_coord: [p2.lat, p2.lng] }
-      ];
-
-      const fallbackData = {
-        origin: { name: origin, lat: p1.lat, lon: p1.lng },
-        destination: { name: dest, lat: p2.lat, lon: p2.lng },
-        objectives_comparison: {
-          shortest: { distance_km: (dist * 1.05).toFixed(1), travel_time_formatted: "2h 30m", fare_cost_lkr: 205.0, modes: ["Rail"], transfers: 0, scenic_score: 84, scenic_rating: "High Scenic Value", coordinates: [[p1.lat, p1.lng], [p2.lat, p2.lng]], legs: fallbackLegs },
-          fastest: { distance_km: (dist * 1.08).toFixed(1), travel_time_formatted: "1h 30m", fare_cost_lkr: 650.0, modes: ["Bus"], transfers: 0, scenic_score: 64, scenic_rating: "Moderate Scenic Value", coordinates: [[p1.lat, p1.lng], [p2.lat, p2.lng]], legs: fallbackLegs },
-          cheapest: { distance_km: (dist * 1.15).toFixed(1), travel_time_formatted: "3h 45m", fare_cost_lkr: 163.0, modes: ["Bus"], transfers: 0, scenic_score: 73, scenic_rating: "High Scenic Value", coordinates: [[p1.lat, p1.lng], [p2.lat, p2.lng]], legs: fallbackLegs },
-          slower: { distance_km: (dist * 1.15).toFixed(1), travel_time_formatted: "3h 45m", fare_cost_lkr: 163.0, modes: ["Bus"], transfers: 0, scenic_score: 84, scenic_rating: "High Scenic Value", coordinates: [[p1.lat, p1.lng], [p2.lat, p2.lng]], legs: fallbackLegs },
-          scenic: { distance_km: (dist * 1.05).toFixed(1), travel_time_formatted: "2h 35m", fare_cost_lkr: 205.0, modes: ["Rail"], transfers: 0, scenic_score: 92, scenic_rating: "Exceptional Scenic Corridor", coordinates: [[p1.lat, p1.lng], [p2.lat, p2.lng]], legs: fallbackLegs }
-        },
-        railway_option: { available: true, stations: origin + " Fort -> " + dest, track_distance_km: 118.99, travel_time_formatted: "1h 43m", fares_lkr: { third_class: 240.0, second_class: 500.0, first_class: 950.0 } },
-        bus_option: { available: true, service_route: "BUS EX 1 (Southern Expressway)", road_distance_km: 118.0, travel_time_formatted: "1h 30m", fare_lkr: 650.0 },
-        groq_fare_audit: { status: "VERIFIED ACCURATE", source: "LOCAL_GAZETTE_BASELINE" },
-        environmental_assessment: {
-          status: "NO_RISK_DETECTED",
-          environmental_risk_score: 18,
-          risk_rating: "LOW",
-          risk_score_breakdown: { landslide_proximity_score: 0, weather_severity_score: 18, compound_trigger_score: 0, total_score: 18 },
-          detected_risks: [],
-          landslide_assessment: { status: "NO_RISK_DETECTED", hazard_count: 0, hazards: [] },
-          weather_assessment: { status: "NO_RISK_DETECTED", available: true, max_precipitation_forecast_mm: 5.2 },
-          dmc_flood_warning_integration: { status: "NOT_INTEGRATED", provider: "Disaster Management Centre (DMC) Sri Lanka" },
-          evidence_and_limitations: "Assessed with verified NBRO historical landslide dataset and live OpenWeatherMap API. DMC flood feeds are not integrated."
-        },
-        scenic_intelligence: { corridor_scenic_score: 92, scenic_rating: "Exceptional Scenic Corridor", attractions_count: 14 }
-      };
-
-      currentPlanData = fallbackData;
-      renderResults(fallbackData);
+    // Dynamically hydrate vehicle specs & Ceypetco retail fuel tariffs from backend APIs
+    async function loadDynamicFuelMetadata() {
+      const apiBase = window.location.origin.includes('8000') ? window.location.origin : 'http://127.0.0.1:8000';
+      try {
+        const vRes = await fetch(`${apiBase}/api/vehicles/fuel-efficiency`);
+        if (vRes.ok) {
+          const vData = await vRes.json();
+          const vSel = document.getElementById('vehicle-select');
+          if (vSel && Array.isArray(vData.vehicles) && vData.vehicles.length) {
+            const opts = vData.vehicles.map(v =>
+              `<option value="${v.id}">${v.make} ${v.model} (${v.published_consumption_value} ${v.consumption_unit} • ${v.test_cycle} ${v.hybrid_type})</option>`
+            ).join('');
+            vSel.innerHTML = opts + '<option value="custom">⚙ Custom Average Fuel Efficiency (Manual Entry)</option>';
+          }
+        }
+      } catch (e) {
+        console.warn('Could not load vehicle catalog dynamically:', e);
+      }
+      try {
+        const fRes = await fetch(`${apiBase}/api/fuel-prices`);
+        if (fRes.ok) {
+          const fData = await fRes.json();
+          const fSel = document.getElementById('fuel-grade-select');
+          if (fSel && Array.isArray(fData.prices) && fData.prices.length) {
+            fSel.innerHTML = fData.prices.map(p =>
+              `<option value="${p.fuel_type}">${p.fuel_type} (Rs. ${Number(p.price_per_litre_lkr).toFixed(2)}/L)</option>`
+            ).join('');
+          }
+        }
+      } catch (e) {
+        console.warn('Could not load Ceypetco fuel prices dynamically:', e);
+      }
     }
 
     // Initialize on DOM Ready
     window.addEventListener('DOMContentLoaded', () => {
       initMap();
+      loadDynamicFuelMetadata();
 
       // Setup Autocomplete for Origin
       setupAutocomplete('origin-input', 'origin-suggestions', (item) => {
@@ -3409,6 +3613,61 @@
         });
       }
 
+      // Constraints & Profile UI toggles
+      const toggleConsBtn = document.getElementById('toggle-constraints-btn');
+      const consPanel = document.getElementById('constraints-panel');
+      if (toggleConsBtn && consPanel) {
+        toggleConsBtn.addEventListener('click', () => {
+          const open = consPanel.style.display !== 'none';
+          consPanel.style.display = open ? 'none' : 'block';
+          toggleConsBtn.innerText = open ? 'Constraints & Modes ▼' : 'Hide Constraints ▲';
+        });
+      }
+
+      const optPrefSel = document.getElementById('opt-preference-select');
+      const cwPanel = document.getElementById('custom-weights-panel');
+      if (optPrefSel) {
+        optPrefSel.addEventListener('change', function() {
+          if (cwPanel) cwPanel.style.display = (this.value === 'custom') ? 'block' : 'none';
+          if (this.value !== 'custom') calculateRoute();
+        });
+      }
+
+      // Expose click-to-inspect for ranked candidates & recommendation category pills
+      window.selectRankedCandidate = function(routeId) {
+        if (!currentPlanData || !Array.isArray(currentPlanData.ranked_routes)) return;
+        const cand = currentPlanData.ranked_routes.find(r => r.route_id === routeId);
+        if (!cand) return;
+        const objKey = routeId.replace(/^objective_/, '');
+        if (currentPlanData.objectives_comparison && currentPlanData.objectives_comparison[objKey]) {
+          switchObjective(objKey);
+        } else {
+          drawRouteOnMap({
+            legs: (cand.segments || []).map(s => ({
+              ...s,
+              from_coord: s.coords && s.coords[0] ? s.coords[0] : null,
+              to_coord: s.coords && s.coords.length ? s.coords[s.coords.length - 1] : null,
+            })),
+            coordinates: cand.coordinates || [],
+            scenic_score: 50,
+            scenic_rating: cand.route_name
+          });
+          if (typeof renderLegsTimeline === 'function') {
+            renderLegsTimeline(cand.segments || [], 50, cand.route_name);
+          }
+        }
+        const recTitle = document.getElementById('recommended-route-title');
+        const recRisk = document.getElementById('rec-risk-val');
+        const recSafety = document.getElementById('rec-safety-val');
+        const recMax = document.getElementById('rec-max-val');
+        const recDesc = document.getElementById('recommended-route-desc');
+        if (recTitle) recTitle.innerText = `#${cand.rank} ${cand.route_name} (${(cand.modes || []).join(' + ').toUpperCase()})`;
+        if (recRisk) recRisk.innerText = cand.route_risk != null ? `${Number(cand.route_risk).toFixed(1)}/100` : '--/100';
+        if (recSafety) recSafety.innerText = cand.safety_score != null ? `${Number(cand.safety_score).toFixed(1)}%` : 'Withheld (<50% cov)';
+        if (recMax) recMax.innerText = cand.max_segment_risk != null ? `${Number(cand.max_segment_risk).toFixed(1)}/100` : '--/100';
+        if (recDesc && cand.explanation) recDesc.innerText = cand.explanation;
+      };
+
       // Window resize invalidates map size to avoid blank tiles
       window.addEventListener('resize', () => {
         if (map) map.invalidateSize();
@@ -3427,7 +3686,236 @@
       if (map) map.invalidateSize();
       setTimeout(() => { if (map) map.invalidateSize(); }, 300);
     });
+
+    // =========================================================
+    // GUIDED TRAVEL CHATBOT (WANDARAYA COMPONENT 2)
+    // =========================================================
+    const chatSessionId = 'web-' + Math.random().toString(36).slice(2, 10);
+    let chatInitialized = false;
+    let chatBusy = false;
+
+    function toggleChatbotDrawer(forceOpen) {
+      const drawer = document.getElementById('chatbot-drawer');
+      if (!drawer) return;
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.style.display === 'none';
+      drawer.style.display = shouldOpen ? 'flex' : 'none';
+      if (shouldOpen && !chatInitialized) {
+        chatInitialized = true;
+        sendChatMessage('', true);
+      }
+      if (shouldOpen) {
+        setTimeout(() => document.getElementById('chat-input')?.focus(), 120);
+      }
+    }
+
+    function escapeHtmlChat(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function formatChatMarkdown(text) {
+      const escaped = escapeHtmlChat(text);
+      return escaped
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\n/g, '<br>');
+    }
+
+    function appendChatBubble(role, text) {
+      const box = document.getElementById('chat-messages');
+      if (!box) return;
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.justifyContent = role === 'user' ? 'flex-end' : 'flex-start';
+
+      const bubble = document.createElement('div');
+      bubble.style.maxWidth = '86%';
+      bubble.style.padding = '9px 12px';
+      bubble.style.borderRadius = role === 'user' ? '12px 12px 2px 12px' : '12px 12px 12px 2px';
+      bubble.style.fontSize = '12px';
+      bubble.style.lineHeight = '1.45';
+      bubble.style.wordBreak = 'break-word';
+      if (role === 'user') {
+        bubble.style.background = 'linear-gradient(135deg, #00d2ff, #2563eb)';
+        bubble.style.color = '#ffffff';
+        bubble.textContent = text;
+      } else {
+        bubble.style.background = 'rgba(30, 41, 59, 0.95)';
+        bubble.style.border = '1px solid rgba(148, 163, 184, 0.25)';
+        bubble.style.color = '#e2e8f0';
+        bubble.innerHTML = formatChatMarkdown(text);
+      }
+      wrap.appendChild(bubble);
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function renderChatChips(collected) {
+      const bar = document.getElementById('chat-collected-chips');
+      if (!bar || !collected) return;
+      const chips = [];
+      if (collected.origin) chips.push(`From: ${collected.origin}`);
+      if (collected.destination) chips.push(`To: ${collected.destination}`);
+      if (Array.isArray(collected.allowed_modes) && collected.allowed_modes.length) {
+        chips.push(`Modes: ${collected.allowed_modes.join(', ')}`);
+      }
+      if (collected.optimization_preference) {
+        chips.push(`Goal: ${String(collected.optimization_preference).replace(/_/g, ' ')}`);
+      }
+      if (collected.max_budget_lkr) chips.push(`Max LKR ${collected.max_budget_lkr}`);
+      if (collected.num_travellers && collected.num_travellers > 1) chips.push(`${collected.num_travellers} travellers`);
+      if (collected.travel_date) chips.push(`Date: ${collected.travel_date}`);
+      bar.innerHTML = chips.map(c =>
+        `<span style="background: rgba(0,210,255,0.12); border: 1px solid rgba(0,210,255,0.3); color: #7dd3fc; font-size: 10px; padding: 2px 7px; border-radius: 999px;">${escapeHtmlChat(c)}</span>`
+      ).join('');
+    }
+
+    function renderQuickReplies(replies) {
+      const container = document.getElementById('chat-quick-replies');
+      if (!container) return;
+      if (!Array.isArray(replies) || replies.length === 0) {
+        container.innerHTML = '';
+        return;
+      }
+      container.innerHTML = '';
+      replies.forEach(label => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = label;
+        btn.style.background = 'rgba(15, 23, 42, 0.9)';
+        btn.style.border = '1px solid rgba(0, 210, 255, 0.45)';
+        btn.style.color = '#38bdf8';
+        btn.style.fontSize = '11px';
+        btn.style.padding = '4px 10px';
+        btn.style.borderRadius = '999px';
+        btn.style.cursor = 'pointer';
+        btn.onclick = () => sendChatMessage(label, false);
+        container.appendChild(btn);
+      });
+    }
+
+    function syncUiFromChat(collected, optResult) {
+      if (collected) {
+        if (collected.origin && document.getElementById('origin-input')) {
+          document.getElementById('origin-input').value = collected.origin;
+        }
+        if (collected.destination && document.getElementById('dest-input')) {
+          document.getElementById('dest-input').value = collected.destination;
+        }
+        if (collected.optimization_preference && document.getElementById('opt-preference-select')) {
+          document.getElementById('opt-preference-select').value = collected.optimization_preference;
+        }
+        if (collected.num_travellers && document.getElementById('num-travellers-input')) {
+          document.getElementById('num-travellers-input').value = collected.num_travellers;
+        }
+        if (document.getElementById('max-budget-input')) {
+          document.getElementById('max-budget-input').value = collected.max_budget_lkr ?? '';
+        }
+        if (document.getElementById('max-duration-input')) {
+          document.getElementById('max-duration-input').value = collected.max_duration_min ?? '';
+        }
+        if (document.getElementById('max-transfers-input')) {
+          document.getElementById('max-transfers-input').value = collected.max_transfers ?? '';
+        }
+        if (document.getElementById('travel-date-input')) {
+          document.getElementById('travel-date-input').value = collected.travel_date ?? '';
+        }
+        if (document.getElementById('avoid-high-susc-cb')) {
+          document.getElementById('avoid-high-susc-cb').checked = !!collected.avoid_high_susceptibility;
+        }
+        if (Array.isArray(collected.allowed_modes) && collected.allowed_modes.length) {
+          document.querySelectorAll('.mode-allow-cb').forEach(cb => {
+            cb.checked = collected.allowed_modes.includes(cb.value);
+          });
+        }
+      }
+      if (optResult) {
+        currentPlanData = optResult;
+        renderResults(optResult);
+      }
+    }
+
+    async function sendChatMessage(messageText, reset = false) {
+      if (chatBusy) return;
+      const inputEl = document.getElementById('chat-input');
+      const msg = typeof messageText === 'string' ? messageText.trim() : (inputEl ? inputEl.value.trim() : '');
+      if (reset) {
+        const box = document.getElementById('chat-messages');
+        if (box) box.innerHTML = '';
+      }
+      if (msg && !reset) {
+        appendChatBubble('user', msg);
+      }
+      if (inputEl && typeof messageText !== 'string') {
+        inputEl.value = '';
+      } else if (inputEl && msg === inputEl.value.trim()) {
+        inputEl.value = '';
+      }
+
+      chatBusy = true;
+      const sendBtn = document.getElementById('chat-send-btn');
+      if (sendBtn) {
+        sendBtn.disabled = true;
+        sendBtn.textContent = '...';
+      }
+
+      try {
+        const apiBase = window.location.origin.includes('8000') ? window.location.origin : 'http://127.0.0.1:8000';
+        const res = await fetch(`${apiBase}/api/routes/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: chatSessionId,
+            message: msg,
+            reset: !!reset
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        appendChatBubble('bot', data.bot_message || 'Ready.');
+        renderChatChips(data.collected_inputs);
+        renderQuickReplies(data.quick_replies || []);
+        if (data.optimization_result) {
+          syncUiFromChat(data.collected_inputs, data.optimization_result);
+        }
+      } catch (err) {
+        appendChatBubble('bot', `Unable to reach route assistant (${err.message || err}). Ensure FastAPI server is running on port 8000.`);
+      } finally {
+        chatBusy = false;
+        if (sendBtn) {
+          sendBtn.disabled = false;
+          sendBtn.textContent = 'Send';
+        }
+      }
+    }
   </script>
+
+  <!-- Guided AI Travel Chatbot Floating Launcher & Drawer -->
+  <button id="chat-fab" type="button" onclick="toggleChatbotDrawer()" style="position: fixed; right: 20px; bottom: 20px; z-index: 1200; background: linear-gradient(135deg, #00d2ff, #2563eb); color: #04101f; border: none; border-radius: 999px; padding: 11px 18px; font-weight: 800; font-size: 13px; cursor: pointer; box-shadow: 0 10px 28px rgba(0,210,255,0.4); display: flex; align-items: center; gap: 8px;">
+    <span>💬</span>
+    <span>Route Assistant</span>
+  </button>
+
+  <div id="chatbot-drawer" style="display: none; position: fixed; right: 20px; bottom: 74px; width: 390px; max-width: calc(100vw - 24px); height: 540px; max-height: calc(100vh - 100px); z-index: 1250; background: #0f172a; border: 1px solid rgba(0, 210, 255, 0.4); border-radius: 14px; box-shadow: 0 20px 50px rgba(0,0,0,0.65); flex-direction: column; overflow: hidden;">
+    <div style="padding: 12px 14px; background: linear-gradient(135deg, rgba(0,210,255,0.18), rgba(37,99,235,0.18)); border-bottom: 1px solid rgba(148,163,184,0.2); display: flex; align-items: center; justify-content: space-between;">
+      <div>
+        <div style="font-weight: 800; font-size: 13px; color: #f8fafc;">WANDARAYA Route Assistant</div>
+        <div style="font-size: 10.5px; color: #94a3b8;">Guided Q&amp;A -> Live BestRouteSelector</div>
+      </div>
+      <div style="display: flex; gap: 6px;">
+        <button id="chat-reset-btn" type="button" onclick="sendChatMessage('', true)" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(148,163,184,0.3); color: #e2e8f0; border-radius: 6px; padding: 4px 8px; font-size: 10.5px; cursor: pointer;">Reset</button>
+        <button id="chat-close-btn" type="button" onclick="toggleChatbotDrawer(false)" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(148,163,184,0.3); color: #e2e8f0; border-radius: 6px; padding: 4px 8px; font-size: 10.5px; cursor: pointer;">✕</button>
+      </div>
+    </div>
+    <div id="chat-collected-chips" style="padding: 6px 12px; display: flex; flex-wrap: wrap; gap: 5px; background: rgba(15,23,42,0.95); border-bottom: 1px solid rgba(148,163,184,0.12); min-height: 24px;"></div>
+    <div id="chat-messages" style="flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: #0b1220;"></div>
+    <div id="chat-quick-replies" style="padding: 6px 12px; display: flex; flex-wrap: wrap; gap: 6px; background: #0f172a; border-top: 1px solid rgba(148,163,184,0.12);"></div>
+    <form onsubmit="event.preventDefault(); sendChatMessage();" style="padding: 10px 12px; display: flex; gap: 8px; background: #0f172a; border-top: 1px solid rgba(148,163,184,0.2);">
+      <input id="chat-input" type="text" placeholder="Reply or describe your Sri Lanka trip..." style="flex: 1; background: #020617; border: 1px solid #334155; color: #f8fafc; border-radius: 8px; padding: 8px 10px; font-size: 12px; outline: none;">
+      <button id="chat-send-btn" type="submit" style="background: #00d2ff; color: #04101f; border: none; border-radius: 8px; padding: 0 14px; font-weight: 800; font-size: 12px; cursor: pointer;">Send</button>
+    </form>
+  </div>
 </body>
 
 </html>
