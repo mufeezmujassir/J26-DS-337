@@ -5,7 +5,7 @@ import unittest
 
 from app.graph_recommendation.graph import Edge, GraphSnapshot, Node
 from app.graph_recommendation.human_review import (
-    REVIEW_COLUMNS, assign_splits, disagreements, finalize, parse_queries,
+    REVIEW_COLUMNS, assign_grouped_splits, assign_splits, disagreements, finalize, parse_queries,
     review_context, validate_reviews, write_csv,
 )
 from scripts.pending_graph_review import PENDING_COLUMNS, export_pending, import_pending
@@ -67,6 +67,20 @@ class HumanReviewTests(unittest.TestCase):
             self.assertEqual(len(pairs), 3)
             self.assertEqual({row["split"] for row in pairs}, {"train", "validation", "test"})
             self.assertTrue(all(row["label_source"] == "human_annotation" for row in pairs))
+
+    def test_grouped_split_is_deterministic_and_prevents_family_leakage(self):
+        queries = [{"query_id": f"q{i}"} for i in range(12)]
+        families = {f"q{i}": f"family-{i // 2}" for i in range(12)}
+        first = assign_grouped_splits(queries, families, 42)
+        second = assign_grouped_splits(queries, families, 42)
+        self.assertEqual(first, second)
+        self.assertEqual(set(first.values()), {"train", "validation", "test"})
+        for family in set(families.values()):
+            self.assertEqual(
+                len({first[query_id] for query_id, value in families.items() if value == family}), 1
+            )
+        with self.assertRaisesRegex(ValueError, "exactly cover"):
+            assign_grouped_splits(queries, {"q0": "family-0"}, 42)
 
     def test_incomplete_and_changed_review_rejected(self):
         for changes in ({"missing": True}, {"changed": True}):

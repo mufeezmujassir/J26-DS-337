@@ -1,0 +1,16 @@
+{
+  "abstention_query_count": 240,
+  "direct_match_count_distribution": {
+    "one": 20,
+    "six_plus": 426,
+    "two_to_five": 93,
+    "zero": 240
+  },
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "grounded_family_count": 160,
+  "grounded_query_count": 539,
+  "policy": "all taxonomy preferences plus named district must match one frozen graph attraction",
+  "schema_version": "grounded_graph_query_filter_v1",
+  "source_queries_sha256": "ab8540adf19bf516e92521baa7f14884edcdc1b894119705e3857a9a97101cc1",
+  "source_query_count": 779
+}

@@ -1,0 +1,1362 @@
+{
+  "bootstrap": {
+    "iterations": 10000,
+    "method": "paired_percentile_95",
+    "seed": 20261214,
+    "unit": "query"
+  },
+  "comparison_models": [
+    "hybrid_gat",
+    "query_aware_gat"
+  ],
+  "decision": {
+    "production_graph_routing_enabled": false,
+    "rule": "Require positive NDCG lower confidence bound, nonnegative pairwise lower bound, and no regressed or mixed validation queries.",
+    "warning": "Discovered query subsets are hypotheses and require new query-disjoint validation; do not route by memorized validation query IDs."
+  },
+  "failure_patterns": {
+    "hybrid_gat": {
+      "exact_semantic_ranking": {
+        "count": 0,
+        "query_ids": []
+      },
+      "high_top5_churn_with_regression": {
+        "count": 10,
+        "query_ids": [
+          "q013",
+          "q019",
+          "q021",
+          "q025",
+          "q046",
+          "q065",
+          "q077",
+          "q086",
+          "q098",
+          "q104"
+        ]
+      },
+      "ndcg_up_pairwise_down": {
+        "count": 2,
+        "query_ids": [
+          "q020",
+          "q046"
+        ]
+      },
+      "pairwise_up_ndcg_down": {
+        "count": 1,
+        "query_ids": [
+          "q025"
+        ]
+      }
+    },
+    "query_aware_gat": {
+      "exact_semantic_ranking": {
+        "count": 13,
+        "query_ids": [
+          "q013",
+          "q016",
+          "q019",
+          "q020",
+          "q021",
+          "q025",
+          "q028",
+          "q046",
+          "q065",
+          "q077",
+          "q086",
+          "q098",
+          "q104"
+        ]
+      },
+      "high_top5_churn_with_regression": {
+        "count": 0,
+        "query_ids": []
+      },
+      "ndcg_up_pairwise_down": {
+        "count": 0,
+        "query_ids": []
+      },
+      "pairwise_up_ndcg_down": {
+        "count": 0,
+        "query_ids": []
+      }
+    }
+  },
+  "generated_at_utc": "2026-12-14T05:03:31.375875+00:00",
+  "model_summaries": {
+    "hybrid_gat": {
+      "outcome_counts": {
+        "improved": 0,
+        "mixed": 3,
+        "regressed": 10,
+        "tied": 0
+      },
+      "paired_bootstrap_95_ci": {
+        "mrr": {
+          "lower_95": -0.4633699633699634,
+          "mean_delta": -0.2877289377289377,
+          "upper_95": -0.11923076923076924
+        },
+        "ndcg_at_5": {
+          "lower_95": -0.3569481798642443,
+          "mean_delta": -0.24165861512796646,
+          "upper_95": -0.11398170439846401
+        },
+        "pairwise_accuracy": {
+          "lower_95": -0.25456439430101496,
+          "mean_delta": -0.18227752045558368,
+          "upper_95": -0.1070873891241743
+        },
+        "precision_at_5": {
+          "lower_95": -0.27692307692307694,
+          "mean_delta": -0.16923076923076924,
+          "upper_95": -0.04615384615384614
+        }
+      },
+      "query_count": 13,
+      "routing_supported_on_current_validation": false
+    },
+    "query_aware_gat": {
+      "outcome_counts": {
+        "improved": 0,
+        "mixed": 0,
+        "regressed": 0,
+        "tied": 13
+      },
+      "paired_bootstrap_95_ci": {
+        "mrr": {
+          "lower_95": 0.0,
+          "mean_delta": 0.0,
+          "upper_95": 0.0
+        },
+        "ndcg_at_5": {
+          "lower_95": 0.0,
+          "mean_delta": 0.0,
+          "upper_95": 0.0
+        },
+        "pairwise_accuracy": {
+          "lower_95": 0.0,
+          "mean_delta": 0.0,
+          "upper_95": 0.0
+        },
+        "precision_at_5": {
+          "lower_95": 0.0,
+          "mean_delta": 0.0,
+          "upper_95": 0.0
+        }
+      },
+      "query_count": 13,
+      "routing_supported_on_current_validation": false
+    }
+  },
+  "per_query": {
+    "q013": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": -0.6666666666666667,
+            "ndcg_at_5": -0.4077920963194511,
+            "pairwise_accuracy": -0.13970588235294124,
+            "precision_at_5": -0.20000000000000007
+          },
+          "metrics": {
+            "mrr": 0.3333333333333333,
+            "ndcg_at_5": 0.44685352999185624,
+            "pairwise_accuracy": 0.6617647058823529,
+            "precision_at_5": 0.6
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.36,
+            "kendall_discordant_pairs": 108,
+            "mean_absolute_rank_shift": 6.0,
+            "top_k": 5,
+            "top_k_jaccard": 0.1111111111111111,
+            "top_k_overlap_count": 1,
+            "top_k_overlap_fraction": 0.2
+          },
+          "semantic_top_5": [
+            "attraction:614",
+            "attraction:956",
+            "attraction:34",
+            "attraction:513",
+            "attraction:362"
+          ],
+          "target_top_5": [
+            "attraction:754",
+            "attraction:385",
+            "attraction:653",
+            "attraction:528",
+            "attraction:513"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.8546456263113074,
+            "pairwise_accuracy": 0.8014705882352942,
+            "precision_at_5": 0.8
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:614",
+            "attraction:956",
+            "attraction:34",
+            "attraction:513",
+            "attraction:362"
+          ],
+          "target_top_5": [
+            "attraction:614",
+            "attraction:956",
+            "attraction:34",
+            "attraction:513",
+            "attraction:362"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:5"
+      ],
+      "query": "I want to explore ancient temples and historical monuments",
+      "relevant_candidate_count": 17,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 0.8546456263113074,
+        "pairwise_accuracy": 0.8014705882352942,
+        "precision_at_5": 0.8
+      }
+    },
+    "q016": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": -0.5,
+            "ndcg_at_5": -0.2933798447840036,
+            "pairwise_accuracy": -0.2936507936507936,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 0.5,
+            "ndcg_at_5": 0.5470409557151248,
+            "pairwise_accuracy": 0.4365079365079365,
+            "precision_at_5": 0.6
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.39666666666666667,
+            "kendall_discordant_pairs": 119,
+            "mean_absolute_rank_shift": 6.4,
+            "top_k": 5,
+            "top_k_jaccard": 0.42857142857142855,
+            "top_k_overlap_count": 3,
+            "top_k_overlap_fraction": 0.6
+          },
+          "semantic_top_5": [
+            "attraction:167",
+            "attraction:161",
+            "attraction:664",
+            "attraction:437",
+            "attraction:495"
+          ],
+          "target_top_5": [
+            "attraction:338",
+            "attraction:664",
+            "attraction:167",
+            "attraction:161",
+            "attraction:163"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.8404208004991284,
+            "pairwise_accuracy": 0.7301587301587301,
+            "precision_at_5": 0.6
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:167",
+            "attraction:161",
+            "attraction:664",
+            "attraction:437",
+            "attraction:495"
+          ],
+          "target_top_5": [
+            "attraction:167",
+            "attraction:161",
+            "attraction:664",
+            "attraction:437",
+            "attraction:495"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:6"
+      ],
+      "query": "I want to experience everyday village life.",
+      "relevant_candidate_count": 7,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 0.8404208004991284,
+        "pairwise_accuracy": 0.7301587301587301,
+        "precision_at_5": 0.6
+      }
+    },
+    "q019": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": -0.221042679849759,
+            "pairwise_accuracy": -0.3733333333333333,
+            "precision_at_5": -0.19999999999999996
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.778957320150241,
+            "pairwise_accuracy": 0.54,
+            "precision_at_5": 0.8
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.43,
+            "kendall_discordant_pairs": 129,
+            "mean_absolute_rank_shift": 7.52,
+            "top_k": 5,
+            "top_k_jaccard": 0.1111111111111111,
+            "top_k_overlap_count": 1,
+            "top_k_overlap_fraction": 0.2
+          },
+          "semantic_top_5": [
+            "attraction:663",
+            "attraction:141",
+            "attraction:685",
+            "attraction:331",
+            "attraction:870"
+          ],
+          "target_top_5": [
+            "attraction:870",
+            "attraction:458",
+            "attraction:740",
+            "attraction:874",
+            "attraction:196"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 1.0,
+            "pairwise_accuracy": 0.9133333333333333,
+            "precision_at_5": 1.0
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:663",
+            "attraction:141",
+            "attraction:685",
+            "attraction:331",
+            "attraction:870"
+          ],
+          "target_top_5": [
+            "attraction:663",
+            "attraction:141",
+            "attraction:685",
+            "attraction:331",
+            "attraction:870"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:9"
+      ],
+      "query": "I want to photograph natural waterfalls and their surrounding landscapes.",
+      "relevant_candidate_count": 15,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 1.0,
+        "pairwise_accuracy": 0.9133333333333333,
+        "precision_at_5": 1.0
+      }
+    },
+    "q020": {
+      "candidate_count": 24,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.31564845247951445,
+            "pairwise_accuracy": -0.1484375,
+            "precision_at_5": 0.4
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.7860137352654724,
+            "pairwise_accuracy": 0.671875,
+            "precision_at_5": 0.8
+          },
+          "outcome": "mixed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.45652173913043476,
+            "kendall_discordant_pairs": 126,
+            "mean_absolute_rank_shift": 7.416666666666667,
+            "top_k": 5,
+            "top_k_jaccard": 0.42857142857142855,
+            "top_k_overlap_count": 3,
+            "top_k_overlap_fraction": 0.6
+          },
+          "semantic_top_5": [
+            "attraction:997",
+            "attraction:595",
+            "attraction:673",
+            "attraction:872",
+            "attraction:1020"
+          ],
+          "target_top_5": [
+            "attraction:690",
+            "attraction:872",
+            "attraction:997",
+            "attraction:1020",
+            "attraction:441"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.4703652827859579,
+            "pairwise_accuracy": 0.8203125,
+            "precision_at_5": 0.4
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:997",
+            "attraction:595",
+            "attraction:673",
+            "attraction:872",
+            "attraction:1020"
+          ],
+          "target_top_5": [
+            "attraction:997",
+            "attraction:595",
+            "attraction:673",
+            "attraction:872",
+            "attraction:1020"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:10"
+      ],
+      "query": "I want somewhere peaceful to unwind.",
+      "relevant_candidate_count": 8,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 0.4703652827859579,
+        "pairwise_accuracy": 0.8203125,
+        "precision_at_5": 0.4
+      }
+    },
+    "q021": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": -0.5,
+            "ndcg_at_5": -0.48522855511632257,
+            "pairwise_accuracy": -0.2777777777777778,
+            "precision_at_5": -0.4
+          },
+          "metrics": {
+            "mrr": 0.5,
+            "ndcg_at_5": 0.5147714448836774,
+            "pairwise_accuracy": 0.6825396825396826,
+            "precision_at_5": 0.6
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.39666666666666667,
+            "kendall_discordant_pairs": 119,
+            "mean_absolute_rank_shift": 7.04,
+            "top_k": 5,
+            "top_k_jaccard": 0.25,
+            "top_k_overlap_count": 2,
+            "top_k_overlap_fraction": 0.4
+          },
+          "semantic_top_5": [
+            "attraction:199",
+            "attraction:1062",
+            "attraction:437",
+            "attraction:879",
+            "attraction:445"
+          ],
+          "target_top_5": [
+            "attraction:932",
+            "attraction:199",
+            "attraction:1062",
+            "attraction:482",
+            "attraction:1039"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 1.0,
+            "pairwise_accuracy": 0.9603174603174603,
+            "precision_at_5": 1.0
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:199",
+            "attraction:1062",
+            "attraction:437",
+            "attraction:879",
+            "attraction:445"
+          ],
+          "target_top_5": [
+            "attraction:199",
+            "attraction:1062",
+            "attraction:437",
+            "attraction:879",
+            "attraction:445"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:11"
+      ],
+      "query": "I want to enjoy panoramic views.",
+      "relevant_candidate_count": 7,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 1.0,
+        "pairwise_accuracy": 0.9603174603174603,
+        "precision_at_5": 1.0
+      }
+    },
+    "q025": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": -0.2477521579316948,
+            "pairwise_accuracy": 0.02777777777777779,
+            "precision_at_5": -0.4
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.5613162171756823,
+            "pairwise_accuracy": 0.8125,
+            "precision_at_5": 0.6
+          },
+          "outcome": "mixed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.31666666666666665,
+            "kendall_discordant_pairs": 95,
+            "mean_absolute_rank_shift": 5.84,
+            "top_k": 5,
+            "top_k_jaccard": 0.1111111111111111,
+            "top_k_overlap_count": 1,
+            "top_k_overlap_fraction": 0.2
+          },
+          "semantic_top_5": [
+            "attraction:338",
+            "attraction:102",
+            "attraction:318",
+            "attraction:504",
+            "attraction:775"
+          ],
+          "target_top_5": [
+            "attraction:338",
+            "attraction:463",
+            "attraction:202",
+            "attraction:190",
+            "attraction:199"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.8090683751073771,
+            "pairwise_accuracy": 0.7847222222222222,
+            "precision_at_5": 1.0
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:338",
+            "attraction:102",
+            "attraction:318",
+            "attraction:504",
+            "attraction:775"
+          ],
+          "target_top_5": [
+            "attraction:338",
+            "attraction:102",
+            "attraction:318",
+            "attraction:504",
+            "attraction:775"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:4"
+      ],
+      "query": "Suggest a strenuous full-day ridge trek in the Central Highlands.",
+      "relevant_candidate_count": 9,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 0.8090683751073771,
+        "pairwise_accuracy": 0.7847222222222222,
+        "precision_at_5": 1.0
+      }
+    },
+    "q028": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": -0.12858971911234396,
+            "pairwise_accuracy": -0.01754385964912275,
+            "precision_at_5": -0.19999999999999996
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.871410280887656,
+            "pairwise_accuracy": 0.9649122807017544,
+            "precision_at_5": 0.8
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.21333333333333335,
+            "kendall_discordant_pairs": 64,
+            "mean_absolute_rank_shift": 3.84,
+            "top_k": 5,
+            "top_k_jaccard": 0.42857142857142855,
+            "top_k_overlap_count": 3,
+            "top_k_overlap_fraction": 0.6
+          },
+          "semantic_top_5": [
+            "attraction:105",
+            "attraction:233",
+            "attraction:237",
+            "attraction:234",
+            "attraction:245"
+          ],
+          "target_top_5": [
+            "attraction:233",
+            "attraction:237",
+            "attraction:620",
+            "attraction:240",
+            "attraction:105"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 1.0,
+            "pairwise_accuracy": 0.9824561403508771,
+            "precision_at_5": 1.0
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:105",
+            "attraction:233",
+            "attraction:237",
+            "attraction:234",
+            "attraction:245"
+          ],
+          "target_top_5": [
+            "attraction:105",
+            "attraction:233",
+            "attraction:237",
+            "attraction:234",
+            "attraction:245"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:5"
+      ],
+      "query": "Recommend a colonial fort with preserved defensive structures in Galle.",
+      "relevant_candidate_count": 6,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 1.0,
+        "pairwise_accuracy": 0.9824561403508771,
+        "precision_at_5": 1.0
+      }
+    },
+    "q046": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": -0.05,
+            "ndcg_at_5": 0.014631541791951967,
+            "pairwise_accuracy": -0.41666666666666663,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 0.05,
+            "ndcg_at_5": 0.07050708341957182,
+            "pairwise_accuracy": 0.20833333333333334,
+            "precision_at_5": 0.0
+          },
+          "outcome": "mixed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.4033333333333333,
+            "kendall_discordant_pairs": 121,
+            "mean_absolute_rank_shift": 6.56,
+            "top_k": 5,
+            "top_k_jaccard": 0.25,
+            "top_k_overlap_count": 2,
+            "top_k_overlap_fraction": 0.4
+          },
+          "semantic_top_5": [
+            "attraction:588",
+            "attraction:397",
+            "attraction:142",
+            "attraction:391",
+            "attraction:609"
+          ],
+          "target_top_5": [
+            "attraction:252",
+            "attraction:142",
+            "attraction:30",
+            "attraction:660",
+            "attraction:609"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 0.1,
+            "ndcg_at_5": 0.05587554162761985,
+            "pairwise_accuracy": 0.625,
+            "precision_at_5": 0.0
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:588",
+            "attraction:397",
+            "attraction:142",
+            "attraction:391",
+            "attraction:609"
+          ],
+          "target_top_5": [
+            "attraction:588",
+            "attraction:397",
+            "attraction:142",
+            "attraction:391",
+            "attraction:609"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "category:1"
+      ],
+      "query": "I want to spend a day in a relatively undisturbed rainforest landscape.",
+      "relevant_candidate_count": 1,
+      "semantic_metrics": {
+        "mrr": 0.1,
+        "ndcg_at_5": 0.05587554162761985,
+        "pairwise_accuracy": 0.625,
+        "precision_at_5": 0.0
+      }
+    },
+    "q065": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": -0.5,
+            "ndcg_at_5": -0.42866694980615816,
+            "pairwise_accuracy": -0.2142857142857143,
+            "precision_at_5": -0.39999999999999997
+          },
+          "metrics": {
+            "mrr": 0.5,
+            "ndcg_at_5": 0.4072765048626795,
+            "pairwise_accuracy": 0.7142857142857143,
+            "precision_at_5": 0.2
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.48,
+            "kendall_discordant_pairs": 144,
+            "mean_absolute_rank_shift": 8.08,
+            "top_k": 5,
+            "top_k_jaccard": 0.1111111111111111,
+            "top_k_overlap_count": 1,
+            "top_k_overlap_fraction": 0.2
+          },
+          "semantic_top_5": [
+            "attraction:338",
+            "attraction:1015",
+            "attraction:318",
+            "attraction:869",
+            "attraction:411"
+          ],
+          "target_top_5": [
+            "attraction:620",
+            "attraction:338",
+            "attraction:463",
+            "attraction:759",
+            "attraction:30"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.8359434546688377,
+            "pairwise_accuracy": 0.9285714285714286,
+            "precision_at_5": 0.6
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:338",
+            "attraction:1015",
+            "attraction:318",
+            "attraction:869",
+            "attraction:411"
+          ],
+          "target_top_5": [
+            "attraction:338",
+            "attraction:1015",
+            "attraction:318",
+            "attraction:869",
+            "attraction:411"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:4",
+        "category:1"
+      ],
+      "query": "Recommend a remote mountain trail through relatively untouched terrain.",
+      "relevant_candidate_count": 4,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 0.8359434546688377,
+        "pairwise_accuracy": 0.9285714285714286,
+        "precision_at_5": 0.6
+      }
+    },
+    "q077": {
+      "candidate_count": 23,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": -0.6666666666666667,
+            "ndcg_at_5": -0.43394106691060996,
+            "pairwise_accuracy": -0.26190476190476186,
+            "precision_at_5": -0.2
+          },
+          "metrics": {
+            "mrr": 0.3333333333333333,
+            "ndcg_at_5": 0.5025239604662899,
+            "pairwise_accuracy": 0.7142857142857143,
+            "precision_at_5": 0.2
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.45849802371541504,
+            "kendall_discordant_pairs": 116,
+            "mean_absolute_rank_shift": 6.695652173913044,
+            "top_k": 5,
+            "top_k_jaccard": 0.25,
+            "top_k_overlap_count": 2,
+            "top_k_overlap_fraction": 0.4
+          },
+          "semantic_top_5": [
+            "attraction:161",
+            "attraction:167",
+            "attraction:33",
+            "attraction:1055",
+            "attraction:612"
+          ],
+          "target_top_5": [
+            "attraction:664",
+            "attraction:167",
+            "attraction:161",
+            "attraction:539",
+            "attraction:163"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.9364650273768999,
+            "pairwise_accuracy": 0.9761904761904762,
+            "precision_at_5": 0.4
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:161",
+            "attraction:167",
+            "attraction:33",
+            "attraction:1055",
+            "attraction:612"
+          ],
+          "target_top_5": [
+            "attraction:161",
+            "attraction:167",
+            "attraction:33",
+            "attraction:1055",
+            "attraction:612"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:6",
+        "category:8"
+      ],
+      "query": "Find a village-based cooking or craft demonstration suitable for a small family.",
+      "relevant_candidate_count": 2,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 0.9364650273768999,
+        "pairwise_accuracy": 0.9761904761904762,
+        "precision_at_5": 0.4
+      }
+    },
+    "q086": {
+      "candidate_count": 24,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": -0.12962042295279053,
+            "pairwise_accuracy": -0.022727272727272707,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.8703795770472095,
+            "pairwise_accuracy": 0.9772727272727273,
+            "precision_at_5": 0.4
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.4384057971014493,
+            "kendall_discordant_pairs": 121,
+            "mean_absolute_rank_shift": 7.5,
+            "top_k": 5,
+            "top_k_jaccard": 0.25,
+            "top_k_overlap_count": 2,
+            "top_k_overlap_fraction": 0.4
+          },
+          "semantic_top_5": [
+            "attraction:646",
+            "attraction:391",
+            "attraction:672",
+            "attraction:381",
+            "attraction:632"
+          ],
+          "target_top_5": [
+            "attraction:646",
+            "attraction:166",
+            "attraction:391",
+            "attraction:168",
+            "attraction:795"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 1.0,
+            "pairwise_accuracy": 1.0,
+            "precision_at_5": 0.4
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:646",
+            "attraction:391",
+            "attraction:672",
+            "attraction:381",
+            "attraction:632"
+          ],
+          "target_top_5": [
+            "attraction:646",
+            "attraction:391",
+            "attraction:672",
+            "attraction:381",
+            "attraction:632"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:7",
+        "activity:10",
+        "category:5"
+      ],
+      "query": "Find a peaceful botanical garden for a gentle family outing.",
+      "relevant_candidate_count": 2,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 1.0,
+        "pairwise_accuracy": 1.0,
+        "precision_at_5": 0.4
+      }
+    },
+    "q098": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": -0.13120507751234167,
+            "pairwise_accuracy": -0.019230769230769273,
+            "precision_at_5": -0.19999999999999996
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.7853272940061117,
+            "pairwise_accuracy": 0.8525641025641025,
+            "precision_at_5": 0.8
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.42,
+            "kendall_discordant_pairs": 126,
+            "mean_absolute_rank_shift": 7.2,
+            "top_k": 5,
+            "top_k_jaccard": 0.25,
+            "top_k_overlap_count": 2,
+            "top_k_overlap_fraction": 0.4
+          },
+          "semantic_top_5": [
+            "attraction:718",
+            "attraction:690",
+            "attraction:786",
+            "attraction:720",
+            "attraction:946"
+          ],
+          "target_top_5": [
+            "attraction:690",
+            "attraction:979",
+            "attraction:786",
+            "attraction:627",
+            "attraction:916"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.9165323715184533,
+            "pairwise_accuracy": 0.8717948717948718,
+            "precision_at_5": 1.0
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:718",
+            "attraction:690",
+            "attraction:786",
+            "attraction:720",
+            "attraction:946"
+          ],
+          "target_top_5": [
+            "attraction:718",
+            "attraction:690",
+            "attraction:786",
+            "attraction:720",
+            "attraction:946"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:10",
+        "category:5"
+      ],
+      "query": "Suggest a calm coastal retreat for a solo traveler avoiding nightlife.",
+      "relevant_candidate_count": 13,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 0.9165323715184533,
+        "pairwise_accuracy": 0.8717948717948718,
+        "precision_at_5": 1.0
+      }
+    },
+    "q104": {
+      "candidate_count": 25,
+      "comparisons": {
+        "hybrid_gat": {
+          "delta_vs_semantic": {
+            "mrr": -0.8571428571428572,
+            "ndcg_at_5": -0.564623420639555,
+            "pairwise_accuracy": -0.21212121212121215,
+            "precision_at_5": -0.4
+          },
+          "metrics": {
+            "mrr": 0.14285714285714285,
+            "ndcg_at_5": 0.12824315073689393,
+            "pairwise_accuracy": 0.6515151515151515,
+            "precision_at_5": 0.0
+          },
+          "outcome": "regressed",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.39,
+            "kendall_discordant_pairs": 117,
+            "mean_absolute_rank_shift": 6.56,
+            "top_k": 5,
+            "top_k_jaccard": 0.1111111111111111,
+            "top_k_overlap_count": 1,
+            "top_k_overlap_fraction": 0.2
+          },
+          "semantic_top_5": [
+            "attraction:954",
+            "attraction:879",
+            "attraction:371",
+            "attraction:445",
+            "attraction:1026"
+          ],
+          "target_top_5": [
+            "attraction:481",
+            "attraction:1039",
+            "attraction:458",
+            "attraction:523",
+            "attraction:371"
+          ]
+        },
+        "query_aware_gat": {
+          "delta_vs_semantic": {
+            "mrr": 0.0,
+            "ndcg_at_5": 0.0,
+            "pairwise_accuracy": 0.0,
+            "precision_at_5": 0.0
+          },
+          "metrics": {
+            "mrr": 1.0,
+            "ndcg_at_5": 0.6928665713764489,
+            "pairwise_accuracy": 0.8636363636363636,
+            "precision_at_5": 0.4
+          },
+          "outcome": "tied",
+          "ranking_disagreement": {
+            "kendall_disagreement_rate": 0.0,
+            "kendall_discordant_pairs": 0,
+            "mean_absolute_rank_shift": 0.0,
+            "top_k": 5,
+            "top_k_jaccard": 1.0,
+            "top_k_overlap_count": 5,
+            "top_k_overlap_fraction": 1.0
+          },
+          "semantic_top_5": [
+            "attraction:954",
+            "attraction:879",
+            "attraction:371",
+            "attraction:445",
+            "attraction:1026"
+          ],
+          "target_top_5": [
+            "attraction:954",
+            "attraction:879",
+            "attraction:371",
+            "attraction:445",
+            "attraction:1026"
+          ]
+        }
+      },
+      "preference_node_ids": [
+        "activity:11",
+        "activity:9",
+        "category:6"
+      ],
+      "query": "Find a scenic sunset viewpoint suitable for tripod landscape photography.",
+      "relevant_candidate_count": 3,
+      "semantic_metrics": {
+        "mrr": 1.0,
+        "ndcg_at_5": 0.6928665713764489,
+        "pairwise_accuracy": 0.8636363636363636,
+        "precision_at_5": 0.4
+      }
+    }
+  },
+  "query_count": 13,
+  "schema_version": "graph_query_error_analysis_v1",
+  "source_report_sha256": "5a6aadae25f57c321927f7354de80d13f54f5d249ae54af028de6f1c1d7e3c2f",
+  "source_split": "validation",
+  "test_split_opened": false
+}

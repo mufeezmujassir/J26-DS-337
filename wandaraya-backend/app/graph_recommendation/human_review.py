@@ -87,6 +87,28 @@ def assign_splits(queries: list[dict], seed: int) -> dict[str, str]:
             for i, query_id in enumerate(ids)}
 
 
+def assign_grouped_splits(
+    queries: list[dict], family_by_query: dict[str, str], seed: int
+) -> dict[str, str]:
+    """Assign complete related-query families to one deterministic random split."""
+    query_ids = {row["query_id"] for row in queries}
+    if set(family_by_query) != query_ids:
+        raise ValueError("Query-family mapping must exactly cover the query set")
+    if any(not str(family).strip() for family in family_by_query.values()):
+        raise ValueError("Query-family IDs cannot be blank")
+    family_ids = sorted(set(family_by_query.values()))
+    if len(family_ids) < 3:
+        raise ValueError("Grouped splitting requires at least three query families")
+    family_queries = [{"query_id": family} for family in family_ids]
+    family_splits = assign_splits(family_queries, seed)
+    splits = {query_id: family_splits[family_by_query[query_id]] for query_id in query_ids}
+    for family in family_ids:
+        assigned = {splits[query_id] for query_id, value in family_by_query.items() if value == family}
+        if len(assigned) != 1:
+            raise RuntimeError(f"Query family leaked across splits: {family}")
+    return splits
+
+
 def review_context(graph: GraphSnapshot, query: dict, attraction_id: int) -> dict[str, str]:
     by_id = {node.id: node for node in graph.nodes}
     node = by_id.get(f"attraction:{attraction_id}")
