@@ -48,22 +48,25 @@ class ShortlistBuilder:
         self.last_notes: List[str] = []
         self.last_close_scores: bool = False
         self.last_interest_coverage: Dict[str, str] = {}
-        self.last_member_coverage: Dict[str, str] = {}
 
     def build(
         self,
         scored: List[ScoredCandidate],
         profile: PPEProfile,
         vibe_profile: VibeProfile,
-    ) -> Tuple[List[ShortlistItem], List[ShortlistItem]]:
-        """Build primary and reserve shortlists."""
+    ) -> Tuple[List[ShortlistItem], List[ShortlistItem], Dict[str, str]]:
+        """Build primary and reserve shortlists.
+
+        Returns:
+            Tuple of (primary_items, reserve_items, member_coverage).
+        """
         self.last_notes = []
         self.last_close_scores = False
         self.last_interest_coverage = {}
-        self.last_member_coverage = {}
+        member_coverage: Dict[str, str] = {}
 
         if not scored:
-            return [], []
+            return [], [], {}
 
         target = self.target_size(profile)
         ranked = sorted(scored, key=lambda c: c.breakdown.total, reverse=True)
@@ -120,7 +123,7 @@ class ShortlistBuilder:
                 norm_relevance=norm_relevance,
                 selection_reasons=selection_reasons,
             )
-            self.last_member_coverage = coverage
+            member_coverage = coverage
             self.last_interest_coverage = coverage
             self.last_notes.extend(coverage_notes)
 
@@ -176,7 +179,7 @@ class ShortlistBuilder:
             target,
             self.last_close_scores,
         )
-        return primary, reserve
+        return primary, reserve, member_coverage
 
     def target_size(self, profile: PPEProfile) -> int:
         """Determine primary shortlist size by trip length (public API)."""

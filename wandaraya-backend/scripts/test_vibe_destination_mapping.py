@@ -503,20 +503,20 @@ def test_shortlist_size_rule_by_trip_length():
     long_profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=10)
     sb = ShortlistBuilder(load_config(CONFIG_PATH))
     vp, candidates = _scored_candidates(short_profile)
-    primary, reserve = sb.build(candidates, short_profile, vp)
+    primary, reserve, _member_coverage = sb.build(candidates, short_profile, vp)
     assert len(primary) == 3
     vp, candidates = _scored_candidates(mid_profile)
-    primary, _ = sb.build(candidates, mid_profile, vp)
+    primary, _reserve, _member_coverage = sb.build(candidates, mid_profile, vp)
     assert len(primary) == 5
     vp, candidates = _scored_candidates(long_profile)
-    primary, _ = sb.build(candidates, long_profile, vp)
+    primary, _reserve, _member_coverage = sb.build(candidates, long_profile, vp)
     assert len(primary) == 7
 
 
 def test_shortlist_diversity_avoids_all_same_region():
     profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=5)
     vp, candidates = _scored_candidates(profile)
-    primary, _ = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
+    primary, _reserve, _member_coverage = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
     regions = [item.region for item in primary]
     # With 5 picks across varied candidates, should not all be same region
     assert len(set(regions)) >= 2
@@ -528,7 +528,7 @@ def test_shortlist_must_include_area_is_present():
         must_include_areas=["jaffna"],
     )
     vp, candidates = _scored_candidates(profile)
-    primary, _ = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
+    primary, _reserve, _member_coverage = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
     assert "jaffna" in [item.area_id for item in primary]
 
 
@@ -539,7 +539,7 @@ def test_shortlist_interest_coverage_when_possible():
     )
     vp, candidates = _scored_candidates(profile)
     sb = ShortlistBuilder(load_config(CONFIG_PATH))
-    primary, _ = sb.build(candidates, profile, vp)
+    primary, _reserve, _member_coverage = sb.build(candidates, profile, vp)
     # At least one wildlife-strong and one surf-strong area should appear
     assert any(_dest_by_id(item.area_id).tags.get("wildlife", 0) >= 0.5 for item in primary)
     assert any(_dest_by_id(item.area_id).tags.get("surf", 0) >= 0.5 for item in primary)
@@ -565,7 +565,7 @@ def test_shortlist_close_scores_flagged():
 def test_shortlist_reserve_list_and_not_in_removed():
     profile = PPEProfile(trip_type="friends", vibe="mixed", group_size=2, duration_days=5)
     vp, candidates = _scored_candidates(profile)
-    primary, reserve = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
+    primary, reserve, _member_coverage = ShortlistBuilder(load_config(CONFIG_PATH)).build(candidates, profile, vp)
     assert len(reserve) == 3
     assert all(r.role == "reserve" for r in reserve)
     primary_ids = {p.area_id for p in primary}
@@ -609,7 +609,7 @@ def test_confidence_lower_with_defaults_higher_with_strong_inputs():
     # build dummy items
     vp, candidates = _scored_candidates(strong_profile)
     sb = ShortlistBuilder(load_config(CONFIG_PATH))
-    primary, _ = sb.build(candidates, strong_profile, vp)
+    primary, _reserve, _member_coverage = sb.build(candidates, strong_profile, vp)
     est = ConfidenceEstimator(load_config(CONFIG_PATH))
     weak_conf, weak_expl, weak_breakdown = est.estimate(weak_profile, primary, ["a1", "a2", "a3", "a4"], close_scores=True)
     strong_conf, strong_expl, strong_breakdown = est.estimate(strong_profile, primary, [], close_scores=False)
@@ -702,13 +702,29 @@ def test_mapper_empty_repository_returns_empty_shortlist():
     assert any("No destination profiles" in a for a in result.assumptions)
 
 
-def test_mapper_invalid_input_handled_gracefully():
-    # map_to_destinations expects PPEProfile; bad type should be handled gracefully
-    result = _mapper().map_to_destinations(None)  # type: ignore[arg-type]
+def test_mapper_invalid_input_raises_ppe_validation_error():
+    # Invalid input must raise typed PPEValidationError (not swallowed).
+    from app.onboarding.vibe_destination_mapping.ppe_adapter import PPEValidationError
+
+    with pytest.raises(PPEValidationError):
+        _mapper().map_to_destinations(None)  # type: ignore[arg-type]
+
+
+def test_mapper_internal_exception_returns_empty_shortlist(monkeypatch):
+    mapper = _mapper()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(mapper.scorer, "score_with_assumptions", boom)
+    result = mapper.map_to_destinations(
+        PPEProfile(trip_type="solo", vibe="mixed", group_size=1)
+    )
     assert isinstance(result, DestinationShortlist)
     assert result.items == []
+    assert result.reserve == []
     assert result.overall_confidence == 0.0
-    assert any("failed gracefully" in a.lower() for a in result.assumptions)
+    assert result.assumptions == ["Mapper failed internally; returned empty shortlist."]
 
 
 def test_mapper_explain_returns_readable_text():
@@ -1290,3 +1306,443 @@ def test_mapper_and_scorer_share_one_destination_filter_instance():
     mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
     assert mapper.scorer._filter is mapper.filter
 
+
+
+# -------------------------
+# Step 1: contract v1 / reference baseline
+# -------------------------
+
+def test_ppe_profile_backward_compat_without_vibe_phrases():
+    # Old payloads (no vibe_phrases field) must still validate.
+    profile = PPEProfile(trip_type="solo", vibe="mixed", group_size=1)
+    assert profile.vibe_phrases == []
+
+
+def test_ppe_profile_vibe_phrases_validation():
+    profile = PPEProfile(
+        trip_type="solo",
+        vibe="mixed",
+        group_size=1,
+        vibe_phrases=["  quiet beach  ", "sunset views"],
+    )
+    assert profile.vibe_phrases == ["quiet beach", "sunset views"]
+
+    with pytest.raises(Exception):
+        PPEProfile(trip_type="solo", vibe="mixed", group_size=1, vibe_phrases=[""])
+
+    with pytest.raises(Exception):
+        PPEProfile(trip_type="solo", vibe="mixed", group_size=1, vibe_phrases=["ok", "   "])
+
+    with pytest.raises(Exception):
+        PPEProfile(trip_type="solo", vibe="mixed", group_size=1, vibe_phrases=["x" * 81])
+
+    with pytest.raises(Exception):
+        PPEProfile(trip_type="solo", vibe="mixed", group_size=1, vibe_phrases=["a", "b", "c", "d", "e", "f"])
+
+
+def test_config_hash_stable_and_changes_when_config_changes():
+    from app.onboarding.vibe_destination_mapping.utils import config_hash, load_config
+
+    cfg = load_config()
+    h1 = config_hash(cfg)
+    h2 = config_hash(cfg)
+    assert h1 == h2
+    assert len(h1) == 12
+
+    changed = dict(cfg)
+    changed["thresholds"] = dict(cfg.get("thresholds", {}))
+    changed["thresholds"]["min_score"] = float(changed["thresholds"].get("min_score", 0.15)) + 0.01
+    h3 = config_hash(changed)
+    assert h3 != h1
+
+
+def test_contract_v1_fields_present_on_shortlist():
+    result = _mapper().map_to_destinations(
+        PPEProfile(trip_type="honeymoon", vibe="relaxed", group_size=2, duration_days=5, departure_point="Colombo")
+    )
+    assert result.contract_version == "v1"
+    assert isinstance(result.config_hash, str) and len(result.config_hash) == 12
+    assert result.scoring_mode == "tags_only"
+    assert isinstance(result.selection_diagnostics, dict)
+    assert result.counterfactuals == []
+    # v2 feature off: semantic_match should be None
+    assert all(i.breakdown.semantic_match is None for i in result.items)
+
+
+def test_reference_baseline_v1_unchanged_with_v2_features_off():
+    import json
+
+    reference_path = BACKEND_ROOT / "app" / "onboarding" / "vibe_destination_mapping" / "data" / "reference" / "baseline_v1.json"
+    reference = json.loads(reference_path.read_text(encoding="utf-8"))
+    assert reference.get("version") == "v1"
+    assert reference.get("all_v2_features_off") is True
+
+    mapper = _mapper()
+    for entry in reference["profiles"]:
+        profile = PPEProfile(**entry["profile"])
+        result = mapper.map_to_destinations(profile)
+        got = {
+            "area_ids": [i.area_id for i in result.items],
+            "ranks": [i.rank for i in result.items],
+            "totals": [round(i.score, 4) for i in result.items],
+            "confidence": round(result.overall_confidence, 4),
+            "member_coverage": result.member_coverage,
+        }
+        assert got == entry["result"], f"Reference baseline mismatch for {entry['name']}"
+
+
+def test_reference_baseline_detects_weight_change(tmp_path):
+    """Proves the reference comparison can fail when scoring behavior changes."""
+    import json
+    import yaml
+
+    reference_path = BACKEND_ROOT / "app" / "onboarding" / "vibe_destination_mapping" / "data" / "reference" / "baseline_v1.json"
+    reference = json.loads(reference_path.read_text(encoding="utf-8"))
+    entry = reference["profiles"][0]
+    profile = PPEProfile(**entry["profile"])
+
+    baseline = _mapper().map_to_destinations(profile)
+    baseline_got = {
+        "area_ids": [i.area_id for i in baseline.items],
+        "ranks": [i.rank for i in baseline.items],
+        "totals": [round(i.score, 4) for i in baseline.items],
+        "confidence": round(baseline.overall_confidence, 4),
+        "member_coverage": baseline.member_coverage,
+    }
+    assert baseline_got == entry["result"]
+
+    cfg = load_config()
+    cfg2 = json.loads(json.dumps(cfg))
+    cfg2["scoring_weights"]["tag_match"] = 0.50
+    total = sum(float(v) for v in cfg2["scoring_weights"].values())
+    for k in cfg2["scoring_weights"]:
+        cfg2["scoring_weights"][k] = float(cfg2["scoring_weights"][k]) / total
+
+    cfg_path = tmp_path / "config_changed.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg2, sort_keys=False), encoding="utf-8")
+
+    changed = VibeToDestinationMapper(
+        config_path=str(cfg_path), repository=SeedProfileRepository()
+    ).map_to_destinations(profile)
+    changed_got = {
+        "area_ids": [i.area_id for i in changed.items],
+        "ranks": [i.rank for i in changed.items],
+        "totals": [round(i.score, 4) for i in changed.items],
+        "confidence": round(changed.overall_confidence, 4),
+        "member_coverage": changed.member_coverage,
+    }
+    assert changed_got != entry["result"]
+
+
+# -------------------------
+# Step 2: embedding layer
+# -------------------------
+
+def test_semantic_config_present_and_disabled_by_default():
+    cfg = load_config()
+    semantic = cfg.get("semantic")
+    assert isinstance(semantic, dict)
+    assert semantic.get("enabled") is False
+    assert semantic.get("provider") == "sentence_transformer"
+    assert semantic.get("query_prefix") == "query: "
+    assert semantic.get("passage_prefix") == "passage: "
+    assert semantic.get("phrase_aggregation") in {"mean", "max"}
+    assert semantic.get("normalisation") == "minmax"
+    assert str(semantic.get("descriptions_path", "")).endswith("seed_area_descriptions.json")
+
+
+def test_fake_embedding_provider_shapes_and_normalisation():
+    np = pytest.importorskip("numpy")
+    from app.onboarding.vibe_destination_mapping.embeddings import FakeEmbeddingProvider
+
+    provider = FakeEmbeddingProvider()
+    assert provider.dim == 64
+    assert provider.name.startswith("fake")
+
+    vectors = provider.embed(["quiet beach hiking", ""], kind="passage")
+    assert vectors.shape == (2, 64)
+    assert vectors.dtype == np.float32
+
+    norms = np.linalg.norm(vectors, axis=1)
+    assert abs(float(norms[0]) - 1.0) < 1e-5
+    assert float(norms[1]) == 0.0
+
+
+def test_fake_embedding_provider_is_deterministic_and_kind_validated():
+    np = pytest.importorskip("numpy")
+    from app.onboarding.vibe_destination_mapping.embeddings import FakeEmbeddingProvider
+
+    provider = FakeEmbeddingProvider()
+    first = provider.embed(["scenic tea country"], kind="query")
+    second = provider.embed(["scenic tea country"], kind="query")
+    other = provider.embed(["wildlife safari"], kind="query")
+    assert np.array_equal(first, second)
+    assert not np.array_equal(first, other)
+
+    with pytest.raises(ValueError):
+        provider.embed(["text"], kind="invalid")
+
+
+def test_embedding_cache_hits_and_misses(tmp_path):
+    np = pytest.importorskip("numpy")
+    from app.onboarding.vibe_destination_mapping.embeddings import EmbeddingCache
+
+    cache = EmbeddingCache(tmp_path / "cache")
+    assert cache.get("model-a", "hello") is None
+
+    vector = np.array([3.0, 4.0], dtype=np.float32)
+    path = cache.set("model-a", "hello", vector)
+    assert path.exists()
+
+    hit = cache.get("model-a", "hello")
+    assert hit is not None
+    np.testing.assert_allclose(hit, vector)
+
+    # Key includes model name.
+    assert cache.get("model-b", "hello") is None
+
+
+def test_area_embedding_store_missing_stale_and_get(tmp_path):
+    np = pytest.importorskip("numpy")
+    from app.onboarding.vibe_destination_mapping.embeddings import AreaEmbeddingStore, text_hash
+
+    area_ids = ["ella", "kandy"]
+    vectors = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
+    npz_path = tmp_path / "area_embeddings.npz"
+    np.savez(npz_path, area_ids=np.asarray(area_ids, dtype=str), vectors=vectors)
+
+    meta = {
+        "model": "fake-test",
+        "dim": 2,
+        "built_at": "2026-01-01T00:00:00+00:00",
+        "text_hashes": {"ella": text_hash("ella text"), "kandy": text_hash("old kandy text")},
+    }
+    meta_path = tmp_path / "embedding_meta.json"
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    store = AreaEmbeddingStore(npz_path, meta_path)
+    assert store.model == "fake-test"
+    assert store.dim == 2
+    got = store.get("ella")
+    assert got is not None
+    np.testing.assert_allclose(got, np.array([1.0, 0.0], dtype=np.float32))
+    assert store.get("missing") is None
+
+    stale = store.stale_entries(
+        {"ella": "ella text", "kandy": "new kandy text", "galle": "new area text"}
+    )
+    assert stale == ["galle", "kandy"]
+
+
+def test_area_embedding_store_empty_when_files_absent(tmp_path):
+    from app.onboarding.vibe_destination_mapping.embeddings import AreaEmbeddingStore
+
+    store = AreaEmbeddingStore(tmp_path / "absent.npz", tmp_path / "absent.json")
+    assert store.get("ella") is None
+    assert store.stale_entries({"ella": "text"}) == ["ella"]
+
+
+def test_build_area_embeddings_script_with_fake_provider(tmp_path):
+    import subprocess
+
+    descriptions_path = tmp_path / "descriptions.json"
+    descriptions_path.write_text(
+        json.dumps(
+            {
+                "source": "seed_draft, needs expert review",
+                "descriptions": {
+                    "ella": "Ella is associated with hiking, scenic views and tea country.",
+                    "kandy": "Kandy is associated with culture and heritage and spiritual sites.",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_path = tmp_path / "area_embeddings.npz"
+    meta_path = tmp_path / "embedding_meta.json"
+
+    script = BACKEND_ROOT / "scripts" / "build_area_embeddings.py"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--provider",
+            "fake",
+            "--descriptions",
+            str(descriptions_path),
+            "--out",
+            str(out_path),
+            "--meta",
+            str(meta_path),
+        ],
+        cwd=str(BACKEND_ROOT.parent),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert out_path.exists()
+    assert meta_path.exists()
+    assert "SEED DATA - NOT FINAL EVIDENCE" in completed.stdout
+
+    np = pytest.importorskip("numpy")
+    with np.load(out_path, allow_pickle=False) as data:
+        assert data["vectors"].shape == (2, 64)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["dim"] == 64
+    assert meta["area_count"] == 2
+    assert set(meta["text_hashes"]) == {"ella", "kandy"}
+
+
+# -------------------------
+# Step 3: semantic_match scoring
+# -------------------------
+
+
+def test_semantic_match_scoring_disabled_keeps_total_unchanged():
+    profile = PPEProfile(
+        trip_type="honeymoon",
+        vibe="relaxed",
+        budget_tier="luxury",
+        start_date="2026-01-15",
+        end_date="2026-01-20",
+        duration_days=6,
+        group_size=2,
+        departure_point="Colombo",
+        vibe_phrases=["quiet beach", "sunset views"],
+    )
+    result = VibeToDestinationMapper().map_to_destinations(profile)
+    assert result.scoring_mode == "tags_only"
+    assert all(item.breakdown.semantic_match is None for item in result.items)
+
+
+def test_scorer_uses_semantic_match_when_provided():
+    scorer = DestinationScorer()
+    profile = PPEProfile(
+        trip_type="family",
+        vibe="relaxed",
+        budget_tier="mid",
+        duration_days=5,
+        group_size=2,
+        departure_point="Colombo",
+    )
+    vibe = VibeProfileBuilder().build(profile)
+    dest = DestinationProfile(
+        area_id="test",
+        name="Test",
+        district="Test",
+        region="test",
+        latitude=7.0,
+        longitude=80.0,
+        tags={"beach": 0.8, "family_friendly": 0.7},
+        price_level=2,
+        crowd_level=2,
+        month_suitability=[0.6] * 12,
+        typical_stay_days_min=2,
+        typical_stay_days_max=4,
+        accessibility_score=0.7,
+        hours_from_colombo=2.0,
+        evidence_score=0.5,
+        source="seed",
+    )
+    without = scorer.score(profile, vibe, dest, semantic_match=None)
+    with_sem = scorer.score(profile, vibe, dest, semantic_match=0.9)
+    assert without.semantic_match is None
+    assert with_sem.semantic_match == 0.9
+    # default semantic weight is 0.0 so total remains unchanged
+    assert with_sem.total == without.total
+
+
+def test_compute_semantic_scores_minmax_and_aggregation():
+    np = pytest.importorskip("numpy")
+    from app.onboarding.vibe_destination_mapping.embeddings import compute_semantic_scores
+
+    q = np.array([[1.0, 0.0], [0.8, 0.2]], dtype=np.float32)
+    a = np.array([[1.0, 0.0], [0.0, 1.0], [0.5, 0.5]], dtype=np.float32)
+    mean_scores = compute_semantic_scores(q, ["a", "b", "c"], a, aggregation="mean", normalisation="minmax")
+    max_scores = compute_semantic_scores(q, ["a", "b", "c"], a, aggregation="max", normalisation="minmax")
+    assert set(mean_scores) == {"a", "b", "c"}
+    assert 0.0 <= mean_scores["b"] <= mean_scores["c"] <= mean_scores["a"] <= 1.0
+    assert mean_scores["a"] == 1.0
+    assert mean_scores["b"] == 0.0
+    assert max_scores["a"] == 1.0
+    assert max_scores["b"] == 0.0
+
+
+def test_mapper_semantic_enabled_with_fake_provider_uses_semantic_match(tmp_path):
+    np = pytest.importorskip("numpy")
+    import yaml
+    from app.onboarding.vibe_destination_mapping.embeddings import FakeEmbeddingProvider
+
+    cfg = load_config()
+    cfg = json.loads(json.dumps(cfg))
+    cfg["semantic"]["enabled"] = True
+    cfg["semantic"]["provider"] = "fake"
+    cfg["semantic"]["normalisation"] = "minmax"
+    cfg["semantic"]["phrase_aggregation"] = "mean"
+    cfg["scoring_weights"]["semantic_match"] = 0.15
+    total_w = sum(float(v) for v in cfg["scoring_weights"].values())
+    for k in cfg["scoring_weights"]:
+        cfg["scoring_weights"][k] = float(cfg["scoring_weights"][k]) / total_w
+
+    desc_path = BACKEND_ROOT / "app" / "onboarding" / "vibe_destination_mapping" / "data" / "seed_area_descriptions.json"
+    payload = json.loads(desc_path.read_text(encoding="utf-8"))
+    descriptions = payload["descriptions"]
+    area_ids = sorted(descriptions.keys())
+    provider = FakeEmbeddingProvider()
+    vectors = provider.embed([descriptions[a] for a in area_ids], kind="passage")
+
+    emb_path = tmp_path / "area_embeddings.npz"
+    meta_path = tmp_path / "embedding_meta.json"
+    np.savez(emb_path, area_ids=np.asarray(area_ids, dtype=str), vectors=vectors)
+    meta_path.write_text(json.dumps({
+        "model": provider.name,
+        "dim": provider.dim,
+        "text_hashes": {a: __import__("hashlib").sha256(descriptions[a].encode("utf-8")).hexdigest() for a in area_ids},
+    }), encoding="utf-8")
+
+    cfg["semantic"]["embeddings_path"] = str(emb_path)
+    cfg["semantic"]["embedding_meta_path"] = str(meta_path)
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    profile = PPEProfile(
+        trip_type="solo",
+        vibe="relaxed",
+        budget_tier="mid",
+        duration_days=5,
+        group_size=1,
+        departure_point="Colombo",
+        vibe_phrases=["quiet beach sunset", "relaxing ocean views"],
+    )
+    result = VibeToDestinationMapper(config_path=str(cfg_path), repository=SeedProfileRepository()).map_to_destinations(profile)
+    assert result.scoring_mode == "hybrid"
+    assert result.items
+    assert all(item.breakdown.semantic_match is not None for item in result.items)
+    assert all(0.0 <= float(item.breakdown.semantic_match) <= 1.0 for item in result.items)
+
+
+def test_mapper_semantic_enabled_without_phrases_falls_back(tmp_path):
+    np = pytest.importorskip("numpy")
+    import yaml
+
+    cfg = load_config()
+    cfg = json.loads(json.dumps(cfg))
+    cfg["semantic"]["enabled"] = True
+    cfg["semantic"]["provider"] = "fake"
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    profile = PPEProfile(
+        trip_type="solo",
+        vibe="relaxed",
+        budget_tier="mid",
+        duration_days=5,
+        group_size=1,
+        departure_point="Colombo",
+        vibe_phrases=[],
+    )
+    result = VibeToDestinationMapper(config_path=str(cfg_path), repository=SeedProfileRepository()).map_to_destinations(profile)
+    assert result.scoring_mode == "tags_only"
+    assert all(item.breakdown.semantic_match is None for item in result.items)
+    assert any("no vibe_phrases" in n.lower() or "vibe_phrases" in n.lower() for n in result.notes)

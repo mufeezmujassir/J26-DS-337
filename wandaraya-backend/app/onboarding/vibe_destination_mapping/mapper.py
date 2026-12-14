@@ -18,7 +18,7 @@ from .ppe_adapter import PPEAdapter, PPEValidationError
 from .repository import ProfileRepository, get_repository
 from .scorer import DestinationScorer
 from .shortlist import ScoredCandidate, ShortlistBuilder
-from .utils import configure_logging, load_config
+from .utils import config_hash, configure_logging, load_config
 from .vibe_profile import VibeProfileBuilder
 
 LOGGER = logging.getLogger(__name__)
@@ -105,7 +105,33 @@ class VibeToDestinationMapper:
 
             # 5. Score each remaining destination.
             LOGGER.info("Step 5/9: scoring destinations")
-            scored = self._score_destinations(normalised_profile, vibe_profile, kept, assumptions)
+            semantic_candidates = list(kept)
+            seen_semantic = {d.area_id for d in kept}
+            for cand in scored_restored:
+                if cand.destination.area_id not in seen_semantic:
+                    semantic_candidates.append(cand.destination)
+                    seen_semantic.add(cand.destination.area_id)
+            semantic_scores, semantic_used, semantic_notes = self._semantic_scores_for_candidates(
+                normalised_profile, semantic_candidates
+            )
+            notes.extend(semantic_notes)
+            scored = self._score_destinations(normalised_profile, vibe_profile, kept, assumptions, semantic_scores)
+            # Ensure restored must-include candidates carry semantic score when available.
+            if semantic_scores:
+                rescored_restored: List[ScoredCandidate] = []
+                for cand in scored_restored:
+                    sem = semantic_scores.get(cand.destination.area_id)
+                    if sem is None:
+                        rescored_restored.append(cand)
+                        continue
+                    breakdown, _score_assumptions = self.scorer.score_with_assumptions(
+                        normalised_profile,
+                        vibe_profile,
+                        cand.destination,
+                        semantic_match=sem,
+                    )
+                    rescored_restored.append(ScoredCandidate(destination=cand.destination, breakdown=breakdown))
+                scored_restored = rescored_restored
             scored = self._merge_scored(scored, scored_restored)
 
             # Relax least important filters if empty (distance first, then season).
@@ -116,10 +142,13 @@ class VibeToDestinationMapper:
                 )
                 if relax_assumption:
                     assumptions.append(relax_assumption)
+                semantic_used = semantic_used or any(c.breakdown.semantic_match is not None for c in scored)
 
             # 6. Build the diverse shortlist and the reserve list.
             LOGGER.info("Step 6/9: building shortlist")
-            primary, reserve = self.shortlist_builder.build(scored, normalised_profile, vibe_profile)
+            primary, reserve, member_coverage = self.shortlist_builder.build(
+                scored, normalised_profile, vibe_profile
+            )
             notes.extend(self.shortlist_builder.last_notes)
 
             # 7. Generate reasons.
@@ -139,6 +168,12 @@ class VibeToDestinationMapper:
             # 9. Return shortlist.
             LOGGER.info("Step 9/9: returning shortlist with %s primary and %s reserve areas", len(primary), len(reserve))
             return DestinationShortlist(
+                contract_version="v1",
+                config_hash=config_hash(self.config),
+                data_version=None,
+                scoring_mode="hybrid" if semantic_used else "tags_only",
+                selection_diagnostics={},
+                counterfactuals=[],
                 items=primary,
                 reserve=reserve,
                 vibe_profile=vibe_profile,
@@ -149,6 +184,7 @@ class VibeToDestinationMapper:
                 confidence_breakdown=confidence_breakdown,
                 confidence_explanation=confidence_explanation,
                 data_source=data_source,
+                member_coverage=member_coverage,
             )
 
         except PPEValidationError:
@@ -248,19 +284,112 @@ class VibeToDestinationMapper:
                 seen.add(cand.destination.area_id)
         return merged
 
+    def _semantic_scores_for_candidates(
+        self,
+        profile: PPEProfile,
+        destinations: List[Any],
+    ) -> Tuple[Dict[str, float], bool, List[str]]:
+        """Compute semantic_match scores for destinations when enabled.
+
+        Returns:
+            (scores_by_area_id, semantic_used, notes)
+        """
+        semantic_cfg = (self.config.get("semantic") or {})
+        if not bool(semantic_cfg.get("enabled", False)):
+            return {}, False, []
+
+        notes: List[str] = []
+        phrases = [str(p).strip() for p in (profile.vibe_phrases or []) if str(p).strip()]
+        if not phrases:
+            notes.append("Semantic scoring enabled but no vibe_phrases provided; semantic_match not used.")
+            return {}, False, notes
+
+        try:
+            from .embeddings import (
+                AreaEmbeddingStore,
+                FakeEmbeddingProvider,
+                SentenceTransformerProvider,
+                compute_semantic_scores,
+            )
+
+            provider_name = str(semantic_cfg.get("provider", "sentence_transformer"))
+            if provider_name == "fake":
+                provider = FakeEmbeddingProvider()
+            else:
+                provider = SentenceTransformerProvider(
+                    model_name=str(semantic_cfg.get("model_name", "intfloat/multilingual-e5-small")),
+                    query_prefix=str(semantic_cfg.get("query_prefix", "query: ")),
+                    passage_prefix=str(semantic_cfg.get("passage_prefix", "passage: ")),
+                    cache_dir=semantic_cfg.get("embedding_cache_dir", "data/embedding_cache"),
+                )
+
+            store = AreaEmbeddingStore(
+                embeddings_path=semantic_cfg.get("embeddings_path", "data/area_embeddings.npz"),
+                meta_path=semantic_cfg.get("embedding_meta_path", "data/embedding_meta.json"),
+            )
+
+            # Collect area vectors; only score areas present in store.
+            area_ids: List[str] = []
+            vectors: List[Any] = []
+            missing: List[str] = []
+            for destination in destinations:
+                vector = store.get(destination.area_id)
+                if vector is None:
+                    missing.append(destination.area_id)
+                    continue
+                area_ids.append(destination.area_id)
+                vectors.append(vector)
+
+            if not area_ids:
+                notes.append("Semantic scoring enabled but no area embeddings were available; semantic_match not used.")
+                return {}, False, notes
+            if missing:
+                notes.append(
+                    f"Semantic embeddings missing for {len(missing)} area(s); those areas use no semantic_match."
+                )
+
+            # If store model differs from provider, warn but continue (fake/store or compatible dims).
+            if store.model and provider.name and store.model != provider.name:
+                notes.append(
+                    f"Semantic store model '{store.model}' differs from provider '{provider.name}'; scores may be unreliable."
+                )
+
+            import numpy as np
+
+            query_vectors = provider.embed(phrases, kind="query")
+            area_matrix = np.stack([np.asarray(v, dtype=np.float32) for v in vectors])
+            scores = compute_semantic_scores(
+                query_vectors=query_vectors,
+                area_ids=area_ids,
+                area_matrix=area_matrix,
+                aggregation=str(semantic_cfg.get("phrase_aggregation", "mean")),
+                normalisation=str(semantic_cfg.get("normalisation", "minmax")),
+            )
+            return scores, True, notes
+        except Exception as exc:
+            LOGGER.warning("Semantic scoring unavailable; falling back to tags-only: %s", exc)
+            notes.append(f"Semantic scoring unavailable ({exc}); fell back to tags-only scoring.")
+            return {}, False, notes
+
     def _score_destinations(
         self,
         profile: PPEProfile,
         vibe_profile: VibeProfile,
         destinations: List[Any],
         assumptions: List[str],
+        semantic_scores: Optional[Dict[str, float]] = None,
     ) -> List[ScoredCandidate]:
         """Score destinations and collect assumptions."""
         scored: List[ScoredCandidate] = []
         seen_assumptions = set(assumptions)
+        semantic_scores = semantic_scores or {}
         for destination in destinations:
+            semantic_match = semantic_scores.get(destination.area_id)
             breakdown, score_assumptions = self.scorer.score_with_assumptions(
-                profile, vibe_profile, destination
+                profile,
+                vibe_profile,
+                destination,
+                semantic_match=semantic_match,
             )
             for assumption in score_assumptions:
                 if assumption not in seen_assumptions:
@@ -290,7 +419,12 @@ class VibeToDestinationMapper:
             )
             last_removed = removed
             if kept:
-                scored = self._score_destinations(profile, vibe_profile, kept, assumptions)
+                semantic_scores, _semantic_used, semantic_notes = self._semantic_scores_for_candidates(profile, kept)
+                for note in semantic_notes:
+                    if note not in assumptions:
+                        # notes are not assumptions; but keep mapper simple - ignore here
+                        pass
+                scored = self._score_destinations(profile, vibe_profile, kept, assumptions, semantic_scores)
                 if scored:
                     relaxed_names = ", ".join(sorted(relax_set))
                     msg = (
@@ -360,9 +494,16 @@ class VibeToDestinationMapper:
         overall_confidence: float,
         confidence_breakdown: Dict[str, float],
         confidence_explanation: str,
+        member_coverage: Dict[str, str] | None = None,
     ) -> DestinationShortlist:
         """Build an empty but valid shortlist response."""
         return DestinationShortlist(
+            contract_version="v1",
+            config_hash=config_hash(self.config),
+            data_version=None,
+            scoring_mode="tags_only",
+            selection_diagnostics={},
+            counterfactuals=[],
             items=[],
             reserve=[],
             vibe_profile=vibe_profile,
@@ -373,6 +514,7 @@ class VibeToDestinationMapper:
             confidence_breakdown=confidence_breakdown,
             confidence_explanation=confidence_explanation,
             data_source=data_source,
+            member_coverage=member_coverage or {},
         )
 
     def explain(self, shortlist: DestinationShortlist) -> str:

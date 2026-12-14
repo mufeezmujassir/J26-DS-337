@@ -42,6 +42,7 @@ class DestinationScorer:
         self.weight_season_fit = float(weights.get("season_fit", 0.15))
         self.weight_stay_fit = float(weights.get("stay_fit", 0.05))
         self.weight_practical_fit = float(weights.get("practical_fit", 0.10))
+        self.weight_semantic_match = float(weights.get("semantic_match", 0.0))
 
         budget_cfg = self.config.get("budget_fit", {})
         self.budget_tier_targets: Dict[str, float] = {
@@ -70,11 +71,16 @@ class DestinationScorer:
         vibe_profile: VibeProfile,
         destination: DestinationProfile,
         penalties: Optional[Dict[str, float]] = None,
+        semantic_match: Optional[float] = None,
     ) -> ScoreBreakdown:
         """Score a destination area."""
 
         breakdown, _assumptions = self.score_with_assumptions(
-            profile, vibe_profile, destination, penalties=penalties
+            profile,
+            vibe_profile,
+            destination,
+            penalties=penalties,
+            semantic_match=semantic_match,
         )
         return breakdown
 
@@ -84,13 +90,16 @@ class DestinationScorer:
         vibe_profile: VibeProfile,
         destination: DestinationProfile,
         penalties: Optional[Dict[str, float]] = None,
+        semantic_match: Optional[float] = None,
     ) -> Tuple[ScoreBreakdown, List[str]]:
         """Score a destination and return assumptions.
 
         The total score formula is:
             raw = w_tag*tag_match + w_budget*budget_fit + w_season*season_fit
                   + w_stay*stay_fit + w_practical*practical_fit
-            total = clamp(raw - sum(penalties.values()), 0, 1)"""
+                  [+ w_semantic*semantic_match when semantic_match is provided]
+            total = clamp(raw - sum(penalties.values()), 0, 1)
+        """
 
         assumptions: List[str] = []
 
@@ -116,6 +125,11 @@ class DestinationScorer:
             + self.weight_stay_fit * stay_fit
             + self.weight_practical_fit * practical_fit
         )
+        semantic_value: Optional[float] = None
+        if semantic_match is not None:
+            semantic_value = float(clamp(float(semantic_match), 0.0, 1.0))
+            raw += self.weight_semantic_match * semantic_value
+
         penalty_total = sum(max(0.0, float(v)) for v in penalties.values())
         total = clamp(raw - penalty_total, 0.0, 1.0)
 
@@ -125,6 +139,7 @@ class DestinationScorer:
             season_fit=round(clamp(season_fit), 6),
             stay_fit=round(clamp(stay_fit), 6),
             practical_fit=round(clamp(practical_fit), 6),
+            semantic_match=round(semantic_value, 6) if semantic_value is not None else None,
             penalties={k: round(float(v), 6) for k, v in penalties.items()},
             total=round(total, 6),
         )

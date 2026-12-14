@@ -48,6 +48,7 @@ class PPEProfile(BaseModel):
     interest_vector: Optional[Dict[str, float]] = None
     member_top_interests: Optional[Dict[str, List[str]]] = None
     field_confidence: Dict[str, float] = Field(default_factory=dict)
+    vibe_phrases: List[str] = Field(default_factory=list)
 
     @field_validator("avoid_tags")
     @classmethod
@@ -88,6 +89,28 @@ class PPEProfile(BaseModel):
             if not isinstance(score, (int, float)):
                 raise ValueError(f"interest_vector '{tag}' must be a number")
             cleaned[tag] = float(clamp(float(score), 0.0, 1.0))
+        return cleaned
+
+    @field_validator("vibe_phrases")
+    @classmethod
+    def validate_vibe_phrases(cls, value: List[str]) -> List[str]:
+        """Validate optional vibe phrases (max 5, 1-80 chars, no empty strings)."""
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("vibe_phrases must be a list of strings")
+        if len(value) > 5:
+            raise ValueError("vibe_phrases may contain at most 5 items")
+        cleaned: List[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError("Each vibe phrase must be a string")
+            s = item.strip()
+            if not s:
+                raise ValueError("vibe_phrases must not contain empty strings")
+            if len(s) < 1 or len(s) > 80:
+                raise ValueError("Each vibe phrase must be 1-80 characters after stripping")
+            cleaned.append(s)
         return cleaned
 
     @model_validator(mode="after")
@@ -217,6 +240,7 @@ class ScoreBreakdown(BaseModel):
     season_fit: float = Field(ge=0.0, le=1.0)
     stay_fit: float = Field(ge=0.0, le=1.0)
     practical_fit: float = Field(ge=0.0, le=1.0)
+    semantic_match: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     penalties: Dict[str, float] = Field(default_factory=dict)
     total: float = Field(ge=0.0, le=1.0)
 
@@ -237,12 +261,31 @@ class ShortlistItem(BaseModel):
     evidence_score: float = Field(ge=0.0, le=1.0)
     role: RoleType
     selection_reason: Optional[str] = None
+    stability: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+
+class Counterfactual(BaseModel):
+    """A small what-if explanation candidate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    change: str
+    effect_text: str
+    area_id: str
+    direction: str
 
 
 class DestinationShortlist(BaseModel):
     """Mapper output: primary shortlist plus reserve areas."""
 
     model_config = ConfigDict(extra="forbid")
+
+    contract_version: str = "v1"
+    config_hash: str = ""
+    data_version: Optional[str] = None
+    scoring_mode: Literal["tags_only", "hybrid"] = "tags_only"
+    selection_diagnostics: Dict[str, float] = Field(default_factory=dict)
+    counterfactuals: List[Counterfactual] = Field(default_factory=list)
 
     items: List[ShortlistItem] = Field(default_factory=list)
     reserve: List[ShortlistItem] = Field(default_factory=list)

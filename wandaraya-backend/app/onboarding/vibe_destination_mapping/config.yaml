@@ -2,6 +2,20 @@
   backend: seed
   seed_path: data/seed_destination_profiles.json
 
+# Semantic layer (disabled by default; no scoring change until explicitly enabled).
+semantic:
+  enabled: false
+  provider: sentence_transformer
+  model_name: intfloat/multilingual-e5-small
+  query_prefix: "query: "
+  passage_prefix: "passage: "
+  phrase_aggregation: mean
+  normalisation: minmax
+  descriptions_path: data/seed_area_descriptions.json
+  embeddings_path: data/area_embeddings.npz
+  embedding_meta_path: data/embedding_meta.json
+  embedding_cache_dir: data/embedding_cache
+
 tags:
   - beach
   - surf
@@ -85,6 +99,7 @@ scoring_weights:
   season_fit: 0.15
   stay_fit: 0.05
   practical_fit: 0.10
+  semantic_match: 0.0
 
 # Budget fit: target price levels per tier. Fit is asymmetric:
 # - over target (destination more expensive than tier target): full penalty

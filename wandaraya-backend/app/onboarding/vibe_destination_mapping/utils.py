@@ -6,6 +6,8 @@ side effects beyond optional logging configuration.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
 from datetime import date, timedelta
@@ -21,6 +23,12 @@ LOGGER = logging.getLogger(__name__)
 
 MODULE_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = MODULE_DIR / "config.yaml"
+
+
+def config_hash(config: Dict[str, Any]) -> str:
+    """Return first 12 hex chars of sha256 over canonical JSON of config."""
+    canonical = json.dumps(config or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
 
 
 def load_config(path: Optional[str] = None) -> Dict[str, Any]:
@@ -286,3 +294,5 @@ def is_colombo_like_departure(profile: "PPEProfile", config: Dict[str, Any]) -> 
         return True
 
     return bool(practical_cfg.get("assume_colombo_arrival", False))
+
+
