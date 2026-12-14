@@ -1,0 +1,984 @@
+"""
+WANDARAYA Component 2: Risk-Aware Multi-Objective Best Route Selection Model
+============================================================================
+Scientifically grounded multi-stage route selection engine:
+  1. Candidate generation & Jaccard edge-similarity deduplication
+  2. Coordinate-based segment-level geographical risk R_i = f(H_i, E_i, W_i, Q_i)
+  3. Length-weighted route risk aggregation & coverage/confidence accounting
+  4. Hard feasibility filtering (constraints NEVER silently relaxed)
+  5. Min-max objective normalization with conservative missing-data uncertainty policy
+  6. True Pareto non-dominated filtering (separate from preference weighting)
+  7. Profile-specific weighted ranking (6 profiles + normalized custom weights)
+  8. Evidence-based recommendation explanation engine (zero LLM score fabrication)
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from app.services.environmental_risk_service import (
+    EnvironmentalRiskService,
+    environmental_risk_service,
+)
+from app.services.graph import Edge, GraphMode, MultimodalGraph
+from app.services.dijkstra import DijkstraRouter
+from app.services.ragro import RAGROConfig, RAGROOptimizer
+
+logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# Preference Profiles (each strictly sums to 1.0)
+# ============================================================================
+
+OPTIMIZATION_PROFILES: Dict[str, Dict[str, Any]] = {
+    "best_balanced": {
+        "label": "Best Balanced Route",
+        "rationale": "Research default balancing geographical risk (40%), travel time (35%), cost (15%), and distance (10%).",
+        "weights": {"risk": 0.40, "time": 0.35, "cost": 0.15, "distance": 0.10, "transfers": 0.00},
+    },
+    "safest": {
+        "label": "Safest Route",
+        "rationale": "Risk-dominant weighting (70%) prioritizing lowest geographical hazard exposure and verified data coverage.",
+        "weights": {"risk": 0.70, "time": 0.15, "cost": 0.05, "distance": 0.05, "transfers": 0.05},
+    },
+    "fastest": {
+        "label": "Fastest Route",
+        "rationale": "Time-dominant weighting (70%) minimizing total estimated journey time while retaining risk & transfer awareness.",
+        "weights": {"risk": 0.15, "time": 0.70, "cost": 0.00, "distance": 0.05, "transfers": 0.10},
+    },
+    "cheapest": {
+        "label": "Cheapest Route",
+        "rationale": "Cost-dominant weighting (70%) prioritizing lowest passenger fare or fuel expenditure.",
+        "weights": {"risk": 0.15, "time": 0.10, "cost": 0.70, "distance": 0.00, "transfers": 0.05},
+    },
+    "shortest": {
+        "label": "Shortest Route",
+        "rationale": "Distance-dominant weighting (70%) minimizing physical route kilometers.",
+        "weights": {"risk": 0.15, "time": 0.10, "cost": 0.05, "distance": 0.70, "transfers": 0.00},
+    },
+    "min_transfer": {
+        "label": "Minimum Transfer Route",
+        "rationale": "Transfer-dominant weighting (65%) minimizing modal switches and connection complexity.",
+        "weights": {"risk": 0.15, "time": 0.15, "cost": 0.00, "distance": 0.05, "transfers": 0.65},
+    },
+}
+
+DEFAULT_MISSING_OBJECTIVE_PENALTY = 0.75
+MIN_SAFEST_COVERAGE_PCT = 50.0
+HIGH_SUSCEPTIBILITY_THRESHOLD = 75.0
+KNOWN_HAZARD_SEGMENT_THRESHOLD = 70.0
+
+
+@dataclass
+class SafetyPreferences:
+    prioritize_low_risk: bool = True
+    avoid_high_susceptibility: bool = False
+    avoid_known_hazards: bool = False
+    prefer_high_risk_coverage: bool = True
+
+
+@dataclass
+class RouteSelectionPreferences:
+    optimization_preference: str = "best_balanced"
+    custom_weights: Optional[Dict[str, float]] = None
+    travel_date: Optional[date] = None
+    departure_time: Optional[str] = None
+    num_travellers: int = 1
+    max_budget_lkr: Optional[float] = None
+    max_duration_min: Optional[float] = None
+    max_walking_km: Optional[float] = None
+    max_transfers: Optional[int] = None
+    max_detour_ratio: float = 1.30
+    allowed_modes: Optional[Set[str]] = None
+    excluded_modes: Optional[Set[str]] = None
+    safety_preferences: SafetyPreferences = field(default_factory=SafetyPreferences)
+
+
+def normalize_preference_weights(
+    preference: str,
+    custom_weights: Optional[Dict[str, float]] = None,
+) -> Tuple[Dict[str, float], str, str]:
+    """
+    Resolves and validates profile weights so all weights are non-negative and sum to 1.0.
+    Returns (weights_dict, canonical_profile_name, rationale).
+    """
+    pref = (preference or "best_balanced").strip().lower()
+    aliases = {
+        "balanced": "best_balanced",
+        "best": "best_balanced",
+        "safety": "safest",
+        "safe": "safest",
+        "fast": "fastest",
+        "time": "fastest",
+        "cheap": "cheapest",
+        "cost": "cheapest",
+        "short": "shortest",
+        "distance": "shortest",
+        "minimum_transfer": "min_transfer",
+        "min_transfers": "min_transfer",
+        "transfers": "min_transfer",
+    }
+    pref = aliases.get(pref, pref)
+
+    if pref == "custom":
+        if not custom_weights:
+            raise ValueError("custom_weights must be provided when optimization_preference='custom'.")
+        keys = ("risk", "time", "cost", "distance", "transfers")
+        cleaned: Dict[str, float] = {}
+        for k in keys:
+            val = float(custom_weights.get(k, 0.0) or 0.0)
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(f"Custom weight '{k}' must be non-negative and finite.")
+            cleaned[k] = val
+        total = sum(cleaned.values())
+        if total <= 0.0:
+            raise ValueError("Custom weights must contain at least one strictly positive value.")
+        normalized = {k: round(v / total, 4) for k, v in cleaned.items()}
+        # Adjust rounding residual on largest key so sum == 1.0 exactly
+        diff = round(1.0 - sum(normalized.values()), 4)
+        if abs(diff) > 0:
+            max_k = max(normalized, key=lambda x: normalized[x])
+            normalized[max_k] = round(normalized[max_k] + diff, 4)
+        return normalized, "custom", "User-defined custom multi-objective weights normalized to sum to 1.0."
+
+    if pref not in OPTIMIZATION_PROFILES:
+        raise ValueError(
+            f"Unsupported optimization_preference '{preference}'. "
+            f"Valid options: {list(OPTIMIZATION_PROFILES.keys()) + ['custom']}."
+        )
+
+    prof = OPTIMIZATION_PROFILES[pref]
+    return dict(prof["weights"]), pref, prof["rationale"]
+
+
+def normalize_objectives_minmax(
+    candidates: List[Dict[str, Any]],
+    missing_policy_penalty: float = DEFAULT_MISSING_OBJECTIVE_PENALTY,
+) -> Dict[str, Tuple[Optional[float], Optional[float]]]:
+    """
+    Applies min-max normalization across feasible candidates for:
+      risk, time, cost, distance, transfers.
+    - Handles identical min and max (normalized = 0.0).
+    - Never assigns 0.0 to missing values; assigns documented conservative uncertainty penalty.
+    Populates candidate['normalized_objectives'] and candidate['missing_objectives'] in place.
+    """
+    metrics = [
+        ("risk", "route_risk"),
+        ("time", "travel_time_min"),
+        ("cost", "total_cost_lkr"),
+        ("distance", "distance_km"),
+        ("transfers", "transfers"),
+    ]
+    ranges: Dict[str, Tuple[Optional[float], Optional[float]]] = {}
+
+    for norm_key, field_key in metrics:
+        vals = [
+            float(c[field_key])
+            for c in candidates
+            if c.get(field_key) is not None
+            and not isinstance(c.get(field_key), bool)
+            and math.isfinite(float(c[field_key]))
+        ]
+        if vals:
+            ranges[norm_key] = (min(vals), max(vals))
+        else:
+            ranges[norm_key] = (None, None)
+
+    for c in candidates:
+        norm_map: Dict[str, float] = {}
+        missing_objs: List[str] = []
+        for norm_key, field_key in metrics:
+            raw = c.get(field_key)
+            min_v, max_v = ranges[norm_key]
+            if raw is None or isinstance(raw, bool) or not math.isfinite(float(raw)) or min_v is None or max_v is None:
+                norm_map[norm_key] = round(missing_policy_penalty, 4)
+                missing_objs.append(norm_key)
+            elif abs(max_v - min_v) < 1e-9:
+                norm_map[norm_key] = 0.0
+            else:
+                norm_val = (float(raw) - min_v) / (max_v - min_v)
+                norm_map[norm_key] = round(min(1.0, max(0.0, norm_val)), 4)
+        c["normalized_objectives"] = norm_map
+        c["missing_objectives"] = missing_objs
+
+    return ranges
+
+
+def compute_pareto_front_flags(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Identifies non-dominated candidates across (route_risk, travel_time_min, total_cost_lkr, distance_km, transfers).
+    Missing objective values are treated conservatively as +inf for dominance checks so incomplete routes
+    cannot falsely dominate complete routes.
+    """
+    def vec(c: Dict[str, Any]) -> Tuple[float, float, float, float, float]:
+        return (
+            float(c["route_risk"]) if c.get("route_risk") is not None else float("inf"),
+            float(c["travel_time_min"]) if c.get("travel_time_min") is not None else float("inf"),
+            float(c["total_cost_lkr"]) if c.get("total_cost_lkr") is not None else float("inf"),
+            float(c["distance_km"]) if c.get("distance_km") is not None else float("inf"),
+            float(c["transfers"]) if c.get("transfers") is not None else float("inf"),
+        )
+
+    vecs = [vec(c) for c in candidates]
+    pareto_routes: List[Dict[str, Any]] = []
+
+    for i, c in enumerate(candidates):
+        dominated_by: List[str] = []
+        vi = vecs[i]
+        for j, other in enumerate(candidates):
+            if i == j:
+                continue
+            vj = vecs[j]
+            if all(vj[k] <= vi[k] for k in range(5)) and any(vj[k] < vi[k] for k in range(5)):
+                dominated_by.append(str(other.get("route_id", f"cand_{j}")))
+        c["is_pareto_optimal"] = (len(dominated_by) == 0)
+        c["dominated_by"] = dominated_by
+        if c["is_pareto_optimal"]:
+            pareto_routes.append(c)
+
+    return pareto_routes
+
+
+def jaccard_edge_similarity(edges_a: List[Dict[str, Any]], edges_b: List[Dict[str, Any]]) -> float:
+    """Computes Jaccard similarity of directed (from_node, to_node, mode) segment sets."""
+    sa = {(str(s.get("from_node")), str(s.get("to_node")), str(s.get("mode", "")).lower()) for s in edges_a}
+    sb = {(str(s.get("from_node")), str(s.get("to_node")), str(s.get("mode", "")).lower()) for s in edges_b}
+    union = len(sa.union(sb))
+    if union == 0:
+        return 1.0
+    return len(sa.intersection(sb)) / union
+
+
+def deduplicate_candidates(
+    candidates: List[Dict[str, Any]],
+    jaccard_threshold: float = 0.85,
+) -> List[Dict[str, Any]]:
+    """
+    Removes duplicate or near-identical candidate routes based on Jaccard edge similarity
+    while keeping meaningfully different routes in modes, geometry, time, cost, or risk.
+    """
+    kept: List[Dict[str, Any]] = []
+    for cand in candidates:
+        c_segs = cand.get("segments") or []
+        c_modes = set(cand.get("modes") or [])
+        is_dup = False
+        for existing in kept:
+            e_segs = existing.get("segments") or []
+            e_modes = set(existing.get("modes") or [])
+            sim = jaccard_edge_similarity(c_segs, e_segs)
+            if sim >= jaccard_threshold and c_modes == e_modes:
+                # Preserve if metrics diverge meaningfully (>5% difference in distance/time/cost/risk)
+                d_diff = abs((cand.get("distance_km") or 0) - (existing.get("distance_km") or 0)) / max(1.0, existing.get("distance_km") or 1.0)
+                t_diff = abs((cand.get("travel_time_min") or 0) - (existing.get("travel_time_min") or 0)) / max(1.0, existing.get("travel_time_min") or 1.0)
+                r_diff = abs((cand.get("route_risk") or 0) - (existing.get("route_risk") or 0))
+                if d_diff < 0.05 and t_diff < 0.05 and r_diff < 2.0:
+                    is_dup = True
+                    # Merge candidate source label for transparency
+                    existing.setdefault("merged_aliases", []).append(cand.get("route_id"))
+                    break
+        if not is_dup:
+            kept.append(cand)
+    return kept
+
+
+class BestRouteSelector:
+    """
+    Coordinates end-to-end candidate evaluation, geographical risk assessment,
+    feasibility filtering, min-max normalization, Pareto filtering, preference ranking,
+    and dynamic evidence-based explanations.
+    """
+
+    def __init__(
+        self,
+        env_service: Optional[EnvironmentalRiskService] = None,
+    ) -> None:
+        self.env_service = env_service or environmental_risk_service
+
+    def evaluate_candidate_route(
+        self,
+        route_id: str,
+        route_name: str,
+        source_algorithm: str,
+        segments_raw: List[Dict[str, Any]],
+        nodes: List[str],
+        prefs: RouteSelectionPreferences,
+        weather_by_point: Optional[Dict[Tuple[float, float], Dict[str, Any]]] = None,
+        is_connected: bool = True,
+        has_prohibited_segment: bool = False,
+        prohibited_reasons: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Divides candidate route into geographical segments, computes R_i = f(H_i, E_i, W_i, Q_i),
+        performs length-weighted RouteRisk aggregation, and builds full candidate metrics.
+        """
+        evaluated_segments: List[Dict[str, Any]] = []
+        total_dist = 0.0
+        total_time = 0.0
+        total_cost: Optional[float] = 0.0
+        missing_cost = False
+        missing_time = False
+        walk_km = 0.0
+        modes_used: List[str] = []
+        stops: List[str] = []
+        all_coords: List[List[float]] = []
+
+        for idx, seg in enumerate(segments_raw):
+            mode_str = str(seg.get("mode", "road")).lower()
+            dist_km = seg.get("distance_km")
+            t_min = seg.get("travel_time_min")
+            cost_val = seg.get("fare_lkr") if "fare_lkr" in seg else seg.get("cost_lkr")
+
+            if dist_km is None or not isinstance(dist_km, (int, float)) or not math.isfinite(float(dist_km)) or float(dist_km) < 0:
+                valid_dist = 0.0
+                seg_valid = False
+            else:
+                valid_dist = float(dist_km)
+                seg_valid = True
+            total_dist += valid_dist
+
+            if t_min is None or not isinstance(t_min, (int, float)) or not math.isfinite(float(t_min)) or float(t_min) < 0:
+                missing_time = True
+                valid_time = None
+            else:
+                valid_time = float(t_min)
+                total_time += valid_time
+
+            if cost_val is None or isinstance(cost_val, bool) or not math.isfinite(float(cost_val)):
+                missing_cost = True
+                valid_cost = None
+            else:
+                valid_cost = float(cost_val)
+                if total_cost is not None:
+                    total_cost += valid_cost
+
+            if mode_str in ("walking", "transfer"):
+                walk_km += valid_dist
+            else:
+                if mode_str not in modes_used:
+                    modes_used.append(mode_str)
+
+            from_name = str(seg.get("from_name") or seg.get("from_node") or f"Node_{idx}")
+            to_name = str(seg.get("to_name") or seg.get("to_node") or f"Node_{idx + 1}")
+            if not stops:
+                stops.append(from_name)
+            if to_name != stops[-1]:
+                stops.append(to_name)
+
+            raw_coords = seg.get("coords") or seg.get("coordinates") or []
+            seg_coords: List[Tuple[float, float]] = []
+            for pt in raw_coords:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    lat, lon = float(pt[0]), float(pt[1])
+                    seg_coords.append((lat, lon))
+                    if not all_coords or all_coords[-1] != [lat, lon]:
+                        all_coords.append([lat, lon])
+            if not seg_coords:
+                fc = seg.get("from_coord")
+                tc = seg.get("to_coord")
+                if isinstance(fc, (list, tuple)) and len(fc) >= 2:
+                    seg_coords.append((float(fc[0]), float(fc[1])))
+                if isinstance(tc, (list, tuple)) and len(tc) >= 2:
+                    seg_coords.append((float(tc[0]), float(tc[1])))
+
+            # Resolve weather snapshot if pre-cached for midpoint
+            w_snap = None
+            if weather_by_point and seg_coords:
+                mid = seg_coords[len(seg_coords) // 2]
+                w_snap = weather_by_point.get((round(mid[0], 2), round(mid[1], 2)))
+
+            seg_risk_info = self.env_service.evaluate_segment_risk(
+                segment_coordinates=seg_coords,
+                mode=mode_str,
+                distance_km=valid_dist,
+                travel_date=prefs.travel_date,
+                weather_snapshot=w_snap,
+            )
+
+            # Data quality classification per segment
+            is_est = bool(seg.get("is_estimated", False))
+            if mode_str in ("rail", "bus") and not is_est:
+                travel_time_source = "SCHEDULED"
+            elif mode_str in ("car", "road") and seg.get("route_api_source") == "route_api":
+                travel_time_source = "VERIFIED"
+            else:
+                travel_time_source = "ESTIMATED"
+
+            evaluated_segments.append({
+                "segment_id": seg.get("segment_id", f"{seg.get('from_node', idx)}->{seg.get('to_node', idx+1)}"),
+                "from_node": seg.get("from_node", f"n_{idx}"),
+                "to_node": seg.get("to_node", f"n_{idx+1}"),
+                "from_name": from_name,
+                "to_name": to_name,
+                "mode": mode_str,
+                "label": seg.get("label", ""),
+                "distance_km": round(valid_dist, 2),
+                "travel_time_min": round(valid_time, 1) if valid_time is not None else None,
+                "cost_lkr": round(valid_cost, 2) if valid_cost is not None else None,
+                "coords": [[p[0], p[1]] for p in seg_coords],
+                "is_valid_segment": seg_valid,
+                "travel_time_data_quality": travel_time_source,
+                "risk_data_quality": seg_risk_info["data_status"],
+                "h_susceptibility": seg_risk_info["h_susceptibility"],
+                "e_historical_evidence": seg_risk_info["e_historical_evidence"],
+                "w_weather_trigger": seg_risk_info["w_weather_trigger"],
+                "q_coverage_pct": seg_risk_info["q_coverage_pct"],
+                "q_missing_pct": seg_risk_info["q_missing_pct"],
+                "q_confidence": seg_risk_info["q_confidence"],
+                "regional_regime": seg_risk_info["regional_regime"],
+                "segment_risk": seg_risk_info["segment_risk"],
+                "safety_score": seg_risk_info["safety_score"],
+                "lhzm_covered": seg_risk_info["lhzm_covered"],
+                "weather_available": seg_risk_info["weather_available"],
+                "evidence": seg_risk_info.get("evidence", {}),
+            })
+
+        # Length-weighted RouteRisk aggregation
+        agg = self.env_service.aggregate_route_risk_by_length(evaluated_segments)
+
+        # Transfers count: only count genuine mode/service switches or inter-transit transfer hops,
+        # NOT consecutive station stops along the same continuous railway line or trunk road.
+        transfers = 0
+        prev_mode: Optional[str] = None
+        prev_service = ""
+        saw_transfer_bridge = False
+        for s in evaluated_segments:
+            m = s["mode"]
+            if m in ("walking", "transfer"):
+                if prev_mode is not None and m == "transfer":
+                    saw_transfer_bridge = True
+                continue
+            svc = str(s.get("label") or "").split(" (via ")[0].strip()
+            if prev_mode is not None:
+                if (
+                    m != prev_mode
+                    or saw_transfer_bridge
+                    or (m == "bus" and svc and prev_service and svc != prev_service)
+                ):
+                    transfers += 1
+            prev_mode = m
+            prev_service = svc
+            saw_transfer_bridge = False
+
+        # Group cost scaling for multi-traveller public transit tickets (private vehicle cost not multiplied)
+        travellers = max(1, int(prefs.num_travellers or 1))
+        if missing_cost or total_cost is None:
+            effective_cost_lkr = None
+        else:
+            public_cost = sum(
+                (s["cost_lkr"] or 0.0) for s in evaluated_segments if s["mode"] in ("bus", "rail")
+            )
+            private_cost = sum(
+                (s["cost_lkr"] or 0.0) for s in evaluated_segments if s["mode"] not in ("bus", "rail")
+            )
+            effective_cost_lkr = round(public_cost * travellers + private_cost, 2)
+
+        effective_time = round(total_time, 1) if not missing_time else None
+
+        # Aggregate data quality tags
+        time_tags = sorted({s["travel_time_data_quality"] for s in evaluated_segments})
+        risk_tags = sorted({s["risk_data_quality"] for s in evaluated_segments})
+
+        return {
+            "route_id": route_id,
+            "route_name": route_name,
+            "source_algorithm": source_algorithm,
+            "nodes": list(nodes),
+            "segments": evaluated_segments,
+            "modes": modes_used or ["walking"],
+            "stops": stops,
+            "coordinates": all_coords,
+            "distance_km": round(total_dist, 2),
+            "travel_time_min": effective_time,
+            "travel_time_formatted": (
+                f"{int(effective_time // 60)}h {int(effective_time % 60):02d}m"
+                if effective_time is not None else "Unavailable"
+            ),
+            "total_cost_lkr": effective_cost_lkr,
+            "per_person_cost_lkr": round(total_cost, 2) if (not missing_cost and total_cost is not None) else None,
+            "walking_distance_km": round(walk_km, 2),
+            "transfers": transfers,
+            "route_risk": agg["route_risk_score"],
+            "safety_score": agg["safety_score"],
+            "max_segment_risk": agg["max_segment_risk"],
+            "highest_risk_segment": agg["highest_risk_segment"],
+            "elevated_hazard_length_km": agg["elevated_hazard_length_km"],
+            "elevated_hazard_length_pct": agg["elevated_hazard_length_pct"],
+            "data_coverage_pct": agg["data_coverage_pct"],
+            "missing_data_pct": agg["missing_data_pct"],
+            "risk_confidence": agg["risk_confidence"],
+            "regional_regimes": agg["regional_regimes"],
+            "is_connected": is_connected and len(evaluated_segments) > 0,
+            "all_segments_valid": all(s["is_valid_segment"] for s in evaluated_segments) and len(evaluated_segments) > 0,
+            "has_prohibited_segment": has_prohibited_segment,
+            "prohibited_reasons": prohibited_reasons or [],
+            "missing_time": missing_time,
+            "missing_cost": missing_cost,
+            "data_quality": {
+                "travel_time_status": time_tags[0] if len(time_tags) == 1 else "MIXED_ESTIMATED_AND_SCHEDULED",
+                "cost_status": "UNKNOWN" if missing_cost else ("VERIFIED" if any(m in ("bus", "rail") for m in modes_used) else "ESTIMATED"),
+                "risk_status": risk_tags[0] if len(risk_tags) == 1 else ("STALE" if "STALE" in risk_tags else "LIVE"),
+                "live_gps_available": False,
+                "live_traffic_available": False,
+            },
+        }
+
+    def check_feasibility(
+        self,
+        candidates: List[Dict[str, Any]],
+        prefs: RouteSelectionPreferences,
+        baseline_min_dist_km: Optional[float] = None,
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Applies hard feasibility constraints BEFORE ranking. Never silently relaxes hard rules.
+        Returns (feasible_candidates, infeasible_candidates, diagnostics).
+        """
+        if baseline_min_dist_km is None:
+            connected_dists = [
+                c["distance_km"]
+                for c in candidates
+                if c.get("is_connected") and c.get("all_segments_valid") and c.get("distance_km", 0) > 0
+            ]
+            baseline_min_dist_km = min(connected_dists) if connected_dists else None
+
+        effective_allowed: Optional[Set[str]] = None
+        if prefs.allowed_modes is not None:
+            effective_allowed = {m.lower().strip() for m in prefs.allowed_modes}
+            if prefs.excluded_modes:
+                effective_allowed -= {m.lower().strip() for m in prefs.excluded_modes}
+        elif prefs.excluded_modes:
+            excluded = {m.lower().strip() for m in prefs.excluded_modes}
+            effective_allowed = {"bus", "rail", "train", "car", "road", "bike", "walking", "transfer"} - excluded
+
+        def _mode_ok(m: str) -> bool:
+            if effective_allowed is None:
+                return True
+            ml = m.lower()
+            if ml in effective_allowed:
+                return True
+            if ml == "rail" and "train" in effective_allowed:
+                return True
+            if ml == "train" and "rail" in effective_allowed:
+                return True
+            if ml in ("car", "road") and ("car" in effective_allowed or "road" in effective_allowed):
+                return True
+            if ml in ("walking", "transfer") and ("walking" in effective_allowed or "walk" in effective_allowed):
+                # Allow short transit access walking unless walking explicitly excluded AND route is pure walking
+                if prefs.excluded_modes and ("walking" in {x.lower() for x in prefs.excluded_modes} or "walk" in {x.lower() for x in prefs.excluded_modes}):
+                    return False
+                return True
+            return False
+
+        feasible: List[Dict[str, Any]] = []
+        infeasible: List[Dict[str, Any]] = []
+        failed_counts: Dict[str, int] = {}
+
+        for c in candidates:
+            reasons: List[str] = []
+            failed_keys: List[str] = []
+
+            if not c.get("is_connected"):
+                reasons.append("Route does not connect origin and destination.")
+                failed_keys.append("connectivity")
+
+            if not c.get("all_segments_valid"):
+                reasons.append("Route contains invalid or missing segment distances.")
+                failed_keys.append("valid_segments")
+
+            if c.get("has_prohibited_segment"):
+                reasons.append("Route contains prohibited or closed segments: " + "; ".join(c.get("prohibited_reasons") or []))
+                failed_keys.append("prohibited_segments")
+
+            # Mode compliance
+            seg_modes = {s["mode"] for s in c.get("segments", [])}
+            bad_modes = [m for m in seg_modes if not _mode_ok(m)]
+            if bad_modes:
+                reasons.append(f"Uses disallowed transport mode(s): {', '.join(sorted(bad_modes))}.")
+                failed_keys.append("allowed_modes")
+
+            # Maximum detour constraint (130% baseline)
+            if baseline_min_dist_km and baseline_min_dist_km > 0 and prefs.max_detour_ratio:
+                max_d = baseline_min_dist_km * prefs.max_detour_ratio
+                if c.get("distance_km", 0.0) > max_d + 0.1:
+                    reasons.append(
+                        f"Exceeds max detour guardrail ({c['distance_km']:.1f} km > {max_d:.1f} km, "
+                        f"{int(prefs.max_detour_ratio * 100)}% of baseline)."
+                    )
+                    failed_keys.append("max_detour")
+
+            # Hard budget constraint
+            if prefs.max_budget_lkr is not None:
+                cost = c.get("total_cost_lkr")
+                if cost is None:
+                    reasons.append("Cost unavailable; cannot verify strict max_budget_lkr constraint.")
+                    failed_keys.append("max_budget")
+                elif cost > prefs.max_budget_lkr:
+                    reasons.append(f"Cost ({cost:.2f} LKR) exceeds max_budget_lkr ({prefs.max_budget_lkr:.2f} LKR).")
+                    failed_keys.append("max_budget")
+
+            # Hard duration constraint
+            if prefs.max_duration_min is not None:
+                dur = c.get("travel_time_min")
+                if dur is None:
+                    reasons.append("Travel time unavailable; cannot verify strict max_duration_min constraint.")
+                    failed_keys.append("max_duration")
+                elif dur > prefs.max_duration_min:
+                    reasons.append(f"Duration ({dur:.1f} min) exceeds max_duration_min ({prefs.max_duration_min:.1f} min).")
+                    failed_keys.append("max_duration")
+
+            # Hard walking constraint
+            if prefs.max_walking_km is not None:
+                wk = c.get("walking_distance_km", 0.0)
+                if wk > prefs.max_walking_km:
+                    reasons.append(f"Walking distance ({wk:.2f} km) exceeds max_walking_km ({prefs.max_walking_km:.2f} km).")
+                    failed_keys.append("max_walking")
+
+            # Hard transfers constraint
+            if prefs.max_transfers is not None:
+                tr = c.get("transfers", 0)
+                if tr > prefs.max_transfers:
+                    reasons.append(f"Transfers ({tr}) exceed max_transfers ({prefs.max_transfers}).")
+                    failed_keys.append("max_transfers")
+
+            # Safety preferences
+            sp = prefs.safety_preferences
+            if sp.avoid_high_susceptibility:
+                high_susc_segs = [s for s in c.get("segments", []) if (s.get("h_susceptibility") or 0.0) >= HIGH_SUSCEPTIBILITY_THRESHOLD]
+                if high_susc_segs:
+                    reasons.append(
+                        f"Passes through {len(high_susc_segs)} high landslide-susceptibility segment(s) (H >= {HIGH_SUSCEPTIBILITY_THRESHOLD})."
+                    )
+                    failed_keys.append("avoid_high_susceptibility")
+
+            if sp.avoid_known_hazards:
+                haz_segs = [s for s in c.get("segments", []) if (s.get("segment_risk") or 0.0) >= KNOWN_HAZARD_SEGMENT_THRESHOLD]
+                if haz_segs:
+                    reasons.append(
+                        f"Contains {len(haz_segs)} segment(s) with high hazard exposure (SegmentRisk >= {KNOWN_HAZARD_SEGMENT_THRESHOLD})."
+                    )
+                    failed_keys.append("avoid_known_hazards")
+
+            # Coverage requirement when safest profile or prefer_high_risk_coverage is requested strictly
+            if prefs.optimization_preference == "safest" and (c.get("data_coverage_pct") or 0.0) < MIN_SAFEST_COVERAGE_PCT:
+                reasons.append(
+                    f"Risk-data coverage ({c.get('data_coverage_pct', 0.0)}%) is below {MIN_SAFEST_COVERAGE_PCT}% minimum for safest recommendation."
+                )
+                failed_keys.append("risk_data_coverage")
+
+            is_feas = (len(reasons) == 0)
+            c["feasibility"] = {
+                "is_feasible": is_feas,
+                "failed_constraints": failed_keys,
+                "failure_reasons": reasons,
+            }
+
+            if is_feas:
+                feasible.append(c)
+            else:
+                infeasible.append(c)
+                for fk in failed_keys:
+                    failed_counts[fk] = failed_counts.get(fk, 0) + 1
+
+        suggestions = self._build_infeasibility_suggestions(infeasible, prefs) if not feasible else []
+        diagnostics = {
+            "total_evaluated": len(candidates),
+            "feasible_count": len(feasible),
+            "infeasible_count": len(infeasible),
+            "failed_constraint_summary": failed_counts,
+            "baseline_min_distance_km": round(baseline_min_dist_km, 2) if baseline_min_dist_km else None,
+            "suggestions": suggestions,
+        }
+        return feasible, infeasible, diagnostics
+
+    @staticmethod
+    def _build_infeasibility_suggestions(
+        infeasible: List[Dict[str, Any]],
+        prefs: RouteSelectionPreferences,
+    ) -> List[str]:
+        suggestions: List[str] = []
+        if not infeasible:
+            return ["No path exists between origin and destination for the current transport network."]
+
+        costs = [c["total_cost_lkr"] for c in infeasible if c.get("total_cost_lkr") is not None]
+        if prefs.max_budget_lkr is not None and costs:
+            min_c = min(costs)
+            if min_c > prefs.max_budget_lkr:
+                suggestions.append(f"Increase max_budget_lkr from {prefs.max_budget_lkr:.0f} to at least {math.ceil(min_c)} LKR.")
+
+        durs = [c["travel_time_min"] for c in infeasible if c.get("travel_time_min") is not None]
+        if prefs.max_duration_min is not None and durs:
+            min_t = min(durs)
+            if min_t > prefs.max_duration_min:
+                suggestions.append(f"Increase max_duration_min from {prefs.max_duration_min:.0f} to at least {math.ceil(min_t)} min.")
+
+        trs = [c["transfers"] for c in infeasible if c.get("transfers") is not None]
+        if prefs.max_transfers is not None and trs:
+            min_tr = min(trs)
+            if min_tr > prefs.max_transfers:
+                suggestions.append(f"Increase max_transfers from {prefs.max_transfers} to at least {min_tr}.")
+
+        wks = [c["walking_distance_km"] for c in infeasible if c.get("walking_distance_km") is not None]
+        if prefs.max_walking_km is not None and wks:
+            min_wk = min(wks)
+            if min_wk > prefs.max_walking_km:
+                suggestions.append(f"Increase max_walking_km from {prefs.max_walking_km:.2f} to at least {min_wk:.2f} km.")
+
+        if prefs.safety_preferences.avoid_high_susceptibility or prefs.safety_preferences.avoid_known_hazards:
+            suggestions.append("No corridor completely avoids hazard zones; consider disabling strict hazard exclusion to view lowest-risk alternatives.")
+
+        if not suggestions:
+            suggestions.append("Relax one or more hard constraints (allowed transport modes, budget, duration, or detour limit).")
+        return suggestions
+
+    def generate_explanation(
+        self,
+        route: Dict[str, Any],
+        all_feasible: List[Dict[str, Any]],
+        profile_name: str,
+        weights: Dict[str, float],
+    ) -> str:
+        """
+        Generates a dynamic, evidence-based explanation strictly from evaluated route metrics.
+        Never fabricates risk scores, transit links, or optimization results.
+        """
+        r_name = route.get("route_name", route.get("route_id", "Selected Route"))
+        risk = route.get("route_risk")
+        max_seg = route.get("max_segment_risk")
+        dur = route.get("travel_time_min")
+        cost = route.get("total_cost_lkr")
+        dist = route.get("distance_km")
+        transfers = route.get("transfers", 0)
+        cov = route.get("data_coverage_pct", 0.0)
+        modes = ", ".join(m.capitalize() for m in (route.get("modes") or []))
+
+        parts: List[str] = []
+        top_obj = max(weights.items(), key=lambda kv: kv[1])[0]
+        parts.append(
+            f"'{r_name}' ({modes}) ranked #1 under the '{profile_name}' profile "
+            f"(weights: risk={weights['risk']:.2f}, time={weights['time']:.2f}, cost={weights['cost']:.2f}, "
+            f"distance={weights['distance']:.2f}, transfers={weights['transfers']:.2f}; dominant driver: {top_obj})."
+        )
+
+        # Compare against alternatives
+        others = [c for c in all_feasible if c.get("route_id") != route.get("route_id")]
+        if others:
+            shorter = [c for c in others if (c.get("distance_km") or 9999) < (dist or 9999)]
+            if shorter and risk is not None:
+                s_best = min(shorter, key=lambda c: c.get("distance_km") or 9999)
+                if s_best.get("route_risk") is not None and s_best["route_risk"] > risk:
+                    parts.append(
+                        f"Although '{s_best.get('route_name')}' is shorter ({s_best['distance_km']:.1f} km vs {dist:.1f} km), "
+                        f"it carries higher assessed geographical risk ({s_best['route_risk']:.1f}/100 vs {risk:.1f}/100)."
+                    )
+            cheaper = [c for c in others if c.get("total_cost_lkr") is not None and cost is not None and c["total_cost_lkr"] < cost]
+            if cheaper:
+                c_best = min(cheaper, key=lambda c: c["total_cost_lkr"])
+                parts.append(
+                    f"Lower-cost alternative '{c_best.get('route_name')}' ({c_best['total_cost_lkr']:.0f} LKR vs {cost:.0f} LKR) "
+                    f"ranked lower due to weighted trade-offs in time ({c_best.get('travel_time_min')} min) or risk ({c_best.get('route_risk')}/100)."
+                )
+
+        # Data quality & estimation caveats
+        dq = route.get("data_quality", {})
+        if dq.get("travel_time_status") != "VERIFIED" or route.get("missing_time") or route.get("missing_cost"):
+            parts.append(
+                f"Note: Travel time status is {dq.get('travel_time_status')}; cost status is {dq.get('cost_status')} "
+                "(live traffic congestion and live transit GPS are unavailable)."
+            )
+        if cov < 80.0:
+            parts.append(
+                f"Geographical risk-data coverage is {cov:.1f}% ({route.get('missing_data_pct', 0.0):.1f}% outside NBRO LHZM or missing telemetry)."
+            )
+
+        # Peak segment safety flag
+        if max_seg is not None and max_seg >= 50.0:
+            hseg = route.get("highest_risk_segment") or {}
+            parts.append(
+                f"Safety Advisory: Highest-risk segment '{hseg.get('segment_id', 'unknown')}' reaches {max_seg:.1f}/100 "
+                f"(elevated exposure along {route.get('elevated_hazard_length_pct', 0.0):.1f}% of route length)."
+            )
+
+        return " ".join(parts)
+
+    def select_best_routes(
+        self,
+        candidates_raw: List[Dict[str, Any]],
+        prefs: RouteSelectionPreferences,
+        weather_by_point: Optional[Dict[Tuple[float, float], Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Executes the full evaluation, deduplication, feasibility filtering, normalization,
+        Pareto filtering, preference ranking, category assignment, and explanation pipeline.
+        """
+        weights, canonical_profile, profile_rationale = normalize_preference_weights(
+            prefs.optimization_preference,
+            prefs.custom_weights,
+        )
+
+        # 1. Evaluate segment-level risk & route aggregation for every candidate
+        evaluated: List[Dict[str, Any]] = []
+        for idx, raw in enumerate(candidates_raw):
+            ev = self.evaluate_candidate_route(
+                route_id=str(raw.get("route_id", f"cand_{idx}")),
+                route_name=str(raw.get("route_name", f"Candidate Route {idx + 1}")),
+                source_algorithm=str(raw.get("source_algorithm", "DIJKSTRA")),
+                segments_raw=raw.get("segments", []),
+                nodes=raw.get("nodes", []),
+                prefs=prefs,
+                weather_by_point=weather_by_point,
+                is_connected=raw.get("is_connected", True),
+                has_prohibited_segment=raw.get("has_prohibited_segment", False),
+                prohibited_reasons=raw.get("prohibited_reasons"),
+            )
+            evaluated.append(ev)
+
+        # 2. Deduplicate near-identical candidates using Jaccard edge similarity
+        distinct_candidates = deduplicate_candidates(evaluated)
+
+        # 3. Apply hard feasibility constraints BEFORE ranking
+        feasible, infeasible, feas_diag = self.check_feasibility(distinct_candidates, prefs)
+
+        if not feasible:
+            return {
+                "status": "NO_FEASIBLE_ROUTE",
+                "optimization_preference": canonical_profile,
+                "preference_rationale": profile_rationale,
+                "weights_used": weights,
+                "recommended_route": None,
+                "ranked_routes": [],
+                "infeasible_routes": infeasible,
+                "pareto_front_ids": [],
+                "recommendation_categories": {
+                    "best_balanced": None,
+                    "safest_eligible": None,
+                    "fastest": None,
+                    "cheapest": None,
+                    "shortest": None,
+                    "min_transfer": None,
+                },
+                "safest_withheld_reason": "No feasible route satisfied all hard constraints.",
+                "feasibility_diagnostics": feas_diag,
+                "scope_and_assumptions": self.env_service.get_scope_and_assumptions(),
+            }
+
+        # 4. Normalize objectives across feasible candidates (min-max + missing-data uncertainty)
+        norm_ranges = normalize_objectives_minmax(feasible)
+
+        # 5. Pareto dominance filtering
+        pareto_front = compute_pareto_front_flags(feasible)
+        pareto_ids = [r["route_id"] for r in pareto_front]
+
+        # 6. Compute preference-weighted score & rank feasible routes
+        for c in feasible:
+            norm = c["normalized_objectives"]
+            w_score = (
+                weights["risk"] * norm["risk"]
+                + weights["time"] * norm["time"]
+                + weights["cost"] * norm["cost"]
+                + weights["distance"] * norm["distance"]
+                + weights["transfers"] * norm["transfers"]
+            )
+            # Small coverage uncertainty tie-breaker when prioritizing safety
+            if canonical_profile == "safest" or prefs.safety_preferences.prefer_high_risk_coverage:
+                cov_penalty = ((100.0 - (c.get("data_coverage_pct") or 0.0)) / 100.0) * 0.05
+                w_score += cov_penalty
+            c["weighted_score"] = round(w_score, 4)
+
+        feasible.sort(
+            key=lambda c: (
+                c["weighted_score"],
+                not c["is_pareto_optimal"],
+                -(c.get("data_coverage_pct") or 0.0),
+                c.get("travel_time_min") if c.get("travel_time_min") is not None else float("inf"),
+            )
+        )
+
+        for rank_idx, c in enumerate(feasible, start=1):
+            c["rank"] = rank_idx
+            c["is_recommended"] = (rank_idx == 1)
+            c["explanation"] = self.generate_explanation(c, feasible, canonical_profile, weights)
+
+        recommended = feasible[0]
+
+        # 7. Populate the 6 Recommendation Categories (may identify the same route)
+        def _pick_by(key_fn, pool=feasible):
+            return min(pool, key=key_fn) if pool else None
+
+        # Best balanced (using 40/35/15/10 weights regardless of active query preference)
+        bal_w = OPTIMIZATION_PROFILES["best_balanced"]["weights"]
+        best_bal = _pick_by(
+            lambda c: (
+                bal_w["risk"] * c["normalized_objectives"]["risk"]
+                + bal_w["time"] * c["normalized_objectives"]["time"]
+                + bal_w["cost"] * c["normalized_objectives"]["cost"]
+                + bal_w["distance"] * c["normalized_objectives"]["distance"]
+            )
+        )
+
+        # Safest eligible: requires sufficient risk-data coverage and excludes unsafe max-segment violations
+        safest_pool = [
+            c for c in feasible
+            if (c.get("data_coverage_pct") or 0.0) >= MIN_SAFEST_COVERAGE_PCT
+            and c.get("route_risk") is not None
+        ]
+        safest_withheld_reason = None
+        if safest_pool:
+            safest_elig = _pick_by(
+                lambda c: (
+                    float(c["route_risk"]),
+                    float(c["max_segment_risk"] if c.get("max_segment_risk") is not None else 100.0),
+                    float(c["travel_time_min"] if c.get("travel_time_min") is not None else 99999.0),
+                ),
+                pool=safest_pool,
+            )
+        else:
+            safest_elig = None
+            safest_withheld_reason = (
+                "Safest-route recommendation withheld: no feasible route met the "
+                f"{MIN_SAFEST_COVERAGE_PCT}% minimum geographical risk-data coverage threshold."
+            )
+
+        fastest_pool = [c for c in feasible if c.get("travel_time_min") is not None]
+        fastest_r = _pick_by(lambda c: (c["travel_time_min"], c.get("route_risk") or 100.0), pool=fastest_pool)
+
+        cheapest_pool = [c for c in feasible if c.get("total_cost_lkr") is not None]
+        cheapest_r = _pick_by(lambda c: (c["total_cost_lkr"], c.get("travel_time_min") or 99999.0), pool=cheapest_pool)
+
+        shortest_r = _pick_by(lambda c: (c.get("distance_km") or 99999.0, c.get("route_risk") or 100.0))
+        min_tr_r = _pick_by(lambda c: (c.get("transfers", 99), c.get("travel_time_min") or 99999.0))
+
+        categories = {
+            "best_balanced": best_bal.get("route_id") if best_bal else None,
+            "safest_eligible": safest_elig.get("route_id") if safest_elig else None,
+            "fastest": fastest_r.get("route_id") if fastest_r else None,
+            "cheapest": cheapest_r.get("route_id") if cheapest_r else None,
+            "shortest": shortest_r.get("route_id") if shortest_r else None,
+            "min_transfer": min_tr_r.get("route_id") if min_tr_r else None,
+        }
+
+        return {
+            "status": "OPTIMAL",
+            "optimization_preference": canonical_profile,
+            "preference_rationale": profile_rationale,
+            "weights_used": weights,
+            "normalization_ranges": norm_ranges,
+            "pareto_note": (
+                "Pareto filtering identifies trade-off-efficient non-dominated routes; "
+                "weighted scoring then ranks them according to the selected preference profile."
+            ),
+            "pareto_front_ids": pareto_ids,
+            "recommended_route": recommended,
+            "ranked_routes": feasible,
+            "infeasible_routes": infeasible,
+            "recommendation_categories": categories,
+            "safest_withheld_reason": safest_withheld_reason,
+            "feasibility_diagnostics": feas_diag,
+            "scope_and_assumptions": self.env_service.get_scope_and_assumptions(),
+        }
+
+
+best_route_selector = BestRouteSelector()
