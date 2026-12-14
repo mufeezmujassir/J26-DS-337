@@ -51,6 +51,12 @@ class RAGROConfig:
     weight_time: float = 0.35
     weight_cost: float = 0.15
     weight_distance: float = 0.10
+    max_detour_ratio: float = 1.30
+    max_budget_lkr: Optional[float] = None
+    max_duration_min: Optional[float] = None
+    max_transfers: Optional[int] = None
+    max_walking_km: Optional[float] = None
+    jaccard_duplicate_threshold: float = 0.85
     random_seed: Optional[int] = 42
 
 
@@ -154,6 +160,7 @@ class RAGROOptimizer:
             raise ValueError(f"Origin '{origin_node}' or Destination '{dest_node}' not in graph.")
 
         # 1. Initialize population from Dijkstra baselines + localized perturbations
+        self._baseline_min_distance_km: Optional[float] = None
         population: List[RAGROChromosome] = self._initialize_population(
             origin_node, dest_node, dijkstra_baseline_routes
         )
@@ -167,6 +174,13 @@ class RAGROOptimizer:
                 population = [chrom]
             else:
                 raise ValueError(f"No feasible path could be found between '{origin_node}' and '{dest_node}'.")
+
+        # Establish baseline minimum distance for 130% detour constraint check
+        valid_dists = [c.total_distance_km for c in population if c.total_distance_km > 0]
+        if valid_dists:
+            self._baseline_min_distance_km = min(valid_dists)
+            for chrom in population:
+                self._apply_hard_constraints(chrom)
 
         # Evaluate initial population
         for chrom in population:
@@ -245,8 +259,9 @@ class RAGROOptimizer:
         else:
             lowest_risk_route = best_overall
 
-        # Deduplicate distinctive alternative routes for frontend presentation
-        distinct_routes = self._select_distinct_alternatives(current_pop, top_k=5)
+        # Deduplicate distinctive alternative routes using Jaccard edge similarity
+        distinct_routes = self._select_distinct_alternatives(current_pop, top_k=6)
+        pareto_front = self._compute_pareto_front(eligible_routes or current_pop)
 
         return {
             "status": "OPTIMAL" if eligible_routes else "SUBOPTIMAL_CONSTRAINTS",
@@ -256,6 +271,8 @@ class RAGROOptimizer:
             "recommended_lowest_risk_route": lowest_risk_route,
             "best_overall_fitness_route": best_overall,
             "distinct_alternatives": distinct_routes,
+            "pareto_front": pareto_front,
+            "baseline_min_distance_km": self._baseline_min_distance_km,
             "generations_history": generations_history,
             "weights_used": {
                 "risk": self.config.weight_risk,
@@ -275,7 +292,7 @@ class RAGROOptimizer:
         seen_paths: Set[Tuple[str, ...]] = set()
 
         # Add existing Dijkstra baselines
-        objectives = ["shortest", "fastest", "cheapest", "slower", "scenic", "safety"]
+        objectives = ["shortest", "fastest", "cheapest", "slower", "scenic", "safety", "min_transfer"]
         for idx, obj in enumerate(objectives):
             res = None
             if dijkstra_baseline_routes and obj in dijkstra_baseline_routes:
@@ -474,7 +491,7 @@ class RAGROOptimizer:
             f"max segment risk {max_seg_risk:.1f}/100, elevated risk duration {time_spent_elevated:.1f} min."
         )
 
-        return RAGROChromosome(
+        chrom = RAGROChromosome(
             nodes=nodes,
             edges=edges,
             total_distance_km=total_dist,
@@ -496,6 +513,47 @@ class RAGROOptimizer:
             generation_found=generation,
             route_id=route_id or f"ragro_{generation}_{len(nodes)}",
         )
+        self._apply_hard_constraints(chrom)
+        return chrom
+
+    def _apply_hard_constraints(self, chrom: RAGROChromosome) -> None:
+        """Checks detour (<= 130%), budget, duration, walking distance, and transfer limits."""
+        if getattr(self, "_baseline_min_distance_km", None) and self._baseline_min_distance_km > 0:
+            max_allowed_dist = self._baseline_min_distance_km * self.config.max_detour_ratio
+            if chrom.total_distance_km > max_allowed_dist + 0.1:
+                chrom.is_eligible = False
+                msg = f"Exceeds {int(self.config.max_detour_ratio * 100)}% detour guardrail ({chrom.total_distance_km:.1f} > {max_allowed_dist:.1f} km)"
+                if msg not in chrom.ineligibility_reasons:
+                    chrom.ineligibility_reasons.append(msg)
+
+        if self.config.max_budget_lkr is not None and chrom.total_cost_lkr > self.config.max_budget_lkr:
+            chrom.is_eligible = False
+            msg = f"Exceeds max budget ({chrom.total_cost_lkr:.0f} > {self.config.max_budget_lkr:.0f} LKR)"
+            if msg not in chrom.ineligibility_reasons:
+                chrom.ineligibility_reasons.append(msg)
+
+        if self.config.max_duration_min is not None and chrom.total_travel_time_min > self.config.max_duration_min:
+            chrom.is_eligible = False
+            msg = f"Exceeds max duration ({chrom.total_travel_time_min:.0f} > {self.config.max_duration_min:.0f} min)"
+            if msg not in chrom.ineligibility_reasons:
+                chrom.ineligibility_reasons.append(msg)
+
+        if self.config.max_walking_km is not None:
+            walk_km = sum(s.distance_km for s in chrom.segments if s.mode in ("walking", "transfer"))
+            if walk_km > self.config.max_walking_km:
+                chrom.is_eligible = False
+                msg = f"Exceeds max walking distance ({walk_km:.2f} > {self.config.max_walking_km:.2f} km)"
+                if msg not in chrom.ineligibility_reasons:
+                    chrom.ineligibility_reasons.append(msg)
+
+        if self.config.max_transfers is not None:
+            non_walk_modes = [s.mode for s in chrom.segments if s.mode not in ("walking", "transfer")]
+            transfers = max(0, len(non_walk_modes) - 1)
+            if transfers > self.config.max_transfers:
+                chrom.is_eligible = False
+                msg = f"Exceeds max transfers ({transfers} > {self.config.max_transfers})"
+                if msg not in chrom.ineligibility_reasons:
+                    chrom.ineligibility_reasons.append(msg)
 
     def _evaluate_fitness(self, chrom: RAGROChromosome) -> float:
         """
@@ -658,22 +716,67 @@ class RAGROOptimizer:
             route_id=c.route_id,
         )
 
+    @staticmethod
+    def _edge_jaccard_similarity(c1: RAGROChromosome, c2: RAGROChromosome) -> float:
+        e1 = {(e.from_node, e.to_node, str(getattr(e.mode, "value", e.mode))) for e in c1.edges} if c1.edges else set(zip(c1.nodes[:-1], c1.nodes[1:]))
+        e2 = {(e.from_node, e.to_node, str(getattr(e.mode, "value", e.mode))) for e in c2.edges} if c2.edges else set(zip(c2.nodes[:-1], c2.nodes[1:]))
+        union = len(e1.union(e2))
+        if union == 0:
+            return 1.0
+        return len(e1.intersection(e2)) / union
+
+    @staticmethod
+    def _compute_pareto_front(candidates: List[RAGROChromosome]) -> List[RAGROChromosome]:
+        """
+        True Pareto non-dominated filtering across (risk, time, cost, distance):
+        Route A dominates B iff A is <= B in all 4 objectives and < B in at least one.
+        """
+        pareto: List[RAGROChromosome] = []
+        for i, cand in enumerate(candidates):
+            dominated = False
+            for j, other in enumerate(candidates):
+                if i == j:
+                    continue
+                le_all = (
+                    other.environmental_risk_score <= cand.environmental_risk_score
+                    and other.total_travel_time_min <= cand.total_travel_time_min
+                    and other.total_cost_lkr <= cand.total_cost_lkr
+                    and other.total_distance_km <= cand.total_distance_km
+                )
+                lt_any = (
+                    other.environmental_risk_score < cand.environmental_risk_score
+                    or other.total_travel_time_min < cand.total_travel_time_min
+                    or other.total_cost_lkr < cand.total_cost_lkr
+                    or other.total_distance_km < cand.total_distance_km
+                )
+                if le_all and lt_any:
+                    dominated = True
+                    break
+            if not dominated:
+                pareto.append(cand)
+        return pareto
+
     def _select_distinct_alternatives(
         self,
         population: List[RAGROChromosome],
         top_k: int = 5
     ) -> List[RAGROChromosome]:
         """
-        Picks distinctive alternative routes ensuring topological diversity.
+        Picks distinctive alternative routes using Jaccard edge similarity so
+        duplicate or near-identical routes (> threshold) are collapsed.
         """
         unique: List[RAGROChromosome] = []
-        seen_signatures: Set[str] = set()
+        threshold = self.config.jaccard_duplicate_threshold
 
         for c in population:
-            # Signature based on mode count and intermediate nodes
-            sig = f"{round(c.total_distance_km, 1)}_{round(c.total_travel_time_min, 0)}_{round(c.environmental_risk_score, 1)}"
-            if sig not in seen_signatures:
-                seen_signatures.add(sig)
+            is_dup = False
+            for existing in unique:
+                sim = self._edge_jaccard_similarity(c, existing)
+                same_modes = {s.mode for s in c.segments} == {s.mode for s in existing.segments}
+                if sim >= threshold and same_modes:
+                    is_dup = True
+                    break
+            if not is_dup:
                 unique.append(c)
                 if len(unique) >= top_k:
                     break

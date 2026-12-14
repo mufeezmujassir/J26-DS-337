@@ -224,6 +224,32 @@ class TimeCostModel:
         total_edge_time = motion_time + add_transfer + add_waiting
         return round(total_edge_time, 4)
 
+
+class MinTransferCostModel:
+    """
+    Minimum-transfer cost model for Dijkstra routing.
+    Assigns 1.0 unit cost to transfer/walking-access links and a tiny time tiebreaker
+    (0.001 * travel_time_min) to public transit links so fewest-transfer paths win
+    and faster routes break ties cleanly.
+    """
+    @staticmethod
+    def get_weight(edge: Edge) -> Optional[float]:
+        if not hasattr(edge, "attributes") or not isinstance(edge.attributes, dict):
+            return None
+        attrs = edge.attributes
+        if str(attrs.get("closure_status", "")).lower() == "closed" or attrs.get("is_closed") is True:
+            return None
+        t = TimeCostModel.get_weight(edge)
+        if t is None:
+            d = DistanceCostModel.get_weight(edge)
+            if d is None:
+                return None
+            t = d * 1.5
+        mode_str = str(getattr(edge.mode, "value", edge.mode)).lower()
+        is_transfer = bool(attrs.get("transfer_type")) or mode_str in ("transfer", "walking")
+        base_transfer = 1.0 if is_transfer else 0.05
+        return round(base_transfer + min(0.04, t * 0.0001), 6)
+
 class EnvironmentalRiskCostModel:
     """
     Component 2 Safety-Aware Dijkstra Cost Model:
@@ -396,6 +422,11 @@ class DijkstraPathResult:
             self.warnings.append(
                 "Safety-aware objective optimized using risk-weighted travel time penalizing segments with elevated landslide and weather hazards."
             )
+        elif self.objective in ("min_transfer", "minimum_transfer", "transfers"):
+            self.optimized_weight = float(self.transfers_count)
+            self.warnings.append(
+                "Minimum-transfer objective minimized modal switches and transfer hops."
+            )
         else:
             self.optimized_weight = optimized_weight
 
@@ -416,6 +447,8 @@ class DijkstraPathResult:
             self.selection_explanation = "Selected to prioritize scenic beauty along picturesque coastal and hill-country railway and road corridors."
         elif self.objective in ("environmental_risk", "safe", "risk_aware", "safety", "safest"):
             self.selection_explanation = "Selected using safety-weighted Dijkstra (lambda=3.0) penalizing segments with elevated landslide susceptibility and severe weather hazards, avoiding known risk zones while excluding verified road closures."
+        elif self.objective in ("min_transfer", "minimum_transfer", "transfers"):
+            self.selection_explanation = f"Selected to minimize modal switches ({self.transfers_count} transfer(s)) along the journey."
         else:
             self.selection_explanation = f"Selected based on configured objective '{self.objective}'."
 
@@ -509,6 +542,9 @@ class DijkstraRouter:
         "risk_aware": "environmental_risk",
         "safety": "environmental_risk",
         "safest": "environmental_risk",
+        "min_transfer": "min_transfer",
+        "minimum_transfer": "min_transfer",
+        "transfers": "min_transfer",
     }
 
     def __init__(
@@ -556,6 +592,8 @@ class DijkstraRouter:
                 lambda_risk=self.lambda_risk,
                 verified_closures=self.verified_closures,
             )
+        elif self.canonical_objective == "min_transfer":
+            self.cost_model = MinTransferCostModel()
 
     def _is_mode_allowed(self, mode_str: str) -> bool:
         if self.allowed_modes is None:
