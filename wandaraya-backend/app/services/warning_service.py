@@ -303,7 +303,7 @@ class OfficialWarningService:
         Discloses realistic verified status.
         """
         # Return memory cached bulletins if valid
-        if self._landslide_cache and (now_ts - self._landslide_cache[0]) < self.cache_ttl:
+        if self._landslide_cache and (now_ts - self._landslide_cache[0]) < (60.0 if self._last_landslide_source_status == "SOURCE_UNAVAILABLE" else self.cache_ttl):
             return self._landslide_cache[1], self._last_landslide_source_status, None
 
         # Check if NBRO feed URL or local bulletin document is present
@@ -326,8 +326,9 @@ class OfficialWarningService:
                 # Hostname resolution or timeout
                 pass
 
-            # If remote official site is unreachable or blocked by network, report SOURCE_UNAVAILABLE
+            # If remote official site is unreachable or blocked by network, report SOURCE_UNAVAILABLE (cache briefly)
             self._last_landslide_source_status = "SOURCE_UNAVAILABLE"
+            self._landslide_cache = (now_ts, [])
             return [], "SOURCE_UNAVAILABLE", "NBRO web endpoint unreachable or institutional CAP feed pending"
         except Exception as e:
             self._last_landslide_source_status = "SOURCE_UNAVAILABLE"
@@ -337,7 +338,7 @@ class OfficialWarningService:
         """
         Attempts to retrieve official Department of Meteorology bulletins.
         """
-        if self._weather_cache and (now_ts - self._weather_cache[0]) < self.cache_ttl:
+        if self._weather_cache and (now_ts - self._weather_cache[0]) < (60.0 if self._last_weather_source_status == "SOURCE_UNAVAILABLE" else self.cache_ttl):
             return self._weather_cache[1], self._last_weather_source_status, None
 
         try:
@@ -353,6 +354,7 @@ class OfficialWarningService:
                 pass
 
             self._last_weather_source_status = "SOURCE_UNAVAILABLE"
+            self._weather_cache = (now_ts, [])
             return [], "SOURCE_UNAVAILABLE", "meteo.gov.lk endpoint unreachable or no CAP feed active"
         except Exception as e:
             self._last_weather_source_status = "SOURCE_UNAVAILABLE"

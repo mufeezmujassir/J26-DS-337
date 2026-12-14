@@ -308,14 +308,14 @@ class WeatherRiskService:
         if not force_fresh and cache_key in self._cache:
             entry, timestamp = self._cache[cache_key]
             age = now - timestamp
-            if age <= self.cache_ttl_seconds:
-                # Cache hit
+            if age <= (60.0 if not entry.available else self.cache_ttl_seconds):
+                # Cache hit (short 60s cooldown for unavailable responses to prevent retry storms)
                 return WeatherPointAssessment(
                     latitude=entry.latitude,
                     longitude=entry.longitude,
                     travel_date=entry.travel_date,
                     available=entry.available,
-                    status="DATA_STALE" if age > (self.cache_ttl_seconds * 0.8) else entry.status,
+                    status="DATA_STALE" if (entry.available and age > (self.cache_ttl_seconds * 0.8)) else entry.status,
                     precipitation_mm=entry.precipitation_mm,
                     precipitation_prob=entry.precipitation_prob,
                     temperature_min_c=entry.temperature_min_c,
@@ -323,6 +323,10 @@ class WeatherRiskService:
                     weather_descriptions=list(entry.weather_descriptions),
                     risk_level=entry.risk_level,
                     risk_factors=list(entry.risk_factors),
+                    rainfall_risk_score=entry.rainfall_risk_score,
+                    weather_context_score=entry.weather_context_score,
+                    wind_speed_mps=entry.wind_speed_mps,
+                    visibility_m=entry.visibility_m,
                     cached=True,
                     fetched_at=timestamp,
                     error_message=entry.error_message,
@@ -347,7 +351,7 @@ class WeatherRiskService:
             )
 
         if not res.available or not res.forecast:
-            # Explicit unavailable status, never pretend 0 risk
+            # Explicit unavailable status, never pretend 0 risk (cache briefly to avoid retry storms)
             assessment = WeatherPointAssessment(
                 latitude=latitude,
                 longitude=longitude,
@@ -356,6 +360,7 @@ class WeatherRiskService:
                 status="RISK_DATA_UNAVAILABLE",
                 error_message=res.message or "Weather data unavailable from provider.",
             )
+            self._cache[cache_key] = (assessment, now)
             return assessment
 
         f = res.forecast

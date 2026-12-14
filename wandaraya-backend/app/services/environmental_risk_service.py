@@ -18,11 +18,17 @@ and environmental hazard evaluations.
 
 from __future__ import annotations
 
+import csv
 import logging
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
+import math
 from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+from scipy.spatial import cKDTree
 
 from app.services.landslide_service import LandslideService, landslide_service, haversine_distance_m
 from app.services.weather_risk_service import WeatherRiskService, weather_risk_service
@@ -133,6 +139,8 @@ class EnvironmentalRiskAssessment:
     route_risk_aggregation: Dict[str, Any] = field(default_factory=dict)
     data_freshness_seconds: float = 0.0
     confidence_status: str = "CONFIRMED_DATA"
+    fairness_context: Dict[str, Any] = field(default_factory=dict)
+    scope_and_assumptions: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -154,6 +162,8 @@ class EnvironmentalRiskAssessment:
             "realtime_weather_risk": self.realtime_weather_risk,
             "data_freshness_seconds": self.data_freshness_seconds,
             "confidence_status": self.confidence_status,
+            "fairness_context": self.fairness_context,
+            "scope_and_assumptions": self.scope_and_assumptions,
             "assessed_at_utc": self.assessed_at_utc,
             "detected_risks": self.detected_risks,
             "landslide_assessment": self.landslide_summary,
@@ -162,6 +172,60 @@ class EnvironmentalRiskAssessment:
             "dmc_flood_warning_integration": self.dmc_status,
             "evidence_and_limitations": self.evidence_and_limitations,
         }
+
+
+_CLIM_STATE: Dict[str, Any] = {"loaded": False, "tree": None, "stations": [], "monthly_mm": {}}
+
+
+def _get_climatological_baseline_risk(lat: float, lon: float, req_month: int) -> Tuple[float, Optional[float], Optional[str]]:
+    """
+    Computes dynamic seasonal risk baseline from Sri Lanka Meteorological Station
+    historical monthly rainfall (`data/weather/processed/rainfall_monthly.csv`)
+    when live OpenWeatherMap telemetry is unavailable. Never returns zero risk.
+    """
+    if not _CLIM_STATE["loaded"]:
+        _CLIM_STATE["loaded"] = True
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        rain_csv = os.path.join(base_dir, "data", "weather", "processed", "rainfall_monthly.csv")
+        if os.path.exists(rain_csv):
+            st_coords: Dict[str, Tuple[float, float]] = {}
+            acc: Dict[Tuple[str, int], List[float]] = {}
+            try:
+                with open(rain_csv, mode="r", encoding="utf-8", errors="ignore") as f:
+                    for row in csv.DictReader(f):
+                        st = str(row.get("station_name") or "").strip()
+                        try:
+                            la = float(row.get("latitude"))
+                            lo = float(row.get("longitude"))
+                            mo = int(float(row.get("month")))
+                            mm = float(row.get("rainfall_mm"))
+                        except (TypeError, ValueError):
+                            continue
+                        if st and math.isfinite(mm) and mm >= 0.0:
+                            st_coords[st] = (la, lo)
+                            acc.setdefault((st, mo), []).append(mm)
+                stations = sorted(st_coords.keys())
+                if stations:
+                    coords_arr = np.radians(np.array([st_coords[s] for s in stations]))
+                    _CLIM_STATE["stations"] = stations
+                    _CLIM_STATE["tree"] = cKDTree(coords_arr)
+                    _CLIM_STATE["monthly_mm"] = {k: sum(v) / len(v) for k, v in acc.items() if v}
+            except Exception as e:
+                logger.debug(f"Monthly rainfall climatology load failed: {e}")
+
+    tree = _CLIM_STATE.get("tree")
+    if tree is not None and _CLIM_STATE["stations"]:
+        _, idx = tree.query(np.radians([[float(lat), float(lon)]]), k=1)
+        st_name = _CLIM_STATE["stations"][int(idx[0])]
+        mean_mm = _CLIM_STATE["monthly_mm"].get((st_name, int(req_month)))
+        if mean_mm is None:
+            vals = [v for (s, _), v in _CLIM_STATE["monthly_mm"].items() if s == st_name]
+            mean_mm = sum(vals) / len(vals) if vals else None
+        if mean_mm is not None:
+            # Seasonal baseline scaled against 300mm/month monsoon threshold + 15.0 missing telemetry penalty
+            dyn_risk = round(min(100.0, min(50.0, (mean_mm / 300.0) * 35.0) + 15.0), 2)
+            return dyn_risk, round(mean_mm, 1), st_name
+    return 25.0, None, None
 
 
 class EnvironmentalRiskService:
@@ -425,6 +489,368 @@ class EnvironmentalRiskService:
         self.weather_service = weather_svc or weather_risk_service
         self.dmc_adapter = dmc_adapter or DMCFutureAdapter()
         self.warning_service = warning_svc or warning_service
+        self._segment_risk_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
+
+    @staticmethod
+    def get_scope_and_assumptions() -> Dict[str, Any]:
+        """Documents explicit optimization scope, boundaries, assumptions, and live dataset metrics."""
+        try:
+            ds_meta = landslide_service.get_dataset_inventory_metadata()
+        except Exception:
+            ds_meta = {}
+        try:
+            from app.services.road_distance_service import road_distance_service
+            road_pairs = road_distance_service.get_pair_count()
+            road_cities = road_distance_service.get_city_count()
+        except Exception:
+            road_pairs, road_cities = 0, 0
+        lhzm_n = ds_meta.get("lhzm_1_50000_grid_points", 0)
+        inc_n = ds_meta.get("historical_incidents_valid_records", 0)
+        inc_span = ds_meta.get("historical_incidents_years_span", "2008-2026")
+        dist_n = ds_meta.get("historical_incidents_districts_count", 0)
+        insp_n = ds_meta.get("dithawa_inspections_count", 0)
+        poly_n = ds_meta.get("hazard_footprint_polygons_count", 0)
+        return {
+            "in_scope": [
+                f"Island-wide Sri Lankan multimodal route planning using {road_pairs:,} road city-pairs ({road_cities} hubs), SLR rail, and NTC bus stage CSVs",
+                "Multi-objective optimization across risk, travel time, cost, distance, and transfers",
+                f"Coordinate-based segment geo risk from NBRO LHZM ({lhzm_n:,} points), historical incidents ({inc_n:,} across {inc_span} in {dist_n} districts), Dithawa inspections ({insp_n:,}), polygons ({poly_n:,}), live weather & monthly station climatology",
+                "Region-fair risk calibration (Hill-Country Geotechnical vs. Lowland Hydro-Meteorological)",
+                "Regulated NTC bus and SLR train ticket fares vs. Ceypetco private car fuel estimation",
+            ],
+            "out_of_scope": [
+                "Live probe-based micro-traffic congestion and traffic-signal delays",
+                "Real-time GPS tracking of all buses or trains",
+                "Deterministic landslide prediction or guaranteed absolute travel safety",
+                "Authoritative road-closure declarations without official NBRO/DMC/RDA feeds",
+                "River-basin hydraulic flood-inundation modeling (DMC feed currently NOT_INTEGRATED)",
+            ],
+            "assumptions": [
+                "Link travel times use empirical inter-city road matrix (`sri_lanka_island_wide_distances.csv`), OpenRouteService when reachable, and rail/bus corridor speeds plus fixed transfer delays.",
+                "Origin/destination snapping connects to nearest valid transit access nodes within 35 km.",
+                "Practical safety detours are bounded to <= 130% of baseline feasible route distance.",
+                f"Historical landslide records ({inc_span}) indicate geological vulnerability, NOT confirmed active road closures or guaranteed future predictions.",
+                "When live weather is unavailable, seasonal monthly station climatology + conservative uncertainty penalty (+15.0) is applied rather than zero risk.",
+            ],
+            "dataset_inventory": ds_meta,
+        }
+
+    def evaluate_segment_risk(
+        self,
+        segment_coordinates: List[Tuple[float, float]],
+        mode: str = "road",
+        distance_km: float = 0.0,
+        travel_date: Optional[date] = None,
+        weather_snapshot: Optional[Dict[str, Any]] = None,
+        buffer_meters: float = 1000.0,
+    ) -> Dict[str, Any]:
+        """
+        Coordinate-based Segment-Level Risk Function: R_i = f(H_i, E_i, W_i, Q_i).
+        Deterministic for identical (segment_coordinates, mode, travel_date, weather_snapshot)
+        to guarantee geographical consistency across different journeys.
+        """
+        if not segment_coordinates:
+            return {
+                "h_susceptibility": 0.0,
+                "e_historical_evidence": 0.0,
+                "w_weather_trigger": 0.0,
+                "w_rain_trigger": 0.0,
+                "w_weather_context": 0.0,
+                "q_coverage_pct": 0.0,
+                "q_missing_pct": 100.0,
+                "q_confidence": "LOW",
+                "data_status": "UNKNOWN",
+                "regional_regime": "UNKNOWN",
+                "segment_risk": 25.0,
+                "safety_score": None,
+                "lhzm_covered": False,
+                "weather_available": False,
+                "evidence": {},
+            }
+
+        req_date = travel_date or date.today()
+        rounded_pts = tuple((round(float(lat), 4), round(float(lon), 4)) for lat, lon in segment_coordinates)
+        w_snap_key = None
+        if weather_snapshot is not None:
+            w_snap_key = (
+                round(float(weather_snapshot.get("precipitation_mm", 0.0) or 0.0), 1),
+                round(float(weather_snapshot.get("wind_speed_mps", 0.0) or 0.0), 1),
+                round(float(weather_snapshot.get("visibility_m", 10000.0) or 10000.0), 0),
+                bool(weather_snapshot.get("available", True)),
+                str(weather_snapshot.get("status", "LIVE")),
+            )
+        cache_key = (rounded_pts, mode.lower(), req_date.isoformat(), w_snap_key, round(buffer_meters, 0))
+        if cache_key in self._segment_risk_cache:
+            return dict(self._segment_risk_cache[cache_key])
+
+        # 1. H_i & E_i from LandslideService (handling MagicMock gracefully)
+        ev = None
+        if hasattr(self.landslide_service, "evaluate_segment_hazard_evidence"):
+            raw_ev = self.landslide_service.evaluate_segment_hazard_evidence(
+                list(segment_coordinates),
+                buffer_meters=buffer_meters,
+            )
+            if isinstance(raw_ev, dict) and "h_susceptibility" in raw_ev:
+                ev = raw_ev
+
+        if ev is None:
+            # Fallback if mocked in tests
+            ev = {
+                "h_susceptibility": 0.0,
+                "e_historical_evidence": 0.0,
+                "lhzm_covered": False,
+                "lhzm_coverage_ratio": 0.0,
+                "dominant_hazard_class": "UNKNOWN",
+                "inspection_count": 0,
+                "highest_inspection_level": None,
+                "incident_count": 0,
+                "polygon_count": 0,
+                "closest_incident_m": None,
+                "closest_polygon_m": None,
+                "max_temporal_weight": 0.0,
+                "data_sources_used": [],
+            }
+
+        h_i = float(ev.get("h_susceptibility", 0.0) or 0.0)
+        e_i = float(ev.get("e_historical_evidence", 0.0) or 0.0)
+        lhzm_covered = bool(ev.get("lhzm_covered", False))
+
+        # 2. W_i from WeatherRiskService or supplied snapshot (midpoint)
+        mid_pt = segment_coordinates[len(segment_coordinates) // 2]
+        weather_available = False
+        weather_status = "UNKNOWN"
+        rain_mm = 0.0
+        wind_mps: Optional[float] = None
+        vis_m: Optional[float] = None
+        descs: List[str] = []
+        is_severe_w = False
+
+        if weather_snapshot is not None:
+            weather_available = bool(weather_snapshot.get("available", True))
+            st = str(weather_snapshot.get("status", "LIVE")).upper()
+            weather_status = "STALE" if "STALE" in st else ("LIVE" if weather_available else "UNKNOWN")
+            rain_mm = float(weather_snapshot.get("precipitation_mm", 0.0) or 0.0)
+            wind_mps = weather_snapshot.get("wind_speed_mps")
+            vis_m = weather_snapshot.get("visibility_m")
+            descs = list(weather_snapshot.get("weather_descriptions", []) or [])
+            is_severe_w = str(weather_snapshot.get("risk_level", "NONE")).upper() in ("MODERATE", "HIGH")
+        elif hasattr(self.weather_service, "assess_point_weather"):
+            try:
+                wp = self.weather_service.assess_point_weather(mid_pt[0], mid_pt[1], travel_date=req_date)
+                if hasattr(wp, "available"):
+                    weather_available = bool(wp.available)
+                    if wp.status == "DATA_STALE":
+                        weather_status = "STALE"
+                    elif weather_available:
+                        weather_status = "LIVE"
+                    else:
+                        weather_status = "UNKNOWN"
+                    rain_mm = float(wp.precipitation_mm or 0.0)
+                    wind_mps = wp.wind_speed_mps
+                    vis_m = wp.visibility_m
+                    descs = list(wp.weather_descriptions or [])
+                    is_severe_w = wp.risk_level in ("MODERATE", "HIGH")
+            except Exception:
+                weather_available = False
+                weather_status = "UNKNOWN"
+
+        w_rain = WeatherRiskService.normalize_rainfall_component(rain_mm, 100.0) if weather_available else 0.0
+        w_ctx_info = WeatherRiskService.calculate_weather_context_score(
+            weather_descriptions=descs,
+            wind_speed_mps=wind_mps,
+            visibility_m=vis_m,
+            is_severe_alert=is_severe_w,
+        ) if weather_available else {"weather_context_score": 0.0}
+        w_ctx = float(w_ctx_info.get("weather_context_score", 0.0) or 0.0)
+        w_i = round(min(100.0, 0.65 * w_rain + 0.35 * w_ctx), 2)
+
+        # 3. Q_i: Data quality & coverage (never equate missing data with zero risk)
+        has_geo_data = lhzm_covered or (ev.get("inspection_count", 0) > 0) or (ev.get("incident_count", 0) > 0) or (ev.get("polygon_count", 0) > 0)
+        if has_geo_data and weather_available:
+            cov_pct = 100.0 if weather_status == "LIVE" else 80.0
+            conf = "HIGH" if weather_status == "LIVE" else "MODERATE"
+        elif weather_available:
+            # Outside NBRO 1:50k LHZM (flat/coastal/North-East), weather is live
+            cov_pct = 75.0 if weather_status == "LIVE" else 60.0
+            conf = "MODERATE"
+        elif has_geo_data:
+            cov_pct = 55.0
+            conf = "MODERATE"
+        else:
+            cov_pct = 20.0
+            conf = "LOW"
+        miss_pct = round(100.0 - cov_pct, 1)
+
+        uncertainty_penalty = 0.0
+        if not weather_available:
+            uncertainty_penalty = 15.0
+        elif weather_status == "STALE":
+            uncertainty_penalty = 6.0
+
+        # 4. Region-Fair Calibration: R_i = f(H_i, E_i, W_i, Q_i)
+        m_str = mode.lower()
+        mode_factor = 0.70 if m_str == "rail" else (0.88 if m_str in ("road", "car") else 1.00)
+
+        if has_geo_data:
+            regime = "GEOTECHNICAL_AND_WEATHER"
+            # Separate geological baseline from event evidence (no double counting)
+            geo_base = min(100.0, 0.62 * h_i + 0.38 * e_i)
+            # Rainfall acts as a trigger amplifier, not proof of failure
+            rain_amp = 0.38 + 0.42 * min(1.0, w_rain / 75.0)
+            dyn_geo = min(100.0, geo_base * rain_amp + 0.35 * w_rain)
+            raw_r = 0.68 * dyn_geo + 0.32 * w_ctx + uncertainty_penalty
+        else:
+            regime = "HYDRO_METEOROLOGICAL_PLAIN"
+            # Full 0-100 scale for coastal/lowland/dry-zone flood, wind & visibility hazards
+            if weather_available:
+                storm_boost = 10.0 if (w_rain >= 50.0 and w_ctx >= 25.0) else 0.0
+                raw_r = min(100.0, 0.65 * w_rain + 0.35 * w_ctx + storm_boost + uncertainty_penalty)
+            else:
+                # Dynamic seasonal climatological baseline from Sri Lanka station archive + uncertainty
+                raw_r, _, _ = _get_climatological_baseline_risk(mid_pt[0], mid_pt[1], req_date.month)
+
+        seg_risk = round(min(100.0, max(0.0, raw_r * mode_factor)), 2)
+        safety_sc = round(100.0 - seg_risk, 2) if cov_pct >= 50.0 else None
+
+        if weather_status == "STALE":
+            data_status = "STALE"
+        elif weather_available and has_geo_data:
+            data_status = "LIVE"
+        elif weather_available:
+            data_status = "LIVE"
+        elif has_geo_data:
+            data_status = "VERIFIED"
+        else:
+            data_status = "UNKNOWN"
+
+        out = {
+            "h_susceptibility": round(h_i, 2),
+            "e_historical_evidence": round(e_i, 2),
+            "w_weather_trigger": round(w_i, 2),
+            "w_rain_trigger": round(w_rain, 2),
+            "w_weather_context": round(w_ctx, 2),
+            "q_coverage_pct": round(cov_pct, 1),
+            "q_missing_pct": miss_pct,
+            "q_confidence": conf,
+            "data_status": data_status,
+            "regional_regime": regime,
+            "segment_risk": seg_risk,
+            "safety_score": safety_sc,
+            "lhzm_covered": lhzm_covered,
+            "weather_available": weather_available,
+            "distance_km": round(float(distance_km or 0.0), 3),
+            "evidence": ev,
+        }
+        self._segment_risk_cache[cache_key] = dict(out)
+        return out
+
+    @staticmethod
+    def aggregate_route_risk_by_length(
+        segments: List[Dict[str, Any]],
+        elevated_risk_threshold: float = 50.0,
+    ) -> Dict[str, Any]:
+        """
+        Length-weighted route-level geographical risk aggregation:
+          RouteRisk = sum(SegmentLength_i * SegmentRisk_i) / sum(SegmentLength_i)
+        Explicitly preserves peak segment exposure, coverage %, missing-data %, and confidence.
+        SafetyScore = 100 - RouteRisk is only returned when data coverage >= 50%.
+        """
+        if not segments:
+            return {
+                "route_risk_score": None,
+                "safety_score": None,
+                "max_segment_risk": None,
+                "highest_risk_segment": None,
+                "elevated_hazard_length_km": 0.0,
+                "elevated_hazard_length_pct": 0.0,
+                "data_coverage_pct": 0.0,
+                "missing_data_pct": 100.0,
+                "risk_confidence": "INSUFFICIENT_DATA",
+                "total_distance_km": 0.0,
+                "regional_regimes": [],
+                "weighting_method": "length_weighted",
+            }
+
+        valid_segs: List[Tuple[Dict[str, Any], float, float, float]] = []
+        total_len_all = 0.0
+        for s in segments:
+            seg_len = float(s.get("distance_km") or 0.0)
+            if not math.isfinite(seg_len) or seg_len < 0.0:
+                seg_len = 0.0
+            total_len_all += seg_len
+            r = s.get("segment_risk")
+            if r is None:
+                r = s.get("environmental_risk_score")
+            cov = float(s.get("q_coverage_pct", 100.0 if r is not None else 0.0) or 0.0)
+            if r is not None and isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(float(r)):
+                valid_segs.append((s, max(seg_len, 0.05), float(r), cov))
+
+        if not valid_segs:
+            return {
+                "route_risk_score": None,
+                "safety_score": None,
+                "max_segment_risk": None,
+                "highest_risk_segment": None,
+                "elevated_hazard_length_km": 0.0,
+                "elevated_hazard_length_pct": 0.0,
+                "data_coverage_pct": 0.0,
+                "missing_data_pct": 100.0,
+                "risk_confidence": "INSUFFICIENT_DATA",
+                "total_distance_km": round(total_len_all, 2),
+                "regional_regimes": [],
+                "weighting_method": "length_weighted",
+            }
+
+        sum_w_len = sum(w_len for _, w_len, _, _ in valid_segs)
+        route_risk = round(sum(w_len * r for _, w_len, r, _ in valid_segs) / sum_w_len, 2)
+        cov_pct = round(sum(w_len * cov for _, w_len, _, cov in valid_segs) / sum_w_len, 1)
+        miss_pct = round(max(0.0, 100.0 - cov_pct), 1)
+
+        max_risk = max(r for _, _, r, _ in valid_segs)
+        highest_seg = None
+        for s, _, r, _ in valid_segs:
+            if r == max_risk:
+                highest_seg = {
+                    "segment_id": str(s.get("segment_id", f"{s.get('from_node', 'u')}->{s.get('to_node', 'v')}")),
+                    "from_name": s.get("from_name", s.get("from_node")),
+                    "to_name": s.get("to_name", s.get("to_node")),
+                    "mode": s.get("mode", "road"),
+                    "segment_risk": round(r, 2),
+                    "distance_km": round(float(s.get("distance_km") or 0.0), 2),
+                    "regional_regime": s.get("regional_regime", "UNKNOWN"),
+                }
+                break
+
+        elevated_len = sum(float(s.get("distance_km") or 0.0) for s, _, r, _ in valid_segs if r >= elevated_risk_threshold)
+        denom_len = total_len_all if total_len_all > 0 else sum_w_len
+        elevated_pct = round((elevated_len / denom_len) * 100.0, 1) if denom_len > 0 else 0.0
+
+        regimes = sorted({str(s.get("regional_regime")) for s, _, _, _ in valid_segs if s.get("regional_regime")})
+        if cov_pct >= 80.0:
+            conf = "HIGH"
+        elif cov_pct >= 50.0:
+            conf = "MODERATE"
+        elif cov_pct > 0.0:
+            conf = "LOW"
+        else:
+            conf = "INSUFFICIENT_DATA"
+
+        safety_sc = round(100.0 - route_risk, 2) if cov_pct >= 50.0 else None
+
+        return {
+            "route_risk_score": route_risk,
+            "safety_score": safety_sc,
+            "max_segment_risk": round(max_risk, 2),
+            "highest_risk_segment": highest_seg,
+            "elevated_hazard_length_km": round(elevated_len, 2),
+            "elevated_hazard_length_pct": elevated_pct,
+            "data_coverage_pct": cov_pct,
+            "missing_data_pct": miss_pct,
+            "risk_confidence": conf,
+            "total_distance_km": round(total_len_all, 2),
+            "regional_regimes": regimes,
+            "weighting_method": "length_weighted",
+        }
 
     def assess_route(
         self,
@@ -607,9 +1033,25 @@ class EnvironmentalRiskService:
             unified_status = "NO_RISK_DETECTED"
 
         # 5. Calculate Unified Route Environmental Risk Score (0-100)
-        # Component 1: Landslide Proximity & Density (0-40)
+        # Region-Fair Calibration:
+        # When NBRO landslide hazards/zonation apply, combine geological susceptibility + weather + compound triggers.
+        # In lowland/coastal/dry-zone plains without NBRO landslide coverage, re-normalize weather/flood-proxy
+        # onto the full 0-100 scale so severe coastal storms/floods are not artificially capped at 30/100.
+        has_landslide_exposure = ls_res.get("hazard_count", 0) > 0
+        lhzm_covered_route = False
+        if hasattr(self.landslide_service, "get_susceptibility_detail") and route_coordinates:
+            try:
+                sample_step = max(1, len(route_coordinates) // 6)
+                for pt in route_coordinates[::sample_step]:
+                    det = self.landslide_service.get_susceptibility_detail(pt[0], pt[1])
+                    if isinstance(det, dict) and det.get("lhzm_covered"):
+                        lhzm_covered_route = True
+                        break
+            except Exception:
+                lhzm_covered_route = False
+
         score_ls = 0
-        if ls_res.get("hazard_count", 0) > 0:
+        if has_landslide_exposure:
             closest_m = ls_res.get("closest_hazard_distance_m")
             if closest_m is not None:
                 if closest_m <= 250.0:
@@ -623,7 +1065,6 @@ class EnvironmentalRiskService:
             score_ls += min(15, ls_res["hazard_count"] * 3)
             score_ls = min(40, score_ls)
 
-        # Component 2: Meteorological Severity (0-30)
         score_w = 0
         w_risk_level = w_res.get("overall_risk_level", "NONE")
         max_p = float(w_res.get("max_precipitation_forecast_mm", 0.0) or 0.0)
@@ -636,7 +1077,6 @@ class EnvironmentalRiskService:
                 score_w = min(10, max(2, int(max_p / 5.0)))
         score_w = min(30, score_w)
 
-        # Component 3: Compound Rainfall-Trigger Landslide Warning (0-30)
         score_compound = 0
         if highest_warning_level == "LEVEL_3_EVACUATION":
             score_compound = 30
@@ -645,7 +1085,31 @@ class EnvironmentalRiskService:
         elif highest_warning_level == "LEVEL_1_WATCH":
             score_compound = 10
 
-        total_risk_score = min(100, score_ls + score_w + score_compound)
+        if has_landslide_exposure or lhzm_covered_route:
+            # Geotechnical + Weather regime (dry weather attenuates static historical penalty)
+            if max_p < 5.0 and w_risk_level == "NONE" and highest_warning_level == "NONE":
+                attenuated_ls = int(round(score_ls * 0.65))
+                total_risk_score = min(100, attenuated_ls + score_w)
+            else:
+                total_risk_score = min(100, score_ls + score_w + score_compound)
+            regional_regime = "GEOTECHNICAL_AND_WEATHER"
+        else:
+            # Lowland / Coastal / Dry-zone Hydro-Meteorological regime (full 0-100 weather/flood-proxy scale)
+            regional_regime = "HYDRO_METEOROLOGICAL_PLAIN"
+            if w_res.get("available", False):
+                rain_norm = min(100.0, (max_p / 100.0) * 100.0)
+                if w_risk_level == "HIGH":
+                    total_risk_score = int(min(100, max(65, round(0.65 * rain_norm + 35))))
+                elif w_risk_level == "MODERATE":
+                    total_risk_score = int(min(100, max(38, round(0.65 * rain_norm + 20))))
+                else:
+                    total_risk_score = int(min(100, round(0.50 * rain_norm + (score_w * 0.5))))
+            else:
+                # Missing weather data is not zero risk
+                total_risk_score = 20
+
+        if not w_res.get("available", False) and unified_status != "RISK_DATA_UNAVAILABLE":
+            total_risk_score = max(total_risk_score, 15)
 
         if unified_status == "RISK_DATA_UNAVAILABLE":
             total_risk_score = 0
@@ -776,6 +1240,17 @@ class EnvironmentalRiskService:
             else ("DATA_STALE" if unified_status == "DATA_STALE" else "PARTIAL_CONFIDENCE")
         )
 
+        fairness_ctx = {
+            "regional_regime": regional_regime,
+            "nbro_lhzm_covered": lhzm_covered_route or has_landslide_exposure,
+            "weather_telemetry_available": bool(w_res.get("available", False)),
+            "note": (
+                "Evaluated with NBRO geological susceptibility + rainfall triggers + weather severity."
+                if (has_landslide_exposure or lhzm_covered_route)
+                else "Corridor lies outside NBRO 1:50,000 landslide zonation; evaluated on full 0-100 hydro-meteorological road-weather scale."
+            ),
+        }
+
         return EnvironmentalRiskAssessment(
             route_id=route_id,
             status=unified_status,
@@ -799,6 +1274,8 @@ class EnvironmentalRiskService:
             highest_risk_segment=highest_seg,
             route_risk_aggregation=seg_aggregation,
             confidence_status=confidence,
+            fairness_context=fairness_ctx,
+            scope_and_assumptions=self.get_scope_and_assumptions(),
         )
 
 
