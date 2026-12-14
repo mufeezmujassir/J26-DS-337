@@ -230,6 +230,90 @@ class GATScorer:
         return {identifier: float(value) for identifier, value in zip(candidates, values)}
 
 
+class QueryAwareGATScorer:
+    """Load a query-aware checkpoint and score with runtime frozen query text."""
+    def __init__(self, directory: Path, graph: GraphSnapshot,
+                 semantic_vectors: Mapping[str, Sequence[float]]):
+        import numpy as np
+        import torch
+        from app.graph_recommendation.models import make_query_aware_ranker
+
+        mapping = load_json(directory / "node_index_mapping.json")
+        if mapping != graph.index:
+            raise ValueError(f"Query-aware GAT node index does not match graph: {directory}")
+        self.metrics = load_json(directory / "training_metrics.json")
+        if (self.metrics.get("graph_sha256") != graph.manifest()["sha256"]
+                or self.metrics.get("experiment_type") != "query_aware_transductive_pairwise_bpr"):
+            raise ValueError(f"Invalid query-aware GAT metrics: {directory}")
+        config = load_json(directory / "training_config.json")
+        if not str(config.get("model", "")).startswith("query_aware_"):
+            raise ValueError(f"Invalid query-aware GAT configuration: {directory}")
+        self.query_dimension = int(config["query_embedding_dimension"])
+        self.query_model = str(config["query_embedding_model"])
+        self.semantic_skip = config.get("architecture_version") == "query_aware_semantic_skip_v2"
+        manifest_path = directory / "artifact_manifest.json"
+        if self.semantic_skip:
+            if not manifest_path.exists():
+                raise ValueError(f"Query-aware v2 artifact manifest is missing: {directory}")
+            artifact_manifest = load_json(manifest_path)
+            if (artifact_manifest.get("graph_sha256") != graph.manifest()["sha256"]
+                    or artifact_manifest.get("test_evaluated") is not False):
+                raise ValueError(f"Invalid or test-opened query-aware artifact: {directory}")
+            for name, expected in artifact_manifest.get("file_sha256", {}).items():
+                if file_sha256(directory / name) != expected:
+                    raise ValueError(f"Query-aware artifact digest mismatch: {name}")
+        self.embeddings = np.load(directory / "graph_embeddings.npy", allow_pickle=False)
+        if self.embeddings.shape != (len(graph.nodes), 128) or not np.isfinite(self.embeddings).all():
+            raise ValueError(f"Invalid query-aware GAT embedding matrix: {directory}")
+        query_index = load_json(directory / "query_index_mapping.json")
+        query_embeddings = np.load(directory / "query_embeddings.npy", allow_pickle=False)
+        if (query_embeddings.shape != (len(query_index), self.query_dimension)
+                or sorted(query_index.values()) != list(range(len(query_index)))
+                or not np.isfinite(query_embeddings).all()):
+            raise ValueError(f"Invalid saved query embeddings: {directory}")
+        checkpoint = torch.load(directory / "model.pt", map_location="cpu", weights_only=True)
+        if set(checkpoint) != {"encoder", "ranker"}:
+            raise ValueError(f"Unexpected query-aware checkpoint keys: {directory}")
+        self.ranker = make_query_aware_ranker(
+            graph_dimension=self.embeddings.shape[1], query_dimension=self.query_dimension,
+            semantic_skip=self.semantic_skip,
+        )
+        self.ranker.load_state_dict(checkpoint["ranker"], strict=True)
+        self.ranker.eval()
+        self.index = graph.index
+        self.semantic_vectors = semantic_vectors
+        self.directory = directory
+
+    def score(
+        self, preferences: Sequence[str], query_vector: Sequence[float], candidates: Sequence[str]
+    ) -> dict[str, float]:
+        import numpy as np
+        import torch
+
+        if not preferences:
+            raise ValueError("Query-aware GAT query has no preference nodes")
+        query = np.asarray(query_vector, dtype=np.float32)
+        if (query.shape != (self.query_dimension,) or not np.isfinite(query).all()
+                or abs(float(np.linalg.norm(query)) - 1.0) > 1e-3):
+            raise ValueError("Invalid query vector supplied to query-aware GAT")
+        preference = self.embeddings[[self.index[item] for item in preferences]].mean(axis=0)
+        preference_batch = torch.as_tensor(preference, dtype=torch.float32).repeat(len(candidates), 1)
+        query_batch = torch.as_tensor(query, dtype=torch.float32).repeat(len(candidates), 1)
+        destination_batch = torch.as_tensor(
+            self.embeddings[[self.index[item] for item in candidates]], dtype=torch.float32
+        )
+        destination_semantic = None
+        if self.semantic_skip:
+            destination_semantic = torch.as_tensor(
+                [self.semantic_vectors[item] for item in candidates], dtype=torch.float32
+            )
+        with torch.no_grad():
+            values = self.ranker(
+                preference_batch, query_batch, destination_batch, destination_semantic
+            ).cpu().numpy().tolist()
+        return {identifier: float(value) for identifier, value in zip(candidates, values)}
+
+
 def _cosine_scores(matrix: Any, index: Mapping[str, int], preferences: Sequence[str], candidates: Sequence[str]) -> dict[str, float]:
     import numpy as np
 
@@ -365,6 +449,8 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
 
     independent = GATScorer(args.independent_gat, graph)
     hybrid = GATScorer(args.hybrid_gat, graph)
+    query_aware = (QueryAwareGATScorer(args.query_aware_gat, graph, semantic_vectors)
+                   if args.query_aware_gat else None)
     graph_choice = min(
         (("independent_gat", independent), ("hybrid_gat", hybrid)),
         key=lambda item: float(item[1].metrics["best_validation_loss"]),
@@ -373,6 +459,8 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     from app.knowledge_base.embeddings.embedding_service import AttractionEmbeddingService
     if AttractionEmbeddingService.MODEL_NAME != semantic_manifest.get("embedding_model"):
         raise ValueError("Configured query model differs from frozen attraction embedding model")
+    if query_aware and query_aware.query_model != AttractionEmbeddingService.MODEL_NAME:
+        raise ValueError("Query-aware checkpoint uses a different query embedding model")
 
     model_query_scores: dict[str, dict[str, dict[str, float]]] = defaultdict(dict)
     for query_id in query_ids:
@@ -395,6 +483,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         )
         model_query_scores["independent_gat"][query_id] = independent.score(preferences, candidates)
         model_query_scores["hybrid_gat"][query_id] = hybrid.score(preferences, candidates)
+        if query_aware:
+            model_query_scores["query_aware_gat"][query_id] = query_aware.score(
+                preferences, query_vector, candidates
+            )
         model_query_scores["semantic_graph_fusion"][query_id] = equal_weight_fusion(
             semantic, model_query_scores[graph_choice[0]][query_id]
         )
@@ -484,6 +576,9 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         "node2vec_embeddings_sha256": file_sha256(args.node2vec / "node2vec_embeddings.npy"),
         "independent_gat_model_sha256": file_sha256(args.independent_gat / "model.pt"),
         "hybrid_gat_model_sha256": file_sha256(args.hybrid_gat / "model.pt"),
+        "query_aware_gat_model_sha256": (
+            file_sha256(args.query_aware_gat / "model.pt") if args.query_aware_gat else None
+        ),
         "fusion_graph_model": graph_choice[0],
         "fusion_policy": "equal_weight_per_query_minmax_v1",
         "relevance_threshold": 2,
@@ -526,6 +621,8 @@ def parser() -> argparse.ArgumentParser:
     value.add_argument("--node2vec", type=Path, required=True)
     value.add_argument("--independent-gat", type=Path, required=True)
     value.add_argument("--hybrid-gat", type=Path, required=True)
+    value.add_argument("--query-aware-gat", type=Path,
+                       help="Optional query-text-conditioned GAT checkpoint")
     value.add_argument("--split", choices=("validation", "test"), default="validation")
     value.add_argument("--allow-test-evaluation", action="store_true")
     value.add_argument("--bootstrap-iterations", type=int, default=2000)

@@ -1,0 +1,12 @@
+{
+  "device": "cpu",
+  "dropout": 0.2,
+  "learning_rate": 0.001,
+  "max_epochs": 200,
+  "model": "query_aware_hybrid_gat",
+  "patience": 20,
+  "query_embedding_dimension": 1024,
+  "query_embedding_model": "BAAI/bge-large-en-v1.5",
+  "seed": 42,
+  "weight_decay": 0.0001
+}

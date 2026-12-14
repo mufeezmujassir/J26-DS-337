@@ -68,6 +68,68 @@ def make_ranker(*, dimension: int = 128):
     return PairwiseRanker()
 
 
+def make_query_aware_ranker(*, graph_dimension: int = 128, query_dimension: int = 1024,
+                            semantic_skip: bool = True):
+    """Rank destinations from both graph preferences and frozen query text.
+
+    Query text is projected independently before being fused with the mean
+    preference-node embedding.  This keeps the graph encoder unchanged and
+    makes the contribution of query wording explicit in the checkpoint.
+    """
+    if graph_dimension < 1 or query_dimension < 1:
+        raise ValueError("Query-aware ranker dimensions must be positive")
+    from torch import nn
+    from torch.nn import functional as F
+    import torch
+
+    class QueryAwarePairwiseRanker(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.preference = nn.Sequential(
+                nn.Linear(graph_dimension, graph_dimension), nn.ReLU(),
+                nn.Linear(graph_dimension, graph_dimension),
+            )
+            self.query = nn.Sequential(
+                nn.Linear(query_dimension, 256), nn.ReLU(),
+                nn.Linear(256, graph_dimension),
+            )
+            self.context = nn.Sequential(
+                nn.Linear(4 * graph_dimension, 256), nn.ReLU(),
+                nn.Linear(256, graph_dimension),
+            )
+            self.scorer = nn.Sequential(
+                nn.Linear(4 * graph_dimension, 256), nn.ReLU(),
+                nn.Linear(256, 64), nn.ReLU(), nn.Linear(64, 1),
+            )
+            if semantic_skip:
+                self.semantic_log_scale = nn.Parameter(torch.tensor(2.0))
+                self.graph_residual_scale = nn.Parameter(torch.tensor(0.1))
+
+        def forward(self, preference, query_text, destination, destination_semantic=None):
+            p = F.normalize(self.preference(preference), p=2, dim=-1)
+            q = F.normalize(self.query(query_text), p=2, dim=-1)
+            context = F.normalize(
+                self.context(torch.cat((p, q, (p - q).abs(), p * q), dim=-1)),
+                p=2, dim=-1,
+            )
+            d = F.normalize(destination, p=2, dim=-1)
+            graph_logit = self.scorer(
+                torch.cat((context, d, (context - d).abs(), context * d), dim=-1)
+            ).squeeze(-1)
+            if not semantic_skip:
+                if destination_semantic is not None:
+                    raise ValueError("Legacy query-aware ranker does not accept semantic destinations")
+                return graph_logit
+            if (destination_semantic is None
+                    or destination_semantic.shape[-1] != query_text.shape[-1]):
+                raise ValueError("Semantic destination rows must align with query vectors")
+            semantic = (F.normalize(query_text, p=2, dim=-1)
+                        * F.normalize(destination_semantic, p=2, dim=-1)).sum(dim=-1)
+            return self.semantic_log_scale.exp() * semantic + self.graph_residual_scale * graph_logit
+
+    return QueryAwarePairwiseRanker()
+
+
 def bpr_loss(positive_logits, negative_logits):
     from torch.nn import functional as F
     return F.softplus(negative_logits - positive_logits).mean()
