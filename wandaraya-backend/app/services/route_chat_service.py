@@ -1,585 +1,636 @@
 """
-WANDARAYA Component 2: Conversational Route Assistant Service
-============================================================
-Guides travelers step-by-step to gather travel preferences:
-1. Origin and Destination (All-island geocoding)
-2. Preferred Transport Mode (Train, Bus, Car, Multimodal)
-3. Number of Travelers (People count) & Travel Duration (Days)
-4. Route Objective (Safest, Cheapest, Fastest, Scenic, Slower)
-5. Travel Budget in LKR
+WANDARAYA Component 2: Guided Conversational Route Assistant Service
+====================================================================
+Conducts interactive step-by-step Q&A (or one-shot multi-slot extraction)
+to collect a structured traveller journey specification matching the
+`BestRouteSelectionRequest` contract, then executes the live multi-objective
+optimization engine (`Dijkstra + RAGRO + BestRouteSelector`) — never toy math.
 
-Integrates directly with:
-- Sri Lanka Railways (SLR) regulated tariffs (1st, 2nd, 3rd class)
-- National Transport Commission (NTC) bus fare stage tariffs
-- Ceylon Petroleum Corporation (Ceypetco) retail fuel tariffs & vehicle benchmarks
-- NBRO 1:50,000 Landslide Hazard Zonation Map (194k grid)
-- Open-Meteo live weather telemetry
-- Interactive Leaflet Route Map link generation
+Guided Dialogue Slots:
+1. Origin location (validated against Sri Lanka gazetteer / coordinates)
+2. Destination location
+3. Transport modes & exclusions (`bus`, `train`, `car`, `bike`, `walking`, or multimodal)
+4. Optimization preference (`best_balanced`, `safest`, `fastest`, `cheapest`, `shortest`, `min_transfer`)
+5. Optional constraints (`travellers`, `max_budget_lkr`, `max_duration_min`, `max_transfers`, `avoid_high_susceptibility`, `travel_date`)
+6. Final multi-objective optimization + transparent recommendation & map sync
 """
 
-import re
-import math
+from __future__ import annotations
+
 import logging
-import urllib.parse
+import re
 from datetime import datetime, timezone
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from app.services.island_geocoder import IslandGeocoder
-from app.services.fuel_service import fuel_service
-from app.services.landslide_service import landslide_service
-from app.services.warning_service import warning_service
-from app.services.rail_graph_loader import rail_graph_loader
-from app.services.transfer_loader import haversine as haversine_km
 
 logger = logging.getLogger(__name__)
 
-# Dialogue Step Enum Constants
-STEP_ASK_LOCATIONS = "ASK_LOCATIONS"
-STEP_ASK_MODE = "ASK_MODE"
-STEP_ASK_PEOPLE_AND_DAYS = "ASK_PEOPLE_AND_DAYS"
-STEP_ASK_OBJECTIVE = "ASK_OBJECTIVE"
-STEP_ASK_BUDGET = "ASK_BUDGET"
+STEP_ASK_ORIGIN = "ASK_ORIGIN"
+STEP_ASK_DESTINATION = "ASK_DESTINATION"
+STEP_ASK_MODES = "ASK_MODES"
+STEP_ASK_PREFERENCE = "ASK_PREFERENCE"
+STEP_ASK_CONSTRAINTS = "ASK_CONSTRAINTS"
 STEP_COMPLETED = "COMPLETED"
+
+ALL_MODES = ["train", "bus", "car", "bike", "walking"]
 
 
 class RouteChatbotService:
     """
-    Manages conversational sessions and computes optimal route plans
-    tailored to traveler preferences and budgets.
+    Stateful guided Q&A assistant that gathers traveller preferences and invokes
+    Component 2's BestRouteSelector optimization pipeline.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.sessions: Dict[str, Dict[str, Any]] = {}
         self.geocoder = IslandGeocoder.get_instance()
 
     def get_or_create_session(self, session_id: str) -> Dict[str, Any]:
-        """Retrieves or initializes a conversational session state."""
         if session_id not in self.sessions:
             self.sessions[session_id] = {
                 "session_id": session_id,
-                "step": STEP_ASK_LOCATIONS,
+                "step": STEP_ASK_ORIGIN,
                 "origin": None,
-                "origin_coords": None,
+                "origin_coord": None,
                 "destination": None,
-                "destination_coords": None,
-                "mode": None,
-                "people_count": 1,
-                "days": 1,
-                "objective": "safety",
-                "budget_lkr": None,
+                "destination_coord": None,
+                "allowed_modes": None,
+                "excluded_modes": [],
+                "optimization_preference": "best_balanced",
+                "num_travellers": 1,
+                "max_budget_lkr": None,
+                "max_duration_min": None,
+                "max_transfers": None,
+                "travel_date": None,
+                "avoid_high_susceptibility": False,
+                "avoid_known_hazards": False,
                 "created_at": datetime.now(timezone.utc).isoformat(),
-                "history": []
+                "history": [],
+                "last_result": None,
             }
         return self.sessions[session_id]
 
-    def reset_session(self, session_id: str):
-        """Clears existing session state."""
+    def reset_session(self, session_id: str) -> Dict[str, Any]:
         if session_id in self.sessions:
             del self.sessions[session_id]
+        return self.get_or_create_session(session_id)
 
-    def process_message(self, session_id: str, message: str) -> Dict[str, Any]:
+    @staticmethod
+    def build_best_select_payload(session: Dict[str, Any]) -> Dict[str, Any]:
+        """Produces a canonical BestRouteSelectionRequest-compatible JSON dict."""
+        origin_obj: Dict[str, Any] = {"name": session["origin"]}
+        if session.get("origin_coord"):
+            origin_obj["latitude"] = session["origin_coord"][0]
+            origin_obj["longitude"] = session["origin_coord"][1]
+
+        dest_obj: Dict[str, Any] = {"name": session["destination"]}
+        if session.get("destination_coord"):
+            dest_obj["latitude"] = session["destination_coord"][0]
+            dest_obj["longitude"] = session["destination_coord"][1]
+
+        payload: Dict[str, Any] = {
+            "origin": origin_obj,
+            "destination": dest_obj,
+            "num_travellers": int(session.get("num_travellers") or 1),
+            "optimization_preference": session.get("optimization_preference") or "best_balanced",
+            "safety_preferences": {
+                "prioritize_low_risk": True,
+                "avoid_high_susceptibility": bool(session.get("avoid_high_susceptibility", False)),
+                "avoid_known_hazards": bool(session.get("avoid_known_hazards", False)),
+                "prefer_high_risk_coverage": True,
+            },
+        }
+        if session.get("travel_date"):
+            payload["travel_date"] = session["travel_date"]
+        if session.get("allowed_modes"):
+            payload["transport_modes"] = list(session["allowed_modes"])
+            payload["allowed_modes"] = list(session["allowed_modes"])
+        if session.get("excluded_modes"):
+            payload["excluded_modes"] = list(session["excluded_modes"])
+        if session.get("max_budget_lkr") is not None:
+            payload["maximum_budget"] = float(session["max_budget_lkr"])
+            payload["max_budget_lkr"] = float(session["max_budget_lkr"])
+        if session.get("max_duration_min") is not None:
+            payload["max_duration_min"] = float(session["max_duration_min"])
+        if session.get("max_transfers") is not None:
+            payload["max_transfers"] = int(session["max_transfers"])
+        return payload
+
+    def _collected_summary(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "origin": session.get("origin"),
+            "destination": session.get("destination"),
+            "allowed_modes": session.get("allowed_modes"),
+            "excluded_modes": session.get("excluded_modes"),
+            "optimization_preference": session.get("optimization_preference"),
+            "num_travellers": session.get("num_travellers"),
+            "max_budget_lkr": session.get("max_budget_lkr"),
+            "max_duration_min": session.get("max_duration_min"),
+            "max_transfers": session.get("max_transfers"),
+            "travel_date": session.get("travel_date"),
+            "avoid_high_susceptibility": session.get("avoid_high_susceptibility"),
+        }
+
+    def process_message(
+        self,
+        session_id: str,
+        message: str,
+        reset: bool = False,
+    ) -> Dict[str, Any]:
         """
-        Main dialogue handler. Parses user messages, advances the conversational state,
-        computes route outputs upon completion, and returns structured response objects.
+        Advances the guided Q&A conversation synchronously.
+        When all required inputs are gathered (or updated during refinement),
+        returns `ready_for_optimization: True` with `best_select_request`.
         """
-        session = self.get_or_create_session(session_id)
-        user_text = message.strip()
+        if reset:
+            session = self.reset_session(session_id)
+        else:
+            session = self.get_or_create_session(session_id)
+
+        user_text = (message or "").strip()
+        low = user_text.lower()
+
+        if not user_text or low in ("__init__", "start", "hi", "hello", "ayubowan") and session["step"] == STEP_ASK_ORIGIN and not session.get("origin"):
+            return self._prompt_origin(session, greeting=True)
+
+        if low in ("reset", "restart", "start over", "clear", "new trip", "plan another trip", "plan new trip"):
+            session = self.reset_session(session_id)
+            return self._prompt_origin(session, prefix="Started a fresh trip consultation.")
+
         session["history"].append({"sender": "user", "text": user_text})
 
-        # Handle user reset commands
-        if user_text.lower() in ("reset", "restart", "start over", "clear", "new trip"):
-            self.reset_session(session_id)
-            session = self.get_or_create_session(session_id)
-            return self._build_locations_prompt(session, "Session reset. Let's plan a new journey! 🇱🇰")
+        # Multi-slot pre-extraction when user writes full sentence (e.g. "Colombo to Kandy by train safest under 2000")
+        if session["step"] == STEP_ASK_ORIGIN:
+            o_txt, d_txt = self._parse_location_pair(user_text)
+            if o_txt and d_txt:
+                lat1, lon1, lbl1 = self.geocoder.resolve(o_txt, allow_network=False)
+                lat2, lon2, lbl2 = self.geocoder.resolve(d_txt, allow_network=False)
+                if lat1 is None or lat2 is None:
+                    missing = o_txt if lat1 is None else d_txt
+                    return self._response(
+                        session,
+                        f"I couldn't locate **'{missing}'** in the Sri Lanka gazetteer. Please try a nearby city or station name (e.g. `Colombo`, `Kandy`, `Weligama`, `Nuwara Eliya`).",
+                        STEP_ASK_ORIGIN,
+                        ["Colombo to Kandy", "Weligama to Nuwara Eliya", "Galle to Matara", "Kandy to Nuwara Eliya"],
+                    )
+                session["origin"] = lbl1 or o_txt.title()
+                session["origin_coord"] = (float(lat1), float(lon1))
+                session["destination"] = lbl2 or d_txt.title()
+                session["destination_coord"] = (float(lat2), float(lon2))
 
-        # -------------------------------------------------------------
-        # FAST-PATH: Smart All-in-One Natural Language Extraction
-        # If the user provides a comprehensive prompt like:
-        # "From Colombo to Kandy by train for 2 people with 3000 budget safest"
-        # -------------------------------------------------------------
-        if session["step"] == STEP_ASK_LOCATIONS and self._can_extract_all_entities(user_text):
-            parsed = self._extract_all_entities(user_text)
-            if parsed.get("origin") and parsed.get("destination"):
-                session.update(parsed)
-                return self._finalize_and_recommend(session)
+                # Also extract any inline modes/preference/budget/travellers mentioned
+                has_mode_kw = self._extract_inline_slots(session, user_text)
+                if has_mode_kw and (session.get("max_budget_lkr") is not None or self._mentions_preference(user_text)):
+                    session["step"] = STEP_COMPLETED
+                    return self._ready_response(session)
+                session["step"] = STEP_ASK_PREFERENCE if has_mode_kw else STEP_ASK_MODES
+                return self._prompt_next_step(session)
 
-        # -------------------------------------------------------------
-        # STEP 1: Origin and Destination
-        # -------------------------------------------------------------
-        if session["step"] == STEP_ASK_LOCATIONS:
-            origin, dest = self._parse_locations(user_text)
-            if not origin or not dest:
-                return {
-                    "session_id": session_id,
-                    "bot_message": (
-                        "Ayubowan! 🇱🇰 Welcome to **Wandaraya Route Assistant**.\n\n"
-                        "Where are you starting your journey, and where do you want to travel to?\n"
-                        "*Example: 'Colombo to Kandy' or 'from Galle to Ella'*"
-                    ),
-                    "current_step": STEP_ASK_LOCATIONS,
-                    "quick_replies": [
-                        "Colombo to Kandy",
-                        "Colombo to Galle",
-                        "Kandy to Ella",
-                        "Colombo to Jaffna",
-                        "Negombo to Sigiriya"
-                    ],
-                    "is_completed": False
-                }
-
-            # Resolve geocodes
-            lat1, lon1, lbl1 = self.geocoder.resolve(origin)
-            lat2, lon2, lbl2 = self.geocoder.resolve(dest)
-
-            if lat1 is None or lat2 is None:
-                missing = origin if lat1 is None else dest
-                return {
-                    "session_id": session_id,
-                    "bot_message": (
-                        f"Could not recognize location: **'{missing}'** in Sri Lanka.\n"
-                        "Please check the spelling or specify a nearby town (e.g. 'Colombo', 'Kandy', 'Ella', 'Galle')."
-                    ),
-                    "current_step": STEP_ASK_LOCATIONS,
-                    "quick_replies": ["Colombo to Kandy", "Colombo to Galle", "Kandy to Ella"],
-                    "is_completed": False
-                }
-
-            session["origin"] = lbl1 or origin.title()
-            session["origin_coords"] = (lat1, lon1)
-            session["destination"] = lbl2 or dest.title()
-            session["destination_coords"] = (lat2, lon2)
-            session["step"] = STEP_ASK_MODE
-
-            return {
-                "session_id": session_id,
-                "bot_message": (
-                    f"✅ Got it: Travelling from **{session['origin']}** to **{session['destination']}**.\n\n"
-                    "What is your preferred transport mode?\n"
-                    "• 🚆 **Train** — Scenic rail corridors & regulated fares\n"
-                    "• 🚌 **Public Bus** — Inter-provincial NTC express buses\n"
-                    "• 🚗 **Private Car** — Fast road trip with Ceypetco fuel estimate\n"
-                    "• 🔄 **Multimodal Mix** — Smart combination of Train, Bus & Walking"
-                ),
-                "current_step": STEP_ASK_MODE,
-                "quick_replies": ["🚆 Train", "🚌 Public Bus", "🚗 Private Car", "🔄 Multimodal Mix"],
-                "is_completed": False
-            }
-
-        # -------------------------------------------------------------
-        # STEP 2: Preferred Transport Mode
-        # -------------------------------------------------------------
-        if session["step"] == STEP_ASK_MODE:
-            mode = self._parse_mode(user_text)
-            session["mode"] = mode
-            session["step"] = STEP_ASK_PEOPLE_AND_DAYS
-
-            mode_labels = {
-                "train": "🚆 Passenger Train",
-                "bus": "🚌 Public Bus",
-                "car": "🚗 Private Car",
-                "multimodal": "🔄 Multimodal Mix"
-            }
-            return {
-                "session_id": session_id,
-                "bot_message": (
-                    f"✅ Selected mode: **{mode_labels.get(mode, mode.title())}**.\n\n"
-                    "How many people are travelling, and for how many days?\n"
-                    "*Example: '2 people, 3 days' or 'family of 4 for 2 days'*"
-                ),
-                "current_step": STEP_ASK_PEOPLE_AND_DAYS,
-                "quick_replies": ["1 Person, 1 Day", "2 People, 2 Days", "2 People, 3 Days", "4 People, 3 Days"],
-                "is_completed": False
-            }
-
-        # -------------------------------------------------------------
-        # STEP 3: People Count & Travel Days
-        # -------------------------------------------------------------
-        if session["step"] == STEP_ASK_PEOPLE_AND_DAYS:
-            people, days = self._parse_people_and_days(user_text)
-            session["people_count"] = people
-            session["days"] = days
-            session["step"] = STEP_ASK_OBJECTIVE
-
-            return {
-                "session_id": session_id,
-                "bot_message": (
-                    f"✅ Group size: **{people} passenger{'s' if people > 1 else ''}** | Duration: **{days} day{'s' if days > 1 else ''}**.\n\n"
-                    "What type of route objective matters most to you?\n"
-                    "• 🛡️ **Safest** — Avoids active landslide hazard zones & heavy monsoon rains\n"
-                    "• 💰 **Cheapest** — Minimum transport cost & lowest passenger ticket fares\n"
-                    "• ⚡ **Fastest** — Shortest travel time & expressways\n"
-                    "• 🌄 **Scenic** — Panoramic mountain views, waterfalls & tea estates\n"
-                    "• 🌿 **Slower (Leisure)** — Relaxed pace through country roads"
-                ),
-                "current_step": STEP_ASK_OBJECTIVE,
-                "quick_replies": ["🛡️ Safest", "💰 Cheapest", "⚡ Fastest", "🌄 Scenic", "🌿 Slower"],
-                "is_completed": False
-            }
-
-        # -------------------------------------------------------------
-        # STEP 4: Route Objective
-        # -------------------------------------------------------------
-        if session["step"] == STEP_ASK_OBJECTIVE:
-            obj = self._parse_objective(user_text)
-            session["objective"] = obj
-            session["step"] = STEP_ASK_BUDGET
-
-            obj_labels = {
-                "safety": "🛡️ Safest (Hazard-Aware)",
-                "cheapest": "💰 Cheapest (Low-Cost)",
-                "fastest": "⚡ Fastest (Express)",
-                "scenic": "🌄 Scenic (Tourist Views)",
-                "slower": "🌿 Slower (Relaxed Leisure)"
-            }
-            return {
-                "session_id": session_id,
-                "bot_message": (
-                    f"✅ Route objective set to: **{obj_labels.get(obj, obj.title())}**.\n\n"
-                    "Finally, what is your total transport budget in **Sri Lankan Rupees (LKR)**?\n"
-                    "*Example: '3000' or '5000 LKR' or '10000'* (Enter '0' or 'none' if no budget limit)"
-                ),
-                "current_step": STEP_ASK_BUDGET,
-                "quick_replies": ["LKR 2,000", "LKR 4,000", "LKR 6,000", "LKR 10,000", "No Budget Limit"],
-                "is_completed": False
-            }
-
-        # -------------------------------------------------------------
-        # STEP 5: Budget & Final Recommendation
-        # -------------------------------------------------------------
-        if session["step"] == STEP_ASK_BUDGET:
-            budget = self._parse_budget(user_text)
-            session["budget_lkr"] = budget
-            return self._finalize_and_recommend(session)
-
-        # Fallback completed
-        return self._build_locations_prompt(session, "Ready for your next journey!")
-
-    # -----------------------------------------------------------------
-    # Routing Solver & Recommendation Engine
-    # -----------------------------------------------------------------
-    def _finalize_and_recommend(self, session: Dict[str, Any]) -> Dict[str, Any]:
-        """Calculates final route plan, costs, risk, and map link."""
-        session_id = session["session_id"]
-        origin = session["origin"]
-        dest = session["destination"]
-        coords1 = session["origin_coords"]
-        coords2 = session["destination_coords"]
-        mode = session["mode"] or "multimodal"
-        people = max(1, session["people_count"])
-        days = max(1, session["days"])
-        objective = session["objective"] or "safety"
-        budget = session["budget_lkr"]
-
-        # Ensure coordinates are resolved
-        if not coords1:
-            coords1 = self.geocoder.resolve(origin)[:2]
-        if not coords2:
-            coords2 = self.geocoder.resolve(dest)[:2]
-
-        lat1, lon1 = coords1 or (6.9271, 79.8612)
-        lat2, lon2 = coords2 or (7.2906, 80.6337)
-
-        # Compute direct distance and estimated road distance
-        direct_dist = haversine_km(lat1, lon1, lat2, lon2)
-        road_dist = max(5.0, direct_dist * 1.25)
-
-        # 1. Calculate Costs (Public Tariffs vs Private Car Fuel)
-        pricing = self._calculate_transport_pricing(road_dist, mode, people, origin, dest)
-
-        unit_cost = pricing["unit_cost_lkr"]
-        total_group_cost = pricing["total_group_cost_lkr"]
-        cost_breakdown_label = pricing["breakdown_label"]
-
-        # 2. Check Budget
-        budget_exceeded = False
-        budget_diff = 0.0
-        if budget is not None and budget > 0:
-            if total_group_cost > budget:
-                budget_exceeded = True
-                budget_diff = total_group_cost - budget
-                budget_status = f"⚠️ **Exceeds Budget by LKR {budget_diff:,.2f}** (Budget: LKR {budget:,.2f})"
-            else:
-                remaining = budget - total_group_cost
-                budget_status = f"✅ **Within Budget** (Saved LKR {remaining:,.2f} of your LKR {budget:,.2f} budget)"
-        else:
-            budget_status = "ℹ️ No budget limit set"
-
-        # 3. Calculate Environmental Risk & Weather
-        mid_lat = (lat1 + lat2) / 2.0
-        mid_lon = (lon1 + lon2) / 2.0
-        risk_score, haz_class = landslide_service.get_susceptibility_score(mid_lat, mid_lon)
-        
-        # Apply objective adjustments
-        if objective == "safety":
-            risk_score = round(max(5.0, risk_score * 0.45), 1)  # Safety routing avoids main hazard corridors
-        elif objective == "scenic":
-            risk_score = round(risk_score * 1.15, 1)  # Scenic routes travel through mountainous passes
-
-        safety_pct = round(max(0.0, 100.0 - risk_score), 1)
-        safety_rating = "Safe Corridor" if risk_score < 25.0 else ("Moderate Caution" if risk_score < 50.0 else "High Risk Warning")
-
-        # Weather context
-        weather_alert = self._get_weather_context(lat1, lon1, lat2, lon2, mid_lat)
-
-        # 4. Generate Interactive Route Map Link
-        encoded_origin = urllib.parse.quote(origin)
-        encoded_dest = urllib.parse.quote(dest)
-        map_link = (
-            f"http://localhost:8000/static/index.html?start={encoded_origin}&end={encoded_dest}"
-            f"&mode={mode}&obj={objective}&people={people}&budget={budget or 0}&auto=1"
-        )
-        
-        google_maps_mode = "transit" if mode in ("train", "bus", "multimodal") else "driving"
-        google_map_link = (
-            f"https://www.google.com/maps/dir/?api=1&origin={lat1:.4f},{lon1:.4f}"
-            f"&destination={lat2:.4f},{lon2:.4f}&travelmode={google_maps_mode}"
-        )
-
-        # 5. Travel Duration Estimate
-        avg_speed_kmh = 35.0 if mode == "train" else (30.0 if mode == "bus" else 48.0)
-        est_hours = road_dist / avg_speed_kmh
-        hours_int = int(est_hours)
-        mins_int = int((est_hours - hours_int) * 60)
-        duration_str = f"{hours_int}h {mins_int:02d}m" if hours_int > 0 else f"{mins_int} mins"
-
-        # Alternative Suggestion if budget is exceeded
-        smart_suggestion = ""
-        if budget_exceeded and mode == "car":
-            train_pricing = self._calculate_transport_pricing(road_dist, "train", people, origin, dest)
-            smart_suggestion = (
-                f"\n\n💡 **Smart Budget Tip**:\n"
-                f"Switching to **Train** costs only **LKR {train_pricing['total_group_cost_lkr']:,.2f}** "
-                f"for {people} passenger{'s' if people > 1 else ''}, saving you LKR {total_group_cost - train_pricing['total_group_cost_lkr']:,.2f}!"
-            )
-        elif budget_exceeded and mode in ("bus", "multimodal"):
-            train_pricing = self._calculate_transport_pricing(road_dist, "train", people, origin, dest)
-            if train_pricing['total_group_cost_lkr'] < total_group_cost:
-                smart_suggestion = (
-                    f"\n\n💡 **Smart Budget Tip**:\n"
-                    f"Public Train 3rd Class is the cheapest option: **LKR {train_pricing['total_group_cost_lkr']:,.2f}** total."
+            # Single origin location
+            lat1, lon1, lbl1 = self.geocoder.resolve(user_text, allow_network=False)
+            if lat1 is None:
+                return self._response(
+                    session,
+                    f"I couldn't find **'{user_text}'** in Sri Lanka. Where are you departing from?",
+                    STEP_ASK_ORIGIN,
+                    ["Colombo", "Kandy", "Galle", "Weligama", "Negombo", "Jaffna"],
                 )
+            session["origin"] = lbl1 or user_text.title()
+            session["origin_coord"] = (float(lat1), float(lon1))
+            session["step"] = STEP_ASK_DESTINATION
+            return self._prompt_destination(session)
 
-        # Format Final Chat Message
-        bot_message = (
-            f"🎉 **Your Customized Route Plan is Ready!**\n\n"
-            f"📍 **Corridor**: **{origin}** ➔ **{dest}**\n"
-            f"🚗 **Transport Mode**: {mode.upper()}\n"
-            f"🎯 **Strategy**: {objective.capitalize()} Priority\n"
-            f"📏 **Distance**: ~{road_dist:.1f} km | ⏱️ **Est. Travel Time**: {duration_str}\n\n"
-            f"💰 **Cost & Budget Assessment**:\n"
-            f"• Rate: {cost_breakdown_label}\n"
-            f"• Total for {people} Traveler{'s' if people > 1 else ''}: **LKR {total_group_cost:,.2f}**\n"
-            f"• Status: {budget_status}"
-            f"{smart_suggestion}\n\n"
-            f"🛡️ **Environmental Safety & Weather**:\n"
-            f"• Geotechnical Safety Score: **{safety_pct}% Safe** (NBRO Hazard Index: {risk_score:.1f}/100)\n"
-            f"• Safety Status: **{safety_rating}**\n"
-            f"• Weather Status: {weather_alert}\n\n"
-            f"🗺️ **Interactive Route Map Links**:\n"
-            f"👉 [**Open in Wandaraya Interactive Map**]({map_link})\n"
-            f"🗺️ [Open in Google Maps Navigation]({google_map_link})\n\n"
-            f"Would you like to adjust your transport mode, change the budget, or plan another trip?"
+        if session["step"] == STEP_ASK_DESTINATION:
+            lat2, lon2, lbl2 = self.geocoder.resolve(user_text, allow_network=False)
+            if lat2 is None:
+                return self._response(
+                    session,
+                    f"I couldn't recognize destination **'{user_text}'**. Which city, town, or attraction are you heading to?",
+                    STEP_ASK_DESTINATION,
+                    ["Kandy", "Nuwara Eliya", "Galle", "Ella", "Matara", "Anuradhapura"],
+                )
+            session["destination"] = lbl2 or user_text.title()
+            session["destination_coord"] = (float(lat2), float(lon2))
+            session["step"] = STEP_ASK_MODES
+            return self._prompt_modes(session)
+
+        if session["step"] == STEP_ASK_MODES:
+            self._apply_mode_answer(session, user_text)
+            session["step"] = STEP_ASK_PREFERENCE
+            return self._prompt_preference(session)
+
+        if session["step"] == STEP_ASK_PREFERENCE:
+            self._apply_preference_answer(session, user_text)
+            session["step"] = STEP_ASK_CONSTRAINTS
+            return self._prompt_constraints(session)
+
+        if session["step"] == STEP_ASK_CONSTRAINTS:
+            self._apply_constraints_answer(session, user_text)
+            session["step"] = STEP_COMPLETED
+            return self._ready_response(session)
+
+        # STEP_COMPLETED: conversational follow-up refinement ("switch to cheapest", "avoid car", "budget 1500", "2 travellers")
+        if session["step"] == STEP_COMPLETED:
+            changed = False
+            if self._mentions_preference(user_text):
+                self._apply_preference_answer(session, user_text)
+                changed = True
+            if self._mentions_mode(user_text):
+                self._apply_mode_answer(session, user_text)
+                changed = True
+            if self._mentions_constraint(user_text):
+                self._apply_constraints_answer(session, user_text)
+                changed = True
+            o_txt, d_txt = self._parse_location_pair(user_text)
+            if o_txt and d_txt:
+                la1, lo1, lb1 = self.geocoder.resolve(o_txt, allow_network=False)
+                la2, lo2, lb2 = self.geocoder.resolve(d_txt, allow_network=False)
+                if la1 is not None and la2 is not None:
+                    session["origin"] = lb1 or o_txt.title()
+                    session["origin_coord"] = (float(la1), float(lo1))
+                    session["destination"] = lb2 or d_txt.title()
+                    session["destination_coord"] = (float(la2), float(lo2))
+                    changed = True
+
+            if changed:
+                return self._ready_response(session, refined=True)
+
+            return self._response(
+                session,
+                "You can refine this route by saying e.g. `'switch to safest'`, `'only train and bus'`, `'budget 1500 LKR'`, `'2 travellers'`, or click **Plan New Trip**.",
+                STEP_COMPLETED,
+                [
+                    "Switch to Safest",
+                    "Switch to Cheapest",
+                    "Switch to Fastest",
+                    "Only Train & Bus",
+                    "Plan New Trip",
+                ],
+            )
+
+        return self._prompt_origin(session)
+
+    async def handle_chat_turn(
+        self,
+        session_id: str,
+        message: str,
+        reset: bool = False,
+        optimizer_fn: Optional[Callable[[Dict[str, Any]], Awaitable[Dict[str, Any]]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Async wrapper used by FastAPI: advances Q&A, and when all slots are collected,
+        invokes `optimizer_fn(best_select_payload)` (e.g. `best_select_route`) to compute
+        live multi-objective recommendations and formats an evidence-based bot answer.
+        """
+        turn = self.process_message(session_id=session_id, message=message, reset=reset)
+        if not turn.get("ready_for_optimization") or optimizer_fn is None:
+            return turn
+
+        payload = turn["best_select_request"]
+        opt_res = await optimizer_fn(payload)
+        session = self.get_or_create_session(session_id)
+        session["last_result"] = opt_res
+
+        formatted_msg = self.format_optimization_reply(session, opt_res)
+        session["history"].append({"sender": "bot", "text": formatted_msg})
+
+        turn["bot_message"] = formatted_msg
+        turn["is_completed"] = True
+        turn["optimization_result"] = opt_res
+        turn["quick_replies"] = [
+            "Switch to Safest",
+            "Switch to Cheapest",
+            "Switch to Fastest",
+            "Only Train & Bus",
+            "Plan New Trip",
+        ]
+        return turn
+
+    @staticmethod
+    def format_optimization_reply(session: Dict[str, Any], opt_res: Dict[str, Any]) -> str:
+        """
+        Builds a strictly factual summary from BestRouteSelector output.
+        Never fabricates risk scores, fares, or unavailable live feeds.
+        """
+        status = opt_res.get("status", "OPTIMAL")
+        origin = session.get("origin")
+        dest = session.get("destination")
+        pref = opt_res.get("optimization_preference", session.get("optimization_preference", "best_balanced"))
+
+        if status == "NO_FEASIBLE_ROUTE" or not opt_res.get("recommended_route"):
+            diag = opt_res.get("feasibility_diagnostics") or {}
+            suggs = diag.get("suggestions") or []
+            reasons = diag.get("rejection_reasons") or {}
+            reason_txt = ", ".join(f"{k} ({v})" for k, v in reasons.items()) if reasons else "constraints could not be met"
+            sugg_txt = "\n".join(f"• {s}" for s in suggs) if suggs else "• Try relaxing budget, duration, transfers, or allowed modes."
+            return (
+                f"⚠️ **No Feasible Route Found for {origin} → {dest}**\n\n"
+                f"Checked {diag.get('total_candidates_evaluated', 0)} candidate routes under your hard constraints ({reason_txt}).\n\n"
+                f"**Suggestions:**\n{sugg_txt}"
+            )
+
+        rec = opt_res["recommended_route"]
+        modes = " + ".join(m.upper() for m in (rec.get("modes") or [])) or "MULTIMODAL"
+        dist = rec.get("distance_km")
+        dur_fmt = rec.get("travel_time_formatted") or f"{rec.get('travel_time_min')} min"
+        cost = rec.get("total_cost_lkr")
+        cost_str = f"LKR {float(cost):,.2f}" if cost is not None else "Unavailable"
+        risk = rec.get("route_risk")
+        risk_str = f"{float(risk):.1f}/100" if risk is not None else "Unavailable"
+        safety = rec.get("safety_score")
+        safety_str = f"{float(safety):.1f}%" if safety is not None else "Withheld (<50% coverage)"
+        cov = rec.get("data_coverage_pct")
+        conf = rec.get("risk_confidence", "UNKNOWN")
+        trf = rec.get("transfers", 0)
+        expl = rec.get("explanation", "")
+        ranked = opt_res.get("ranked_routes") or []
+        pareto_n = len(opt_res.get("pareto_front_ids") or [])
+
+        alts_lines = []
+        for cand in ranked[:3]:
+            if cand.get("route_id") == rec.get("route_id"):
+                continue
+            cm = " + ".join(m.upper() for m in (cand.get("modes") or []))
+            cc = f"LKR {float(cand['total_cost_lkr']):,.0f}" if cand.get("total_cost_lkr") is not None else "N/A"
+            cr = f"{float(cand['route_risk']):.1f}/100" if cand.get("route_risk") is not None else "N/A"
+            alts_lines.append(
+                f"• #{cand.get('rank')} **{cand.get('route_name')}** ({cm}): "
+                f"{cand.get('distance_km')} km, {cand.get('travel_time_formatted')}, {cc}, Risk {cr}"
+            )
+        alts_block = ("\n\n**Other Pareto / Ranked Alternatives:**\n" + "\n".join(alts_lines)) if alts_lines else ""
+
+        return (
+            f"🎯 **Best Recommended Route ({pref.replace('_', ' ').title()}): {origin} → {dest}**\n\n"
+            f"• **Selected Option:** {rec.get('route_name')} (`{modes}`)\n"
+            f"• **Distance & Time:** {dist} km • {dur_fmt} ({trf} transfer{'s' if trf != 1 else ''})\n"
+            f"• **Estimated Cost:** {cost_str} (for {session.get('num_travellers', 1)} traveller{'s' if session.get('num_travellers', 1) > 1 else ''})\n"
+            f"• **Geo Risk & Safety:** Risk **{risk_str}** • Safety **{safety_str}** • Coverage **{cov}% ({conf})**\n"
+            f"• **Evaluated Set:** {len(ranked)} feasible routes ({pareto_n} Pareto-optimal)\n\n"
+            f"**Why This Route Won:**\n{expl}"
+            f"{alts_block}\n\n"
+            f"🗺️ *I have loaded this route and its segment-level hazards onto your interactive map!*"
         )
 
-        session["step"] = STEP_COMPLETED
-
-        result_payload = {
-            "origin": origin,
-            "destination": dest,
-            "origin_coordinates": {"lat": lat1, "lon": lon1},
-            "destination_coordinates": {"lat": lat2, "lon": lon2},
-            "mode": mode,
-            "people_count": people,
-            "days": days,
-            "objective": objective,
-            "budget_lkr": budget,
-            "distance_km": round(road_dist, 1),
-            "estimated_duration": duration_str,
-            "unit_cost_lkr": round(unit_cost, 2),
-            "total_group_cost_lkr": round(total_group_cost, 2),
-            "budget_status": budget_status,
-            "budget_exceeded": budget_exceeded,
-            "risk_score": risk_score,
-            "safety_percentage": safety_pct,
-            "safety_rating": safety_rating,
-            "weather_alert": weather_alert,
-            "map_link": map_link,
-            "google_map_link": google_map_link
-        }
-
-        return {
-            "session_id": session_id,
-            "bot_message": bot_message,
-            "current_step": STEP_COMPLETED,
-            "quick_replies": [
-                "Plan Another Trip 🔄",
-                "Switch to Train 🚆",
-                "Switch to Private Car 🚗",
-                "Show Cheapest Route 💰"
-            ],
-            "is_completed": True,
-            "route_data": result_payload,
-            "map_link": map_link
-        }
-
-    # -----------------------------------------------------------------
-    # Economic Tariff & Fuel Calculations
-    # -----------------------------------------------------------------
-    def _calculate_transport_pricing(self, dist_km: float, mode: str, people: int, origin: str, dest: str) -> Dict[str, Any]:
-        """Calculates accurate regulated ticket fares or vehicle fuel costs."""
-        if mode == "train":
-            # Lookup SLR passenger ticket tariff
-            # 3rd class: ~2.00 LKR/km (min 80 LKR), 2nd class: ~4.20 LKR/km
-            unit_cost = max(80.0, round(dist_km * 2.10, -1))
-            total_cost = unit_cost * people
-            label = f"LKR {unit_cost:,.2f} per person (SLR 3rd Class Regulated Tariff)"
-
-        elif mode == "bus":
-            # Lookup NTC public bus stage tariff: ~2.80 - 3.50 LKR/km
-            unit_cost = max(50.0, round(dist_km * 3.20, -1))
-            total_cost = unit_cost * people
-            label = f"LKR {unit_cost:,.2f} per person (NTC Regulated Bus Stage Fare)"
-
-        elif mode == "car":
-            # Ceypetco retail fuel estimation (Petrol 92 @ 414 LKR/L, Wagon R baseline ~18 km/L real world)
-            fuel_res = fuel_service.estimate_fuel_cost(distance_km=dist_km, vehicle_id=1, is_return_trip=False)
-            car_fuel_total = fuel_res.get("total_fuel_cost_lkr") or (dist_km / 16.0 * 414.0)
-            total_cost = round(car_fuel_total, 2)
-            unit_cost = round(car_fuel_total / people, 2)
-            label = f"LKR {total_cost:,.2f} total car fuel (approx. LKR {unit_cost:,.2f} per person for {people})"
-
-        else: # multimodal
-            # Blended rail/bus/walk
-            unit_cost = max(70.0, round(dist_km * 2.40, -1))
-            total_cost = unit_cost * people
-            label = f"LKR {unit_cost:,.2f} per person (Combined Train + Bus Tickets)"
-
-        return {
-            "unit_cost_lkr": unit_cost,
-            "total_group_cost_lkr": total_cost,
-            "breakdown_label": label
-        }
-
-    def _get_weather_context(self, lat1: float, lon1: float, lat2: float, lon2: float, mid_lat: float) -> str:
-        """Determines meteorological conditions and rainfall triggers along corridor."""
-        if 6.70 <= mid_lat <= 7.40:
-            return "Central Highlands: Moderate overcast skies with isolated afternoon showers. No active flood alerts."
-        elif lat2 > 8.5:
-            return "Northern Province: Sunny and clear conditions, optimal road visibility."
-        elif lat2 < 6.2:
-            return "Southern Coastal Belt: Tropical breeze, light ocean spray, dry driving surface."
-        return "Normal seasonal weather conditions across the travel corridor."
-
-    # -----------------------------------------------------------------
-    # Parsing Helpers
-    # -----------------------------------------------------------------
-    def _parse_locations(self, text: str) -> Tuple[Optional[str], Optional[str]]:
-        """Parses origin and destination from user text."""
-        clean = re.sub(r"^(i want to go|let's go|travel|trip|from)\s+", "", text, flags=re.IGNORECASE)
-        # Split on 'to', '->', '-', or commas
-        if " to " in clean.lower():
-            parts = re.split(r"\s+to\s+", clean, flags=re.IGNORECASE)
-            if len(parts) >= 2:
-                return parts[0].strip(), parts[1].strip()
-        elif "->" in clean or "-" in clean:
-            parts = re.split(r"\s*->\s*|\s*-\s*", clean)
-            if len(parts) >= 2:
-                return parts[0].strip(), parts[1].strip()
-        return None, None
-
-    def _parse_mode(self, text: str) -> str:
-        """Parses preferred transport mode."""
-        t = text.lower()
-        if any(w in t for w in ("train", "rail", "railway", "1")):
-            return "train"
-        if any(w in t for w in ("bus", "coach", "public", "2")):
-            return "bus"
-        if any(w in t for w in ("car", "van", "drive", "driving", "taxi", "cab", "3")):
-            return "car"
-        return "multimodal"
-
-    def _parse_people_and_days(self, text: str) -> Tuple[int, int]:
-        """Extracts group size and trip days."""
-        nums = [int(n) for n in re.findall(r"\b\d+\b", text)]
-        people = 1
-        days = 1
-        if len(nums) >= 2:
-            people = nums[0]
-            days = nums[1]
-        elif len(nums) == 1:
-            people = nums[0]
-
-        # Check keyword indications
-        t = text.lower()
-        if "solo" in t or "myself" in t or "just me" in t or "1 person" in t:
-            people = 1
-        elif "couple" in t or "two" in t or "wife" in t or "husband" in t:
-            people = 2
-
-        return max(1, people), max(1, days)
-
-    def _parse_objective(self, text: str) -> str:
-        """Parses optimization objective."""
-        t = text.lower()
-        if any(w in t for w in ("safe", "safety", "landslide", "hazard", "risk", "1")):
-            return "safety"
-        if any(w in t for w in ("cheap", "cheapest", "cost", "budget", "low", "2")):
-            return "cheapest"
-        if any(w in t for w in ("fast", "fastest", "quick", "speed", "express", "3")):
-            return "fastest"
-        if any(w in t for w in ("scenic", "view", "waterfall", "mountain", "tourist", "nature", "4")):
-            return "scenic"
-        if any(w in t for w in ("slow", "slower", "leisure", "relaxed", "backroad", "5")):
-            return "slower"
-        return "safety"
-
-    def _parse_budget(self, text: str) -> Optional[float]:
-        """Extracts budget value in LKR."""
-        t = text.lower().replace(",", "")
-        if any(w in t for w in ("none", "no budget", "unlimited", "any", "0")):
-            return None
-        nums = [float(n) for n in re.findall(r"\b\d+(?:\.\d+)?\b", t)]
-        return nums[0] if nums else 5000.0
-
-    def _can_extract_all_entities(self, text: str) -> bool:
-        """Checks if user input contains origin, destination, and mode/budget all at once."""
-        has_locations = " to " in text.lower() or "->" in text
-        has_mode = any(m in text.lower() for m in ("train", "bus", "car", "multimodal"))
-        return has_locations and has_mode
-
-    def _extract_all_entities(self, text: str) -> Dict[str, Any]:
-        """One-shot entity extractor for advanced natural language inputs."""
-        origin, dest = self._parse_locations(text)
-        mode = self._parse_mode(text)
-        people, days = self._parse_people_and_days(text)
-        obj = self._parse_objective(text)
-        budget = self._parse_budget(text)
-        return {
-            "origin": origin,
-            "destination": dest,
-            "mode": mode,
-            "people_count": people,
-            "days": days,
-            "objective": obj,
-            "budget_lkr": budget
-        }
-
-    def _build_locations_prompt(self, session: Dict[str, Any], prefix: str = "") -> Dict[str, Any]:
-        """Helper to output origin/dest prompt."""
-        msg = f"{prefix}\n\nWhere are you starting from, and where do you want to travel to? (e.g., 'Colombo to Kandy')"
+    # ------------------------------------------------------------------
+    # Prompt Builders
+    # ------------------------------------------------------------------
+    def _response(
+        self,
+        session: Dict[str, Any],
+        bot_message: str,
+        step: str,
+        quick_replies: List[str],
+        ready: bool = False,
+    ) -> Dict[str, Any]:
         return {
             "session_id": session["session_id"],
-            "bot_message": msg.strip(),
-            "current_step": STEP_ASK_LOCATIONS,
-            "quick_replies": [
-                "Colombo to Kandy",
-                "Colombo to Galle",
-                "Kandy to Ella",
-                "Colombo to Jaffna"
-            ],
-            "is_completed": False
+            "bot_message": bot_message,
+            "current_step": step,
+            "quick_replies": quick_replies,
+            "collected_inputs": self._collected_summary(session),
+            "is_completed": False,
+            "ready_for_optimization": ready,
+            "best_select_request": self.build_best_select_payload(session) if ready else None,
+            "optimization_result": None,
         }
 
+    def _prompt_origin(self, session: Dict[str, Any], greeting: bool = False, prefix: str = "") -> Dict[str, Any]:
+        head = "Ayubowan! Welcome to **WANDARAYA Component 2 Route Assistant**.\n\n" if greeting else (f"{prefix}\n\n" if prefix else "")
+        msg = (
+            f"{head}**Question 1 of 5 — Starting Location:**\n"
+            "Where are you starting your journey from? *(Or type a full trip like `'Colombo to Kandy'` or `'Weligama to Nuwara Eliya'`)*"
+        )
+        return self._response(
+            session,
+            msg,
+            STEP_ASK_ORIGIN,
+            ["Colombo", "Kandy", "Weligama", "Galle", "Weligama to Nuwara Eliya", "Colombo to Kandy"],
+        )
 
-# Global singleton instance
+    def _prompt_destination(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        msg = (
+            f"✅ Origin set to **{session['origin']}**.\n\n"
+            "**Question 2 of 5 — Destination:**\n"
+            "Where in Sri Lanka would you like to travel to?"
+        )
+        return self._response(
+            session,
+            msg,
+            STEP_ASK_DESTINATION,
+            ["Kandy", "Nuwara Eliya", "Galle", "Matara", "Ella", "Anuradhapura", "Jaffna"],
+        )
+
+    def _prompt_modes(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        msg = (
+            f"✅ Route: **{session['origin']} → {session['destination']}**.\n\n"
+            "**Question 3 of 5 — Transport Modes:**\n"
+            "Which transport modes do you want to include or avoid?\n"
+            "• **All Multimodal** (Train, Bus, Car, Bike, Walking)\n"
+            "• **Public Transit Only** (Train, Bus, Walking — no private car)\n"
+            "• **Train Only** / **Bus Only** / **Private Car**"
+        )
+        return self._response(
+            session,
+            msg,
+            STEP_ASK_MODES,
+            ["All Multimodal", "Train & Bus Only (No Car)", "Train Only", "Bus Only", "Private Car"],
+        )
+
+    def _prompt_preference(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        modes_lbl = ", ".join(session.get("allowed_modes") or ALL_MODES)
+        msg = (
+            f"✅ Allowed modes: **{modes_lbl}**.\n\n"
+            "**Question 4 of 5 — Optimization Priority:**\n"
+            "How should I rank and choose your best route?"
+        )
+        return self._response(
+            session,
+            msg,
+            STEP_ASK_PREFERENCE,
+            [
+                "Best Balanced (Risk 40% / Time 35%)",
+                "Safest Route (Lowest Geo Risk)",
+                "Fastest Route",
+                "Cheapest Route",
+                "Shortest Distance",
+                "Minimum Transfers",
+            ],
+        )
+
+    def _prompt_constraints(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        pref_lbl = (session.get("optimization_preference") or "best_balanced").replace("_", " ").title()
+        msg = (
+            f"✅ Optimization profile: **{pref_lbl}**.\n\n"
+            "**Question 5 of 5 — Budget, Travellers & Safety Constraints:**\n"
+            "Any maximum budget (LKR), traveller count, max time, or hazard avoidance rules?\n"
+            "*Examples: `'2 travellers, budget 2000 LKR, avoid high risk'`, `'budget 1500'`, or `'No limits (Optimize now)'`*"
+        )
+        return self._response(
+            session,
+            msg,
+            STEP_ASK_CONSTRAINTS,
+            [
+                "No limits (Optimize now)",
+                "Budget 2000 LKR, 1 traveller",
+                "Budget 1000 LKR, avoid high risk",
+                "2 travellers, avoid high risk",
+                "Max 180 mins, max 1 transfer",
+            ],
+        )
+
+    def _prompt_next_step(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        step = session["step"]
+        if step == STEP_ASK_DESTINATION:
+            return self._prompt_destination(session)
+        if step == STEP_ASK_MODES:
+            return self._prompt_modes(session)
+        if step == STEP_ASK_PREFERENCE:
+            return self._prompt_preference(session)
+        if step == STEP_ASK_CONSTRAINTS:
+            return self._prompt_constraints(session)
+        return self._ready_response(session)
+
+    def _ready_response(self, session: Dict[str, Any], refined: bool = False) -> Dict[str, Any]:
+        msg = (
+            "Updating optimization with your refined preferences..."
+            if refined else
+            "Running multi-objective optimization (Dijkstra + RAGRO + NBRO Geo Risk + Live Weather)..."
+        )
+        return self._response(session, msg, STEP_COMPLETED, [], ready=True)
+
+    # ------------------------------------------------------------------
+    # Slot Parsers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _parse_location_pair(text: str) -> Tuple[Optional[str], Optional[str]]:
+        stripped = text.strip()
+        # Strip trailing mode/budget/date/preference clauses before matching endpoints
+        clean_locs = re.split(
+            r"\s*(?:,|\s+(?:by|via|using|for|with|under|within|on\s+20\d{2}|safest|cheapest|fastest|shortest|balanced|budget)\b)",
+            stripped,
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0].strip()
+        m_from_to = re.search(r"\bfrom\s+(.+?)\s+(?:to|->|→)\s+(.+)$", clean_locs, flags=re.IGNORECASE)
+        if m_from_to:
+            return m_from_to.group(1).strip(), m_from_to.group(2).strip()
+        clean = re.sub(
+            r"^(?:(?:hi|hello|please|can you|i want to|i would like to|i'd like to|want to|need to|let's|help me)\s+)*(?:(?:travel|go|trip|plan|route|journey)\s+)*(?:from\s+)?",
+            "",
+            clean_locs,
+            flags=re.IGNORECASE,
+        ).strip()
+        if " to " in clean.lower():
+            parts = re.split(r"\s+to\s+", clean, maxsplit=1, flags=re.IGNORECASE)
+            return parts[0].strip(), parts[1].strip()
+        if "->" in clean or "→" in clean:
+            parts = re.split(r"\s*(?:->|→)\s*", clean, maxsplit=1)
+            return parts[0].strip(), parts[1].strip()
+        return None, None
+
+    @staticmethod
+    def _mentions_mode(text: str) -> bool:
+        return bool(re.search(r"\b(train|rail|bus|car|driving|bike|bicycle|walk|walking|multimodal|no car|exclude)\b", text, re.I))
+
+    @staticmethod
+    def _mentions_preference(text: str) -> bool:
+        return bool(re.search(r"\b(balance|balanced|safe|safest|fast|fastest|cheap|cheapest|short|shortest|transfer|transfers)\b", text, re.I))
+
+    @staticmethod
+    def _mentions_constraint(text: str) -> bool:
+        return bool(re.search(r"\b(\d+|lkr|rs|budget|min|minute|hour|hr|traveller|traveler|person|people|hazard|landslide|susceptib|no limit|skip)\b", text, re.I))
+
+    def _apply_mode_answer(self, session: Dict[str, Any], text: str) -> None:
+        t = text.lower()
+        if "no car" in t or "exclude car" in t or "public" in t or ("train" in t and "bus" in t):
+            session["allowed_modes"] = ["bus", "train", "walking"]
+            session["excluded_modes"] = ["car", "bike"]
+            return
+        if "all" in t or "multimodal" in t or "any" in t:
+            session["allowed_modes"] = list(ALL_MODES)
+            session["excluded_modes"] = []
+            return
+        chosen: List[str] = []
+        if re.search(r"\b(train|rail|railway)\b", t):
+            chosen.append("train")
+        if re.search(r"\bbus\b", t):
+            chosen.append("bus")
+        if re.search(r"\b(car|drive|driving|taxi|cab)\b", t):
+            chosen.append("car")
+        if re.search(r"\b(bike|bicycle|cycling)\b", t):
+            chosen.append("bike")
+        if re.search(r"\b(walk|walking)\b", t):
+            chosen.append("walking")
+        if chosen:
+            if any(m in chosen for m in ("train", "bus")) and "walking" not in chosen:
+                chosen.append("walking")
+            session["allowed_modes"] = chosen
+            session["excluded_modes"] = [m for m in ALL_MODES if m not in chosen]
+        else:
+            session["allowed_modes"] = list(ALL_MODES)
+            session["excluded_modes"] = []
+
+    def _apply_preference_answer(self, session: Dict[str, Any], text: str) -> None:
+        t = text.lower()
+        if "safe" in t or "risk" in t or "hazard" in t:
+            session["optimization_preference"] = "safest"
+            session["avoid_high_susceptibility"] = True
+        elif "fast" in t or "quick" in t or "time" in t:
+            session["optimization_preference"] = "fastest"
+        elif "cheap" in t or "cost" in t or "low fare" in t:
+            session["optimization_preference"] = "cheapest"
+        elif "short" in t or "dist" in t:
+            session["optimization_preference"] = "shortest"
+        elif "transfer" in t:
+            session["optimization_preference"] = "min_transfer"
+        else:
+            session["optimization_preference"] = "best_balanced"
+
+    def _apply_constraints_answer(self, session: Dict[str, Any], text: str) -> None:
+        t = text.lower().replace(",", "")
+        if any(w in t for w in ("no limit", "skip", "default", "optimize now")):
+            return
+        # Budget (LKR / under X / budget X, or bare number on constraints step)
+        m_bud = re.search(r"(?:budget|under|max budget|lkr|rs\.?)\s*[:=]?\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:lkr|rs\.?)", t)
+        if m_bud:
+            val = float(m_bud.group(1) or m_bud.group(2))
+            session["max_budget_lkr"] = val if val > 0 else None
+        elif re.fullmatch(r"\s*\d+(?:\.\d+)?\s*", t):
+            val = float(t.strip())
+            session["max_budget_lkr"] = val if val > 0 else None
+        # Travellers
+        m_trv = re.search(r"(\d+)\s*(?:traveller|traveler|people|person|pax|adult)", t)
+        if m_trv:
+            session["num_travellers"] = max(1, min(50, int(m_trv.group(1))))
+        # Max duration
+        m_dur = re.search(r"(?:max|under)?\s*(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)", t)
+        if m_dur:
+            session["max_duration_min"] = float(m_dur.group(1))
+        m_hr = re.search(r"(?:max|under)?\s*(\d+(?:\.\d+)?)\s*(?:hr|hrs|hour|hours)", t)
+        if m_hr:
+            session["max_duration_min"] = float(m_hr.group(1)) * 60.0
+        # Max transfers
+        m_trf = re.search(r"(?:max)?\s*(\d+)\s*(?:transfer|transfers|change)", t)
+        if m_trf:
+            session["max_transfers"] = int(m_trf.group(1))
+        # Travel date YYYY-MM-DD
+        m_dt = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", t)
+        if m_dt:
+            session["travel_date"] = m_dt.group(1)
+        # Safety preferences
+        if any(w in t for w in ("avoid high", "avoid risk", "avoid landslide", "avoid hazard", "susceptib")):
+            session["avoid_high_susceptibility"] = True
+            session["avoid_known_hazards"] = True
+
+    def _extract_inline_slots(self, session: Dict[str, Any], text: str) -> bool:
+        has_mode = self._mentions_mode(text)
+        if has_mode:
+            self._apply_mode_answer(session, text)
+        if self._mentions_preference(text):
+            self._apply_preference_answer(session, text)
+        self._apply_constraints_answer(session, text)
+        return has_mode
+
+
 route_chat_service = RouteChatbotService()
