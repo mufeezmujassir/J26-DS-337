@@ -141,6 +141,13 @@ confidence:
   max_assumption_slots: 6
   close_score_cap: 0.4
 
+# Top-k stability under deterministic weight perturbation (disabled by default).
+stability:
+  enabled: false
+  perturbations: 10
+  epsilon: 0.05
+  seed: 42
+
 filters:
   # Soft-penalty magnitudes (used by filters.py)
   high_crowd_level: 4

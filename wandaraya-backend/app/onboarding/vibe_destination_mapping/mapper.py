@@ -171,13 +171,36 @@ class VibeToDestinationMapper:
                 best_phrases=best_phrases,
             )
 
-            # 8. Compute confidence.
+            # 8. Compute confidence (and optional stability).
             LOGGER.info("Step 8/9: computing confidence")
+            stability_conf = None
+            if getattr(self.confidence_estimator, "stability_enabled", False):
+                stability_map = self.confidence_estimator.compute_item_stability(
+                    profile=normalised_profile,
+                    vibe_profile=vibe_profile,
+                    candidates=scored,
+                    scorer=self.scorer,
+                    top_k=len(primary),
+                )
+                if stability_map:
+                    primary = [
+                        item.model_copy(update={"stability": stability_map.get(item.area_id)})
+                        for item in primary
+                    ]
+                    reserve = [
+                        item.model_copy(update={"stability": stability_map.get(item.area_id)})
+                        for item in reserve
+                    ]
+                    pvals = [float(stability_map[item.area_id]) for item in primary if item.area_id in stability_map]
+                    if pvals:
+                        stability_conf = sum(pvals) / len(pvals)
+
             overall_confidence, confidence_explanation, confidence_breakdown = self.confidence_estimator.estimate(
                 profile=normalised_profile,
                 items=primary,
                 assumptions=assumptions,
                 close_scores=self.shortlist_builder.last_close_scores,
+                stability_conf=stability_conf,
             )
 
             # 9. Return shortlist.

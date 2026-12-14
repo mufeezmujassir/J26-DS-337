@@ -2115,3 +2115,257 @@ def test_scoring_weights_sum_to_one_in_all_modes():
     for k in non_sem:
         cfg2["scoring_weights"][k] = float(cfg2["scoring_weights"][k]) / s * remaining
     assert abs(sum(float(v) for v in cfg2["scoring_weights"].values()) - 1.0) < 1e-9
+
+
+# -------------------------
+# Step 6: stability confidence
+# -------------------------
+
+
+def test_stability_disabled_by_default_keeps_item_stability_none():
+    cfg = load_config()
+    assert (cfg.get("stability") or {}).get("enabled") is False
+    profile = PPEProfile(
+        trip_type="family", vibe="relaxed", budget_tier="mid", duration_days=5,
+        group_size=2, departure_point="Colombo",
+    )
+    result = VibeToDestinationMapper().map_to_destinations(profile)
+    assert all(item.stability is None for item in result.items)
+    assert "stability_conf" not in result.confidence_breakdown
+
+
+def test_stability_enabled_sets_item_stability_and_confidence_breakdown(tmp_path):
+    import yaml
+
+    cfg = load_config()
+    cfg = json.loads(json.dumps(cfg))
+    cfg["stability"]["enabled"] = True
+    cfg["stability"]["perturbations"] = 8
+    cfg["stability"]["epsilon"] = 0.05
+    cfg["stability"]["seed"] = 42
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    profile = PPEProfile(
+        trip_type="family", vibe="relaxed", budget_tier="mid", duration_days=5,
+        group_size=2, departure_point="Colombo",
+    )
+    result = VibeToDestinationMapper(config_path=str(cfg_path), repository=SeedProfileRepository()).map_to_destinations(profile)
+    assert result.items
+    assert all(item.stability is not None for item in result.items)
+    assert all(0.0 <= float(item.stability) <= 1.0 for item in result.items)
+    assert "stability_conf" in result.confidence_breakdown
+    assert 0.0 <= float(result.confidence_breakdown["stability_conf"]) <= 1.0
+    assert "stability=" in result.confidence_explanation.lower() or "stability" in result.confidence_explanation.lower()
+
+
+def test_stability_enabled_is_deterministic(tmp_path):
+    import yaml
+
+    cfg = load_config()
+    cfg = json.loads(json.dumps(cfg))
+    cfg["stability"]["enabled"] = True
+    cfg["stability"]["perturbations"] = 6
+    cfg["stability"]["epsilon"] = 0.05
+    cfg["stability"]["seed"] = 123
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    profile = PPEProfile(
+        trip_type="solo", vibe="cultural", budget_tier="budget", duration_days=5,
+        group_size=1, departure_point="Colombo",
+    )
+    mapper = VibeToDestinationMapper(config_path=str(cfg_path), repository=SeedProfileRepository())
+    a = mapper.map_to_destinations(profile)
+    b = mapper.map_to_destinations(profile)
+    assert [(i.area_id, i.stability) for i in a.items] == [(i.area_id, i.stability) for i in b.items]
+    assert a.confidence_breakdown["stability_conf"] == b.confidence_breakdown["stability_conf"]
+
+
+# -------------------------
+# Step 7: evaluation harness
+# -------------------------
+
+
+def test_evaluation_metrics_basic():
+    from app.onboarding.vibe_destination_mapping.evaluation import hit_at_k, ndcg_at_k, unacceptable_rate_at_k
+
+    pred = ["a", "b", "c", "d", "e"]
+    acceptable = ["c", "a"]
+    assert hit_at_k(pred, acceptable, 1) == 1.0
+    assert hit_at_k(pred, acceptable, 3) == 1.0
+    assert hit_at_k(["x", "y"], acceptable, 2) == 0.0
+    assert 0.0 <= ndcg_at_k(pred, acceptable, 5) <= 1.0
+    assert ndcg_at_k(pred, acceptable, 5) > 0.0
+    assert unacceptable_rate_at_k(pred, ["b"], 5) == 0.2
+    assert unacceptable_rate_at_k([], ["b"], 5) == 0.0
+
+
+def test_evaluation_harness_compare_runs_on_dev_scenarios():
+    from app.onboarding.vibe_destination_mapping.baselines import PopularityBaseline, RandomBaseline, RuleTableBaseline, TagOnlyBaseline
+    from app.onboarding.vibe_destination_mapping.evaluation import EvaluationHarness, SEED_DATA_WARNING
+
+    scenarios_path = BACKEND_ROOT / "app" / "onboarding" / "vibe_destination_mapping" / "data" / "dev_scenarios.json"
+    harness = EvaluationHarness.from_file(scenarios_path)
+    assert len(harness.scenarios) >= 1
+
+    repo = SeedProfileRepository()
+    systems = {
+        "mapper": VibeToDestinationMapper(repository=repo).map_to_destinations,
+        "rule_table": RuleTableBaseline(repository=repo).map_to_destinations,
+        "popularity": PopularityBaseline(repository=repo).map_to_destinations,
+        "random_seed42": RandomBaseline(repository=repo, seed=42).map_to_destinations,
+        "tag_only": TagOnlyBaseline(repository=repo).map_to_destinations,
+    }
+    report = harness.compare(systems)
+
+    assert report["warning"] == SEED_DATA_WARNING
+    assert "SEED DATA" in report["warning"]
+    assert report["n_scenarios"] == len(harness.scenarios)
+    assert len(report["systems"]) == 5
+    names = [s["summary"]["system"] for s in report["systems"]]
+    assert names == ["mapper", "rule_table", "popularity", "random_seed42", "tag_only"]
+    for sys in report["systems"]:
+        summary = sys["summary"]
+        assert 0.0 <= summary["hit@3"] <= 1.0
+        assert 0.0 <= summary["hit@5"] <= 1.0
+        assert 0.0 <= summary["ndcg@5"] <= 1.0
+        assert 0.0 <= summary["unacceptable_rate@5"] <= 1.0
+        assert summary["n_scenarios"] == len(harness.scenarios)
+        assert len(sys["per_scenario"]) == len(harness.scenarios)
+
+
+def test_evaluation_harness_is_deterministic_for_fixed_seed_baseline():
+    from app.onboarding.vibe_destination_mapping.baselines import RandomBaseline
+    from app.onboarding.vibe_destination_mapping.evaluation import EvaluationHarness
+
+    scenarios_path = BACKEND_ROOT / "app" / "onboarding" / "vibe_destination_mapping" / "data" / "dev_scenarios.json"
+    harness = EvaluationHarness.from_file(scenarios_path)
+    repo = SeedProfileRepository()
+    fn = RandomBaseline(repository=repo, seed=42).map_to_destinations
+    a = harness.evaluate_system("random", fn)
+    b = harness.evaluate_system("random", fn)
+
+    # Runtime is naturally variable; compare deterministic outputs.
+    a_summary = dict(a["summary"])
+    b_summary = dict(b["summary"])
+    a_summary.pop("avg_runtime_ms", None)
+    b_summary.pop("avg_runtime_ms", None)
+    assert a_summary == b_summary
+    a_rows = [{k: v for k, v in row.items() if k != "runtime_ms"} for row in a["per_scenario"]]
+    b_rows = [{k: v for k, v in row.items() if k != "runtime_ms"} for row in b["per_scenario"]]
+    assert a_rows == b_rows
+
+
+# -------------------------
+# Step 8: determinism / latency
+# -------------------------
+
+
+def test_mapper_is_deterministic_end_to_end_for_same_input():
+    profile = PPEProfile(
+        trip_type="friends",
+        vibe="mixed",
+        budget_per_person_per_day=60,
+        budget_currency="USD",
+        budget_tier="mid",
+        start_date="2026-01-10",
+        end_date="2026-01-11",
+        duration_days=2,
+        group_size=3,
+        departure_point="Colombo",
+        field_confidence={"trip_type": 0.8, "vibe": 0.8},
+    )
+    mapper = VibeToDestinationMapper(repository=SeedProfileRepository())
+    a = mapper.map_to_destinations(profile)
+    b = mapper.map_to_destinations(profile)
+
+    sig = lambda r: {
+        "primary": [(i.area_id, i.rank, i.score, i.selection_reason) for i in r.items],
+        "reserve": [(i.area_id, i.rank, i.score) for i in r.reserve],
+        "confidence": r.overall_confidence,
+        "confidence_breakdown": r.confidence_breakdown,
+        "assumptions": r.assumptions,
+        "notes": r.notes,
+        "scoring_mode": r.scoring_mode,
+    }
+    assert sig(a) == sig(b)
+
+
+# -------------------------
+# Property tests (seeded random, no hypothesis)
+# -------------------------
+
+
+def test_property_seeded_random_valid_profiles_200():
+    # Generator lives in scripts/profile_test_helpers.py (dev-only helper).
+    import sys
+    scripts_dir = str(BACKEND_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from profile_test_helpers import generate_profiles
+
+    from app.onboarding.vibe_destination_mapping.utils import target_shortlist_size
+
+    repo = SeedProfileRepository()
+    mapper = VibeToDestinationMapper(repository=repo)
+    config = load_config()
+    profiles = generate_profiles(n=200, seed=42)
+    assert len(profiles) == 200
+
+    known_ids = {d.area_id for d in repo.get_all()}
+
+    for idx, profile in enumerate(profiles):
+        result = mapper.map_to_destinations(profile)
+
+        primary_ids = [item.area_id for item in result.items]
+        reserve_ids = [item.area_id for item in result.reserve]
+        all_ids = primary_ids + reserve_ids
+
+        # no duplicates
+        assert len(all_ids) == len(set(all_ids)), f"duplicate ids at profile #{idx}: {all_ids}"
+
+        # primary and reserve disjoint
+        assert set(primary_ids).isdisjoint(set(reserve_ids)), f"overlap at profile #{idx}"
+
+        # excluded areas never appear in primary or reserve
+        excluded = set(profile.exclude_areas or [])
+        assert excluded.isdisjoint(set(all_ids)), f"excluded area appeared at profile #{idx}"
+
+        # all scores and confidence within [0,1]
+        assert 0.0 <= float(result.overall_confidence) <= 1.0
+        for item in list(result.items) + list(result.reserve):
+            assert 0.0 <= float(item.score) <= 1.0
+            assert 0.0 <= float(item.breakdown.total) <= 1.0
+            assert 0.0 <= float(item.evidence_score) <= 1.0
+            for comp_name in ["tag_match", "budget_fit", "season_fit", "stay_fit", "practical_fit"]:
+                comp = getattr(item.breakdown, comp_name)
+                assert 0.0 <= float(comp) <= 1.0
+            if item.breakdown.semantic_match is not None:
+                assert 0.0 <= float(item.breakdown.semantic_match) <= 1.0
+
+        # primary size follows shortlist-size rule (use normalized profile, same as mapper)
+        normalized_profile, _ = mapper.adapter.adapt(profile)
+        target = target_shortlist_size(normalized_profile.duration_days, config)
+        assert len(primary_ids) <= target
+        # if there are fewer than target, it should be because not enough candidates remained
+        if len(primary_ids) < target:
+            # All non-excluded known areas ended up either selected, reserved, or removed/restored logic means
+            # there simply weren't enough eligible candidates.
+            assert len(primary_ids) + len(reserve_ids) <= len(known_ids - excluded)
+
+        # must-include areas appear unless excluded, unknown, or notes say why
+        notes_text = "\n".join(result.notes + result.assumptions)
+        for must_id in (profile.must_include_areas or []):
+            if must_id in excluded:
+                assert must_id not in all_ids
+                assert must_id in notes_text
+                continue
+            if must_id not in known_ids:
+                assert must_id not in all_ids
+                assert must_id in notes_text
+                continue
+            # known and not excluded: should appear in primary or reserve (builder prefers primary),
+            # but if not present there must be an explanatory note.
+            if must_id not in all_ids:
+                assert must_id in notes_text, f"must-include {must_id} missing without note at profile #{idx}"
