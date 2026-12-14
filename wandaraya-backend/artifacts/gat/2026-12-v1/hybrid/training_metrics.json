@@ -1,0 +1,117 @@
+{
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "train_pairs": 964,
+  "validation_pairs": 84,
+  "test_pairs": 126,
+  "best_validation_loss": 0.6931307911872864,
+  "test_loss": null,
+  "test_evaluated": false,
+  "training_history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.692995548248291,
+      "validation_loss": 0.6931307911872864
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.6932201385498047,
+      "validation_loss": 0.6931341886520386
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.693224310874939,
+      "validation_loss": 0.6931489109992981
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.6930859684944153,
+      "validation_loss": 0.6931412816047668
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.6934419274330139,
+      "validation_loss": 0.6931506395339966
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.6930451989173889,
+      "validation_loss": 0.6931543946266174
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.6929545998573303,
+      "validation_loss": 0.6931645274162292
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.6929721236228943,
+      "validation_loss": 0.693176805973053
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.6931599378585815,
+      "validation_loss": 0.6931820511817932
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.6928581595420837,
+      "validation_loss": 0.6931877136230469
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.6925457119941711,
+      "validation_loss": 0.6931880116462708
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.6922956705093384,
+      "validation_loss": 0.6931999921798706
+    },
+    {
+      "epoch": 13,
+      "train_loss": 0.6922224164009094,
+      "validation_loss": 0.6932617425918579
+    },
+    {
+      "epoch": 14,
+      "train_loss": 0.6914328932762146,
+      "validation_loss": 0.6933740377426147
+    },
+    {
+      "epoch": 15,
+      "train_loss": 0.6918412446975708,
+      "validation_loss": 0.6935499906539917
+    },
+    {
+      "epoch": 16,
+      "train_loss": 0.6908360123634338,
+      "validation_loss": 0.693935751914978
+    },
+    {
+      "epoch": 17,
+      "train_loss": 0.6889633536338806,
+      "validation_loss": 0.6947286128997803
+    },
+    {
+      "epoch": 18,
+      "train_loss": 0.6869422197341919,
+      "validation_loss": 0.6963359117507935
+    },
+    {
+      "epoch": 19,
+      "train_loss": 0.6796716451644897,
+      "validation_loss": 0.6996735334396362
+    },
+    {
+      "epoch": 20,
+      "train_loss": 0.6803157329559326,
+      "validation_loss": 0.7068238258361816
+    },
+    {
+      "epoch": 21,
+      "train_loss": 0.6691897511482239,
+      "validation_loss": 0.7197076082229614
+    }
+  ],
+  "experiment_type": "transductive_pairwise_bpr"
+}

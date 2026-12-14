@@ -23,6 +23,14 @@ langgraph==0.3.24
 sentence-transformers==5.0.0
 transformers==4.54.1
 torch==2.8.0
+
+# Graph recommendation (PyTorch 2.8.0 + CUDA 12.8 Linux image).
+# PyG 2.7 Node2Vec needs torch-cluster for biased walks (p/q != 1).
+# Pin the matching wheel so pip cannot silently compile an incompatible build.
+--find-links https://data.pyg.org/whl/torch-2.8.0+cu128.html
+torch-geometric==2.7.0
+torch-cluster==1.6.3+pt28cu128
+
 googlemaps==4.10.0
 beautifulsoup4==4.13.4
 lxml==6.0.0

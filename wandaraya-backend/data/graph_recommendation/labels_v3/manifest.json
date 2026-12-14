@@ -1,0 +1,22 @@
+{
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "pool_sha256": "1a2bbd41c2a71c29c129df5315204c16270319c50410de348e02b529fd92dfba",
+  "reviewer_R1_sha256": "7c003d2234ad535c1a53ffd7bc9176808b7b86dc8f928da5215bf72994ea444c",
+  "reviewer_R2_sha256": "f975b81aae8a3ce9d7593767027c4722a741e1e4ca23822e254edb4f05b66def",
+  "adjudication_sha256": "90a35c56f2a953250abedf51b7997377bcaf134125bd736156b977fa9b5980c1",
+  "attestation_sha256": "ec810476b4ad99b973a336e4b00a9dee361ca2de30ccecc20fee26fac0634c33",
+  "judgments": 268,
+  "unjudged": 3,
+  "adjudicated": 124,
+  "training_pairs": 1174,
+  "pair_counts_by_split": {
+    "test": 126,
+    "train": 964,
+    "validation": 84
+  },
+  "query_counts_by_split": {
+    "test": 1,
+    "train": 8,
+    "validation": 2
+  }
+}

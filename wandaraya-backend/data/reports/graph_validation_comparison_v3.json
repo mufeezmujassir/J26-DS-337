@@ -1,0 +1,2123 @@
+{
+  "bootstrap": {
+    "iterations": 2000,
+    "method": "percentile_95",
+    "seed": 20261213,
+    "unit": "query"
+  },
+  "final_judgments_sha256": "05558ed87989d51bb7304035594dae160c29d5a160a7f5172f94b8810bebf805",
+  "fusion_graph_model": "independent_gat",
+  "fusion_policy": "equal_weight_per_query_minmax_v1",
+  "gain": "2^relevance-1",
+  "generated_at_utc": "2026-12-13T09:33:13.452253+00:00",
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "hybrid_gat_model_sha256": "8c23e5d98ffa55591bf0aa82b79f2a0da63b4be971c4116cecac071e2b5f7d0f",
+  "independent_gat_model_sha256": "18570f7bce9ba988fa8f694e5601e29e3d9077cf9b7eb2cc529102bd727ac773",
+  "label_manifest_sha256": "ac97c48a335d53d60bfc6bcf1b8cca977fe130c57a1c83f7fe5f2e09f5e8e46e",
+  "models": {
+    "hybrid_gat": {
+      "aggregate": {
+        "candidate_count": 47,
+        "judged_candidate_count": 46,
+        "micro_pairwise_accuracy": 0.4642857142857143,
+        "missing_judgment_count": 1,
+        "mrr": 0.16666666666666666,
+        "ndcg_at_5": 0.1452836851953278,
+        "pair_count": 84,
+        "pairwise_accuracy": 0.4636363636363636,
+        "precision_at_5": 0.1,
+        "query_count": 2
+      },
+      "bootstrap_95_ci": {
+        "mrr": {
+          "lower_95": 0.08333333333333333,
+          "upper_95": 0.25
+        },
+        "ndcg_at_5": {
+          "lower_95": 0.1375554841440053,
+          "upper_95": 0.15301188624665032
+        },
+        "pairwise_accuracy": {
+          "lower_95": 0.45,
+          "upper_95": 0.4772727272727273
+        },
+        "precision_at_5": {
+          "lower_95": 0.0,
+          "upper_95": 0.2
+        }
+      },
+      "per_query": {
+        "q007": {
+          "candidate_count": 25,
+          "judged_candidate_count": 24,
+          "missing_judgment_attraction_ids": [
+            "attraction:846"
+          ],
+          "missing_judgment_count": 1,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_5": 0.15301188624665032,
+          "pair_count": 44,
+          "pairwise_accuracy": 0.4772727272727273,
+          "precision_at_5": 0.0,
+          "preference_node_ids": [
+            "activity:8"
+          ],
+          "query": "I want an exciting outdoor adventure with white-water rafting on a river.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:295",
+              "rank": 1,
+              "relevance_0_to_3": 0,
+              "score": 0.005864657461643219
+            },
+            {
+              "attraction_id": "attraction:507",
+              "rank": 2,
+              "relevance_0_to_3": 1,
+              "score": 0.005827389657497406
+            },
+            {
+              "attraction_id": "attraction:481",
+              "rank": 3,
+              "relevance_0_to_3": 1,
+              "score": 0.0058273375034332275
+            },
+            {
+              "attraction_id": "attraction:199",
+              "rank": 4,
+              "relevance_0_to_3": 1,
+              "score": 0.005800321698188782
+            },
+            {
+              "attraction_id": "attraction:845",
+              "rank": 5,
+              "relevance_0_to_3": 1,
+              "score": 0.005790114402770996
+            },
+            {
+              "attraction_id": "attraction:870",
+              "rank": 6,
+              "relevance_0_to_3": 1,
+              "score": 0.005749780684709549
+            },
+            {
+              "attraction_id": "attraction:321",
+              "rank": 7,
+              "relevance_0_to_3": 0,
+              "score": 0.005731597542762756
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 8,
+              "relevance_0_to_3": 0,
+              "score": 0.0057242922484874725
+            },
+            {
+              "attraction_id": "attraction:332",
+              "rank": 9,
+              "relevance_0_to_3": 1,
+              "score": 0.005724210292100906
+            },
+            {
+              "attraction_id": "attraction:336",
+              "rank": 10,
+              "relevance_0_to_3": 1,
+              "score": 0.005702029913663864
+            },
+            {
+              "attraction_id": "attraction:578",
+              "rank": 11,
+              "relevance_0_to_3": 0,
+              "score": 0.005675949156284332
+            },
+            {
+              "attraction_id": "attraction:574",
+              "rank": 12,
+              "relevance_0_to_3": 3,
+              "score": 0.005672167986631393
+            },
+            {
+              "attraction_id": "attraction:622",
+              "rank": 13,
+              "relevance_0_to_3": 1,
+              "score": 0.005666006356477737
+            },
+            {
+              "attraction_id": "attraction:1043",
+              "rank": 14,
+              "relevance_0_to_3": 3,
+              "score": 0.005613971501588821
+            },
+            {
+              "attraction_id": "attraction:1019",
+              "rank": 15,
+              "relevance_0_to_3": 1,
+              "score": 0.005587100982666016
+            },
+            {
+              "attraction_id": "attraction:329",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.00528566911816597
+            },
+            {
+              "attraction_id": "attraction:519",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.005234632641077042
+            },
+            {
+              "attraction_id": "attraction:533",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.005214732140302658
+            },
+            {
+              "attraction_id": "attraction:451",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.005199737846851349
+            },
+            {
+              "attraction_id": "attraction:249",
+              "rank": 20,
+              "relevance_0_to_3": 1,
+              "score": 0.005165658891201019
+            },
+            {
+              "attraction_id": "attraction:1049",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.005158737301826477
+            },
+            {
+              "attraction_id": "attraction:808",
+              "rank": 22,
+              "relevance_0_to_3": 1,
+              "score": 0.005133692175149918
+            },
+            {
+              "attraction_id": "attraction:331",
+              "rank": 23,
+              "relevance_0_to_3": 0,
+              "score": 0.005031805485486984
+            },
+            {
+              "attraction_id": "attraction:679",
+              "rank": 24,
+              "relevance_0_to_3": 0,
+              "score": 0.005030620843172073
+            }
+          ],
+          "relevant_candidate_count": 2
+        },
+        "q011": {
+          "candidate_count": 22,
+          "judged_candidate_count": 22,
+          "missing_judgment_attraction_ids": [],
+          "missing_judgment_count": 0,
+          "mrr": 0.25,
+          "ndcg_at_5": 0.1375554841440053,
+          "pair_count": 40,
+          "pairwise_accuracy": 0.45,
+          "precision_at_5": 0.2,
+          "preference_node_ids": [
+            "activity:12"
+          ],
+          "query": "I want an Ayurvedic wellness retreat.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:617",
+              "rank": 1,
+              "relevance_0_to_3": 0,
+              "score": 0.005630955100059509
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 2,
+              "relevance_0_to_3": 0,
+              "score": 0.005617603659629822
+            },
+            {
+              "attraction_id": "attraction:428",
+              "rank": 3,
+              "relevance_0_to_3": 0,
+              "score": 0.005557447671890259
+            },
+            {
+              "attraction_id": "attraction:38",
+              "rank": 4,
+              "relevance_0_to_3": 2,
+              "score": 0.005550093948841095
+            },
+            {
+              "attraction_id": "attraction:677",
+              "rank": 5,
+              "relevance_0_to_3": 0,
+              "score": 0.005533572286367416
+            },
+            {
+              "attraction_id": "attraction:684",
+              "rank": 6,
+              "relevance_0_to_3": 0,
+              "score": 0.005507808178663254
+            },
+            {
+              "attraction_id": "attraction:657",
+              "rank": 7,
+              "relevance_0_to_3": 0,
+              "score": 0.005507439374923706
+            },
+            {
+              "attraction_id": "attraction:971",
+              "rank": 8,
+              "relevance_0_to_3": 0,
+              "score": 0.005500245839357376
+            },
+            {
+              "attraction_id": "attraction:595",
+              "rank": 9,
+              "relevance_0_to_3": 1,
+              "score": 0.005480878055095673
+            },
+            {
+              "attraction_id": "attraction:687",
+              "rank": 10,
+              "relevance_0_to_3": 0,
+              "score": 0.005459830164909363
+            },
+            {
+              "attraction_id": "attraction:226",
+              "rank": 11,
+              "relevance_0_to_3": 0,
+              "score": 0.005448676645755768
+            },
+            {
+              "attraction_id": "attraction:220",
+              "rank": 12,
+              "relevance_0_to_3": 0,
+              "score": 0.005442872643470764
+            },
+            {
+              "attraction_id": "attraction:1017",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.0053781308233737946
+            },
+            {
+              "attraction_id": "attraction:418",
+              "rank": 14,
+              "relevance_0_to_3": 0,
+              "score": 0.005251802504062653
+            },
+            {
+              "attraction_id": "attraction:340",
+              "rank": 15,
+              "relevance_0_to_3": 0,
+              "score": 0.005244441330432892
+            },
+            {
+              "attraction_id": "attraction:452",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.0051920488476753235
+            },
+            {
+              "attraction_id": "attraction:353",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.005130864679813385
+            },
+            {
+              "attraction_id": "attraction:371",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.005120489746332169
+            },
+            {
+              "attraction_id": "attraction:23",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.005105648189783096
+            },
+            {
+              "attraction_id": "attraction:747",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.0049881525337696075
+            },
+            {
+              "attraction_id": "attraction:28",
+              "rank": 21,
+              "relevance_0_to_3": 3,
+              "score": 0.004982993006706238
+            },
+            {
+              "attraction_id": "attraction:89",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": 0.004876254126429558
+            }
+          ],
+          "relevant_candidate_count": 2
+        }
+      }
+    },
+    "independent_gat": {
+      "aggregate": {
+        "candidate_count": 47,
+        "judged_candidate_count": 46,
+        "micro_pairwise_accuracy": 0.7380952380952381,
+        "missing_judgment_count": 1,
+        "mrr": 0.5714285714285714,
+        "ndcg_at_5": 0.4627771656172784,
+        "pair_count": 84,
+        "pairwise_accuracy": 0.7261363636363636,
+        "precision_at_5": 0.2,
+        "query_count": 2
+      },
+      "bootstrap_95_ci": {
+        "mrr": {
+          "lower_95": 0.14285714285714285,
+          "upper_95": 1.0
+        },
+        "ndcg_at_5": {
+          "lower_95": 0.06717171396683416,
+          "upper_95": 0.8583826172677226
+        },
+        "pairwise_accuracy": {
+          "lower_95": 0.475,
+          "upper_95": 0.9772727272727273
+        },
+        "precision_at_5": {
+          "lower_95": 0.0,
+          "upper_95": 0.4
+        }
+      },
+      "per_query": {
+        "q007": {
+          "candidate_count": 25,
+          "judged_candidate_count": 24,
+          "missing_judgment_attraction_ids": [
+            "attraction:846"
+          ],
+          "missing_judgment_count": 1,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.8583826172677226,
+          "pair_count": 44,
+          "pairwise_accuracy": 0.9772727272727273,
+          "precision_at_5": 0.4,
+          "preference_node_ids": [
+            "activity:8"
+          ],
+          "query": "I want an exciting outdoor adventure with white-water rafting on a river.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:574",
+              "rank": 1,
+              "relevance_0_to_3": 3,
+              "score": 0.015319474041461945
+            },
+            {
+              "attraction_id": "attraction:295",
+              "rank": 2,
+              "relevance_0_to_3": 0,
+              "score": 0.015314748510718346
+            },
+            {
+              "attraction_id": "attraction:1043",
+              "rank": 3,
+              "relevance_0_to_3": 3,
+              "score": 0.015309767797589302
+            },
+            {
+              "attraction_id": "attraction:1019",
+              "rank": 4,
+              "relevance_0_to_3": 1,
+              "score": 0.015303121879696846
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 5,
+              "relevance_0_to_3": 0,
+              "score": 0.015299571678042412
+            },
+            {
+              "attraction_id": "attraction:578",
+              "rank": 6,
+              "relevance_0_to_3": 0,
+              "score": 0.015298116952180862
+            },
+            {
+              "attraction_id": "attraction:199",
+              "rank": 7,
+              "relevance_0_to_3": 1,
+              "score": 0.015296880155801773
+            },
+            {
+              "attraction_id": "attraction:845",
+              "rank": 8,
+              "relevance_0_to_3": 1,
+              "score": 0.015285538509488106
+            },
+            {
+              "attraction_id": "attraction:870",
+              "rank": 9,
+              "relevance_0_to_3": 1,
+              "score": 0.015278147533535957
+            },
+            {
+              "attraction_id": "attraction:249",
+              "rank": 10,
+              "relevance_0_to_3": 1,
+              "score": 0.015277950093150139
+            },
+            {
+              "attraction_id": "attraction:481",
+              "rank": 11,
+              "relevance_0_to_3": 1,
+              "score": 0.01526150293648243
+            },
+            {
+              "attraction_id": "attraction:507",
+              "rank": 12,
+              "relevance_0_to_3": 1,
+              "score": 0.015260742977261543
+            },
+            {
+              "attraction_id": "attraction:329",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.015258332714438438
+            },
+            {
+              "attraction_id": "attraction:332",
+              "rank": 14,
+              "relevance_0_to_3": 1,
+              "score": 0.015256345272064209
+            },
+            {
+              "attraction_id": "attraction:622",
+              "rank": 15,
+              "relevance_0_to_3": 1,
+              "score": 0.015256093814969063
+            },
+            {
+              "attraction_id": "attraction:321",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.015253456309437752
+            },
+            {
+              "attraction_id": "attraction:336",
+              "rank": 17,
+              "relevance_0_to_3": 1,
+              "score": 0.015242166817188263
+            },
+            {
+              "attraction_id": "attraction:808",
+              "rank": 18,
+              "relevance_0_to_3": 1,
+              "score": 0.014925854280591011
+            },
+            {
+              "attraction_id": "attraction:679",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.014882227405905724
+            },
+            {
+              "attraction_id": "attraction:1049",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.014857389032840729
+            },
+            {
+              "attraction_id": "attraction:519",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.014846116304397583
+            },
+            {
+              "attraction_id": "attraction:533",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": 0.014841191470623016
+            },
+            {
+              "attraction_id": "attraction:451",
+              "rank": 23,
+              "relevance_0_to_3": 0,
+              "score": 0.014833049848675728
+            },
+            {
+              "attraction_id": "attraction:331",
+              "rank": 24,
+              "relevance_0_to_3": 0,
+              "score": 0.014832604676485062
+            }
+          ],
+          "relevant_candidate_count": 2
+        },
+        "q011": {
+          "candidate_count": 22,
+          "judged_candidate_count": 22,
+          "missing_judgment_attraction_ids": [],
+          "missing_judgment_count": 0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_5": 0.06717171396683416,
+          "pair_count": 40,
+          "pairwise_accuracy": 0.475,
+          "precision_at_5": 0.0,
+          "preference_node_ids": [
+            "activity:12"
+          ],
+          "query": "I want an Ayurvedic wellness retreat.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:971",
+              "rank": 1,
+              "relevance_0_to_3": 0,
+              "score": 0.016239261254668236
+            },
+            {
+              "attraction_id": "attraction:595",
+              "rank": 2,
+              "relevance_0_to_3": 1,
+              "score": 0.01622854173183441
+            },
+            {
+              "attraction_id": "attraction:677",
+              "rank": 3,
+              "relevance_0_to_3": 0,
+              "score": 0.01622822880744934
+            },
+            {
+              "attraction_id": "attraction:657",
+              "rank": 4,
+              "relevance_0_to_3": 0,
+              "score": 0.016224371269345284
+            },
+            {
+              "attraction_id": "attraction:684",
+              "rank": 5,
+              "relevance_0_to_3": 0,
+              "score": 0.016217710450291634
+            },
+            {
+              "attraction_id": "attraction:1017",
+              "rank": 6,
+              "relevance_0_to_3": 0,
+              "score": 0.016216222196817398
+            },
+            {
+              "attraction_id": "attraction:38",
+              "rank": 7,
+              "relevance_0_to_3": 2,
+              "score": 0.016211453825235367
+            },
+            {
+              "attraction_id": "attraction:687",
+              "rank": 8,
+              "relevance_0_to_3": 0,
+              "score": 0.016211433336138725
+            },
+            {
+              "attraction_id": "attraction:226",
+              "rank": 9,
+              "relevance_0_to_3": 0,
+              "score": 0.016178974881768227
+            },
+            {
+              "attraction_id": "attraction:220",
+              "rank": 10,
+              "relevance_0_to_3": 0,
+              "score": 0.016178017482161522
+            },
+            {
+              "attraction_id": "attraction:617",
+              "rank": 11,
+              "relevance_0_to_3": 0,
+              "score": 0.015362348407506943
+            },
+            {
+              "attraction_id": "attraction:340",
+              "rank": 12,
+              "relevance_0_to_3": 0,
+              "score": 0.015352537855505943
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.015341291204094887
+            },
+            {
+              "attraction_id": "attraction:418",
+              "rank": 14,
+              "relevance_0_to_3": 0,
+              "score": 0.015337830409407616
+            },
+            {
+              "attraction_id": "attraction:428",
+              "rank": 15,
+              "relevance_0_to_3": 0,
+              "score": 0.015304479748010635
+            },
+            {
+              "attraction_id": "attraction:371",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.015301361680030823
+            },
+            {
+              "attraction_id": "attraction:28",
+              "rank": 17,
+              "relevance_0_to_3": 3,
+              "score": 0.015031090006232262
+            },
+            {
+              "attraction_id": "attraction:23",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.014919202774763107
+            },
+            {
+              "attraction_id": "attraction:353",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.014882540330290794
+            },
+            {
+              "attraction_id": "attraction:747",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.01487872563302517
+            },
+            {
+              "attraction_id": "attraction:89",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.014851819723844528
+            },
+            {
+              "attraction_id": "attraction:452",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": 0.014849206432700157
+            }
+          ],
+          "relevant_candidate_count": 2
+        }
+      }
+    },
+    "node2vec": {
+      "aggregate": {
+        "candidate_count": 47,
+        "judged_candidate_count": 46,
+        "micro_pairwise_accuracy": 0.5357142857142857,
+        "missing_judgment_count": 1,
+        "mrr": 0.5416666666666666,
+        "ndcg_at_5": 0.22101319965984828,
+        "pair_count": 84,
+        "pairwise_accuracy": 0.5386363636363636,
+        "precision_at_5": 0.1,
+        "query_count": 2
+      },
+      "bootstrap_95_ci": {
+        "mrr": {
+          "lower_95": 0.08333333333333333,
+          "upper_95": 1.0
+        },
+        "ndcg_at_5": {
+          "lower_95": 0.1226324560798976,
+          "upper_95": 0.31939394323979897
+        },
+        "pairwise_accuracy": {
+          "lower_95": 0.4772727272727273,
+          "upper_95": 0.6
+        },
+        "precision_at_5": {
+          "lower_95": 0.0,
+          "upper_95": 0.2
+        }
+      },
+      "per_query": {
+        "q007": {
+          "candidate_count": 25,
+          "judged_candidate_count": 24,
+          "missing_judgment_attraction_ids": [
+            "attraction:846"
+          ],
+          "missing_judgment_count": 1,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_5": 0.1226324560798976,
+          "pair_count": 44,
+          "pairwise_accuracy": 0.4772727272727273,
+          "precision_at_5": 0.0,
+          "preference_node_ids": [
+            "activity:8"
+          ],
+          "query": "I want an exciting outdoor adventure with white-water rafting on a river.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:295",
+              "rank": 1,
+              "relevance_0_to_3": 0,
+              "score": 0.29837173924857086
+            },
+            {
+              "attraction_id": "attraction:622",
+              "rank": 2,
+              "relevance_0_to_3": 1,
+              "score": 0.2967454115940822
+            },
+            {
+              "attraction_id": "attraction:336",
+              "rank": 3,
+              "relevance_0_to_3": 1,
+              "score": 0.2956595359868008
+            },
+            {
+              "attraction_id": "attraction:199",
+              "rank": 4,
+              "relevance_0_to_3": 1,
+              "score": 0.2952255411955592
+            },
+            {
+              "attraction_id": "attraction:578",
+              "rank": 5,
+              "relevance_0_to_3": 0,
+              "score": 0.2803308060805286
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 6,
+              "relevance_0_to_3": 0,
+              "score": 0.27406225259138645
+            },
+            {
+              "attraction_id": "attraction:321",
+              "rank": 7,
+              "relevance_0_to_3": 0,
+              "score": 0.2717023775537073
+            },
+            {
+              "attraction_id": "attraction:507",
+              "rank": 8,
+              "relevance_0_to_3": 1,
+              "score": 0.26654594765042927
+            },
+            {
+              "attraction_id": "attraction:332",
+              "rank": 9,
+              "relevance_0_to_3": 1,
+              "score": 0.2638330808429198
+            },
+            {
+              "attraction_id": "attraction:481",
+              "rank": 10,
+              "relevance_0_to_3": 1,
+              "score": 0.2558694357831182
+            },
+            {
+              "attraction_id": "attraction:870",
+              "rank": 11,
+              "relevance_0_to_3": 1,
+              "score": 0.22482167061469915
+            },
+            {
+              "attraction_id": "attraction:1043",
+              "rank": 12,
+              "relevance_0_to_3": 3,
+              "score": 0.21933012702888302
+            },
+            {
+              "attraction_id": "attraction:1019",
+              "rank": 13,
+              "relevance_0_to_3": 1,
+              "score": 0.20285367867812865
+            },
+            {
+              "attraction_id": "attraction:574",
+              "rank": 14,
+              "relevance_0_to_3": 3,
+              "score": 0.1809501481676509
+            },
+            {
+              "attraction_id": "attraction:845",
+              "rank": 15,
+              "relevance_0_to_3": 1,
+              "score": 0.1794997426599371
+            },
+            {
+              "attraction_id": "attraction:329",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.077491576996078
+            },
+            {
+              "attraction_id": "attraction:679",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.06777517127167347
+            },
+            {
+              "attraction_id": "attraction:451",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.0369580441270715
+            },
+            {
+              "attraction_id": "attraction:1049",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.009533728488228022
+            },
+            {
+              "attraction_id": "attraction:331",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.007435245233985144
+            },
+            {
+              "attraction_id": "attraction:519",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": -0.011357660876389515
+            },
+            {
+              "attraction_id": "attraction:533",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": -0.014016983091946572
+            },
+            {
+              "attraction_id": "attraction:249",
+              "rank": 23,
+              "relevance_0_to_3": 1,
+              "score": -0.04081773681767326
+            },
+            {
+              "attraction_id": "attraction:808",
+              "rank": 24,
+              "relevance_0_to_3": 1,
+              "score": -0.08951684633414453
+            }
+          ],
+          "relevant_candidate_count": 2
+        },
+        "q011": {
+          "candidate_count": 22,
+          "judged_candidate_count": 22,
+          "missing_judgment_attraction_ids": [],
+          "missing_judgment_count": 0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.31939394323979897,
+          "pair_count": 40,
+          "pairwise_accuracy": 0.6,
+          "precision_at_5": 0.2,
+          "preference_node_ids": [
+            "activity:12"
+          ],
+          "query": "I want an Ayurvedic wellness retreat.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:38",
+              "rank": 1,
+              "relevance_0_to_3": 2,
+              "score": 0.4799944086950818
+            },
+            {
+              "attraction_id": "attraction:687",
+              "rank": 2,
+              "relevance_0_to_3": 0,
+              "score": 0.3781599899324867
+            },
+            {
+              "attraction_id": "attraction:971",
+              "rank": 3,
+              "relevance_0_to_3": 0,
+              "score": 0.3438914275632229
+            },
+            {
+              "attraction_id": "attraction:657",
+              "rank": 4,
+              "relevance_0_to_3": 0,
+              "score": 0.27940711570883026
+            },
+            {
+              "attraction_id": "attraction:747",
+              "rank": 5,
+              "relevance_0_to_3": 0,
+              "score": 0.2687346852801875
+            },
+            {
+              "attraction_id": "attraction:226",
+              "rank": 6,
+              "relevance_0_to_3": 0,
+              "score": 0.2624860356873717
+            },
+            {
+              "attraction_id": "attraction:684",
+              "rank": 7,
+              "relevance_0_to_3": 0,
+              "score": 0.25348779767851826
+            },
+            {
+              "attraction_id": "attraction:595",
+              "rank": 8,
+              "relevance_0_to_3": 1,
+              "score": 0.24733868300117579
+            },
+            {
+              "attraction_id": "attraction:220",
+              "rank": 9,
+              "relevance_0_to_3": 0,
+              "score": 0.2425361085515515
+            },
+            {
+              "attraction_id": "attraction:677",
+              "rank": 10,
+              "relevance_0_to_3": 0,
+              "score": 0.23961543855288514
+            },
+            {
+              "attraction_id": "attraction:1017",
+              "rank": 11,
+              "relevance_0_to_3": 0,
+              "score": 0.23796565661117836
+            },
+            {
+              "attraction_id": "attraction:371",
+              "rank": 12,
+              "relevance_0_to_3": 0,
+              "score": 0.06632028935729928
+            },
+            {
+              "attraction_id": "attraction:617",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.04891408366083914
+            },
+            {
+              "attraction_id": "attraction:353",
+              "rank": 14,
+              "relevance_0_to_3": 0,
+              "score": 0.04270746620009968
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 15,
+              "relevance_0_to_3": 0,
+              "score": 0.03697512933494454
+            },
+            {
+              "attraction_id": "attraction:89",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.03388763785507577
+            },
+            {
+              "attraction_id": "attraction:418",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.013577431429379574
+            },
+            {
+              "attraction_id": "attraction:28",
+              "rank": 18,
+              "relevance_0_to_3": 3,
+              "score": -0.005808645597860694
+            },
+            {
+              "attraction_id": "attraction:23",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": -0.008930290237035239
+            },
+            {
+              "attraction_id": "attraction:452",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": -0.04235027601844339
+            },
+            {
+              "attraction_id": "attraction:340",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": -0.08003661932072237
+            },
+            {
+              "attraction_id": "attraction:428",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": -0.09526535870420835
+            }
+          ],
+          "relevant_candidate_count": 2
+        }
+      }
+    },
+    "semantic": {
+      "aggregate": {
+        "candidate_count": 47,
+        "judged_candidate_count": 46,
+        "micro_pairwise_accuracy": 0.8928571428571429,
+        "missing_judgment_count": 1,
+        "mrr": 0.75,
+        "ndcg_at_5": 0.6539898948235511,
+        "pair_count": 84,
+        "pairwise_accuracy": 0.8875,
+        "precision_at_5": 0.30000000000000004,
+        "query_count": 2
+      },
+      "bootstrap_95_ci": {
+        "mrr": {
+          "lower_95": 0.5,
+          "upper_95": 1.0
+        },
+        "ndcg_at_5": {
+          "lower_95": 0.3079797896471021,
+          "upper_95": 1.0
+        },
+        "pairwise_accuracy": {
+          "lower_95": 0.775,
+          "upper_95": 1.0
+        },
+        "precision_at_5": {
+          "lower_95": 0.2,
+          "upper_95": 0.4
+        }
+      },
+      "per_query": {
+        "q007": {
+          "candidate_count": 25,
+          "judged_candidate_count": 24,
+          "missing_judgment_attraction_ids": [
+            "attraction:846"
+          ],
+          "missing_judgment_count": 1,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "pair_count": 44,
+          "pairwise_accuracy": 1.0,
+          "precision_at_5": 0.4,
+          "preference_node_ids": [
+            "activity:8"
+          ],
+          "query": "I want an exciting outdoor adventure with white-water rafting on a river.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:1043",
+              "rank": 1,
+              "relevance_0_to_3": 3,
+              "score": 0.6567938486142462
+            },
+            {
+              "attraction_id": "attraction:574",
+              "rank": 2,
+              "relevance_0_to_3": 3,
+              "score": 0.6323371141301282
+            },
+            {
+              "attraction_id": "attraction:870",
+              "rank": 3,
+              "relevance_0_to_3": 1,
+              "score": 0.5571954748353327
+            },
+            {
+              "attraction_id": "attraction:249",
+              "rank": 4,
+              "relevance_0_to_3": 1,
+              "score": 0.5439606032452772
+            },
+            {
+              "attraction_id": "attraction:845",
+              "rank": 5,
+              "relevance_0_to_3": 1,
+              "score": 0.5060867092150421
+            },
+            {
+              "attraction_id": "attraction:808",
+              "rank": 6,
+              "relevance_0_to_3": 1,
+              "score": 0.5037472425138362
+            },
+            {
+              "attraction_id": "attraction:1019",
+              "rank": 7,
+              "relevance_0_to_3": 1,
+              "score": 0.5027461421629107
+            },
+            {
+              "attraction_id": "attraction:1049",
+              "rank": 8,
+              "relevance_0_to_3": 0,
+              "score": 0.4991390873221112
+            },
+            {
+              "attraction_id": "attraction:331",
+              "rank": 9,
+              "relevance_0_to_3": 0,
+              "score": 0.4988840864238119
+            },
+            {
+              "attraction_id": "attraction:336",
+              "rank": 10,
+              "relevance_0_to_3": 1,
+              "score": 0.4635034664775342
+            },
+            {
+              "attraction_id": "attraction:622",
+              "rank": 11,
+              "relevance_0_to_3": 1,
+              "score": 0.45876828760308325
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 12,
+              "relevance_0_to_3": 0,
+              "score": 0.4517356415026838
+            },
+            {
+              "attraction_id": "attraction:679",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.44752737740668425
+            },
+            {
+              "attraction_id": "attraction:507",
+              "rank": 14,
+              "relevance_0_to_3": 1,
+              "score": 0.43532837047125267
+            },
+            {
+              "attraction_id": "attraction:295",
+              "rank": 15,
+              "relevance_0_to_3": 0,
+              "score": 0.43431230056146497
+            },
+            {
+              "attraction_id": "attraction:481",
+              "rank": 16,
+              "relevance_0_to_3": 1,
+              "score": 0.43216838823143844
+            },
+            {
+              "attraction_id": "attraction:321",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.4144465783638049
+            },
+            {
+              "attraction_id": "attraction:451",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.4065284262870186
+            },
+            {
+              "attraction_id": "attraction:578",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.40075241653912386
+            },
+            {
+              "attraction_id": "attraction:329",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.40064093559182434
+            },
+            {
+              "attraction_id": "attraction:533",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.38786535667542155
+            },
+            {
+              "attraction_id": "attraction:332",
+              "rank": 22,
+              "relevance_0_to_3": 1,
+              "score": 0.38531075698678535
+            },
+            {
+              "attraction_id": "attraction:199",
+              "rank": 23,
+              "relevance_0_to_3": 1,
+              "score": 0.3647369873768868
+            },
+            {
+              "attraction_id": "attraction:519",
+              "rank": 24,
+              "relevance_0_to_3": 0,
+              "score": 0.36370996308145476
+            }
+          ],
+          "relevant_candidate_count": 2
+        },
+        "q011": {
+          "candidate_count": 22,
+          "judged_candidate_count": 22,
+          "missing_judgment_attraction_ids": [],
+          "missing_judgment_count": 0,
+          "mrr": 0.5,
+          "ndcg_at_5": 0.3079797896471021,
+          "pair_count": 40,
+          "pairwise_accuracy": 0.775,
+          "precision_at_5": 0.2,
+          "preference_node_ids": [
+            "activity:12"
+          ],
+          "query": "I want an Ayurvedic wellness retreat.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:595",
+              "rank": 1,
+              "relevance_0_to_3": 1,
+              "score": 0.5932254650032609
+            },
+            {
+              "attraction_id": "attraction:38",
+              "rank": 2,
+              "relevance_0_to_3": 2,
+              "score": 0.5791303350106813
+            },
+            {
+              "attraction_id": "attraction:687",
+              "rank": 3,
+              "relevance_0_to_3": 0,
+              "score": 0.57280016524411
+            },
+            {
+              "attraction_id": "attraction:1017",
+              "rank": 4,
+              "relevance_0_to_3": 0,
+              "score": 0.5452737107096656
+            },
+            {
+              "attraction_id": "attraction:418",
+              "rank": 5,
+              "relevance_0_to_3": 0,
+              "score": 0.5427502183265425
+            },
+            {
+              "attraction_id": "attraction:371",
+              "rank": 6,
+              "relevance_0_to_3": 0,
+              "score": 0.5410410468590905
+            },
+            {
+              "attraction_id": "attraction:353",
+              "rank": 7,
+              "relevance_0_to_3": 0,
+              "score": 0.5380015183506464
+            },
+            {
+              "attraction_id": "attraction:340",
+              "rank": 8,
+              "relevance_0_to_3": 0,
+              "score": 0.5379383089226031
+            },
+            {
+              "attraction_id": "attraction:617",
+              "rank": 9,
+              "relevance_0_to_3": 0,
+              "score": 0.5369371804051141
+            },
+            {
+              "attraction_id": "attraction:28",
+              "rank": 10,
+              "relevance_0_to_3": 3,
+              "score": 0.5331723330067097
+            },
+            {
+              "attraction_id": "attraction:677",
+              "rank": 11,
+              "relevance_0_to_3": 0,
+              "score": 0.5253816194679239
+            },
+            {
+              "attraction_id": "attraction:971",
+              "rank": 12,
+              "relevance_0_to_3": 0,
+              "score": 0.5197125752197647
+            },
+            {
+              "attraction_id": "attraction:684",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.5121496193938698
+            },
+            {
+              "attraction_id": "attraction:657",
+              "rank": 14,
+              "relevance_0_to_3": 0,
+              "score": 0.49723033373317427
+            },
+            {
+              "attraction_id": "attraction:23",
+              "rank": 15,
+              "relevance_0_to_3": 0,
+              "score": 0.4906098754132837
+            },
+            {
+              "attraction_id": "attraction:220",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.4814451264555083
+            },
+            {
+              "attraction_id": "attraction:89",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.47874726855763355
+            },
+            {
+              "attraction_id": "attraction:428",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.4772527075286691
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.46108532285964193
+            },
+            {
+              "attraction_id": "attraction:226",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.42047370732383604
+            },
+            {
+              "attraction_id": "attraction:747",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.41497414544065636
+            },
+            {
+              "attraction_id": "attraction:452",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": 0.3922415799136361
+            }
+          ],
+          "relevant_candidate_count": 2
+        }
+      }
+    },
+    "semantic_graph_fusion": {
+      "aggregate": {
+        "candidate_count": 47,
+        "judged_candidate_count": 46,
+        "micro_pairwise_accuracy": 0.8333333333333334,
+        "missing_judgment_count": 1,
+        "mrr": 0.75,
+        "ndcg_at_5": 0.6539898948235511,
+        "pair_count": 84,
+        "pairwise_accuracy": 0.825,
+        "precision_at_5": 0.30000000000000004,
+        "query_count": 2
+      },
+      "bootstrap_95_ci": {
+        "mrr": {
+          "lower_95": 0.5,
+          "upper_95": 1.0
+        },
+        "ndcg_at_5": {
+          "lower_95": 0.3079797896471021,
+          "upper_95": 1.0
+        },
+        "pairwise_accuracy": {
+          "lower_95": 0.65,
+          "upper_95": 1.0
+        },
+        "precision_at_5": {
+          "lower_95": 0.2,
+          "upper_95": 0.4
+        }
+      },
+      "per_query": {
+        "q007": {
+          "candidate_count": 25,
+          "judged_candidate_count": 24,
+          "missing_judgment_attraction_ids": [
+            "attraction:846"
+          ],
+          "missing_judgment_count": 1,
+          "mrr": 1.0,
+          "ndcg_at_5": 1.0,
+          "pair_count": 44,
+          "pairwise_accuracy": 1.0,
+          "precision_at_5": 0.4,
+          "preference_node_ids": [
+            "activity:8"
+          ],
+          "query": "I want an exciting outdoor adventure with white-water rafting on a river.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:1043",
+              "rank": 1,
+              "relevance_0_to_3": 3,
+              "score": 0.9900319833502942
+            },
+            {
+              "attraction_id": "attraction:574",
+              "rank": 2,
+              "relevance_0_to_3": 3,
+              "score": 0.9582769034884695
+            },
+            {
+              "attraction_id": "attraction:870",
+              "rank": 3,
+              "relevance_0_to_3": 1,
+              "score": 0.7876444869346181
+            },
+            {
+              "attraction_id": "attraction:249",
+              "rank": 4,
+              "relevance_0_to_3": 1,
+              "score": 0.7648630808096748
+            },
+            {
+              "attraction_id": "attraction:1019",
+              "rank": 5,
+              "relevance_0_to_3": 1,
+              "score": 0.7204020237630935
+            },
+            {
+              "attraction_id": "attraction:845",
+              "rank": 6,
+              "relevance_0_to_3": 1,
+              "score": 0.7080434331832948
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 7,
+              "relevance_0_to_3": 0,
+              "score": 0.6297323537032878
+            },
+            {
+              "attraction_id": "attraction:295",
+              "rank": 8,
+              "relevance_0_to_3": 0,
+              "score": 0.6155943445980492
+            },
+            {
+              "attraction_id": "attraction:622",
+              "rank": 9,
+              "relevance_0_to_3": 1,
+              "score": 0.597079581001556
+            },
+            {
+              "attraction_id": "attraction:336",
+              "rank": 10,
+              "relevance_0_to_3": 1,
+              "score": 0.5908551759667857
+            },
+            {
+              "attraction_id": "attraction:507",
+              "rank": 11,
+              "relevance_0_to_3": 1,
+              "score": 0.561865719032971
+            },
+            {
+              "attraction_id": "attraction:481",
+              "rank": 12,
+              "relevance_0_to_3": 1,
+              "score": 0.5572552562452052
+            },
+            {
+              "attraction_id": "attraction:578",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.5412612056563839
+            },
+            {
+              "attraction_id": "attraction:321",
+              "rank": 14,
+              "relevance_0_to_3": 0,
+              "score": 0.5187582749057071
+            },
+            {
+              "attraction_id": "attraction:329",
+              "rank": 15,
+              "relevance_0_to_3": 0,
+              "score": 0.5002138198850169
+            },
+            {
+              "attraction_id": "attraction:199",
+              "rank": 16,
+              "relevance_0_to_3": 1,
+              "score": 0.4785488675611212
+            },
+            {
+              "attraction_id": "attraction:332",
+              "rank": 17,
+              "relevance_0_to_3": 1,
+              "score": 0.4720195504289383
+            },
+            {
+              "attraction_id": "attraction:808",
+              "rank": 18,
+              "relevance_0_to_3": 1,
+              "score": 0.33466757050070806
+            },
+            {
+              "attraction_id": "attraction:1049",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.2564943522834225
+            },
+            {
+              "attraction_id": "attraction:331",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.2306065430663763
+            },
+            {
+              "attraction_id": "attraction:679",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.1939532225752062
+            },
+            {
+              "attraction_id": "attraction:451",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": 0.07350531452173323
+            },
+            {
+              "attraction_id": "attraction:533",
+              "rank": 23,
+              "relevance_0_to_3": 0,
+              "score": 0.050027385981419856
+            },
+            {
+              "attraction_id": "attraction:519",
+              "rank": 24,
+              "relevance_0_to_3": 0,
+              "score": 0.01387603008577353
+            }
+          ],
+          "relevant_candidate_count": 2
+        },
+        "q011": {
+          "candidate_count": 22,
+          "judged_candidate_count": 22,
+          "missing_judgment_attraction_ids": [],
+          "missing_judgment_count": 0,
+          "mrr": 0.5,
+          "ndcg_at_5": 0.3079797896471021,
+          "pair_count": 40,
+          "pairwise_accuracy": 0.65,
+          "precision_at_5": 0.2,
+          "preference_node_ids": [
+            "activity:12"
+          ],
+          "query": "I want an Ayurvedic wellness retreat.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:595",
+              "rank": 1,
+              "relevance_0_to_3": 1,
+              "score": 0.9961442086080292
+            },
+            {
+              "attraction_id": "attraction:38",
+              "rank": 2,
+              "relevance_0_to_3": 2,
+              "score": 0.9549323982991074
+            },
+            {
+              "attraction_id": "attraction:687",
+              "rank": 3,
+              "relevance_0_to_3": 0,
+              "score": 0.9391770748780679
+            },
+            {
+              "attraction_id": "attraction:1017",
+              "rank": 4,
+              "relevance_0_to_3": 0,
+              "score": 0.8724203609624508
+            },
+            {
+              "attraction_id": "attraction:677",
+              "rank": 5,
+              "relevance_0_to_3": 0,
+              "score": 0.8272523337456403
+            },
+            {
+              "attraction_id": "attraction:971",
+              "rank": 6,
+              "relevance_0_to_3": 0,
+              "score": 0.8171174525989617
+            },
+            {
+              "attraction_id": "attraction:684",
+              "rank": 7,
+              "relevance_0_to_3": 0,
+              "score": 0.7905508390217264
+            },
+            {
+              "attraction_id": "attraction:657",
+              "rank": 8,
+              "relevance_0_to_3": 0,
+              "score": 0.7558310960105454
+            },
+            {
+              "attraction_id": "attraction:220",
+              "rank": 9,
+              "relevance_0_to_3": 0,
+              "score": 0.6998878962682291
+            },
+            {
+              "attraction_id": "attraction:418",
+              "rank": 10,
+              "relevance_0_to_3": 0,
+              "score": 0.5501867059359371
+            },
+            {
+              "attraction_id": "attraction:226",
+              "rank": 11,
+              "relevance_0_to_3": 0,
+              "score": 0.548549913255438
+            },
+            {
+              "attraction_id": "attraction:617",
+              "rank": 12,
+              "relevance_0_to_3": 0,
+              "score": 0.5445443291211597
+            },
+            {
+              "attraction_id": "attraction:340",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.5435060618840631
+            },
+            {
+              "attraction_id": "attraction:371",
+              "rank": 14,
+              "relevance_0_to_3": 0,
+              "score": 0.5328169641089963
+            },
+            {
+              "attraction_id": "attraction:28",
+              "rank": 15,
+              "relevance_0_to_3": 3,
+              "score": 0.4160252873007485
+            },
+            {
+              "attraction_id": "attraction:428",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.3752483432637269
+            },
+            {
+              "attraction_id": "attraction:353",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.37460612154385936
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.3482687525682116
+            },
+            {
+              "attraction_id": "attraction:23",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.26989441964102656
+            },
+            {
+              "attraction_id": "attraction:89",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.21614552974137788
+            },
+            {
+              "attraction_id": "attraction:747",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.06717120315036536
+            },
+            {
+              "attraction_id": "attraction:452",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            }
+          ],
+          "relevant_candidate_count": 2
+        }
+      }
+    },
+    "taxonomy_rule": {
+      "aggregate": {
+        "candidate_count": 47,
+        "judged_candidate_count": 46,
+        "micro_pairwise_accuracy": 0.6190476190476191,
+        "missing_judgment_count": 1,
+        "mrr": 0.5625,
+        "ndcg_at_5": 0.2539878924330571,
+        "pair_count": 84,
+        "pairwise_accuracy": 0.6147727272727272,
+        "precision_at_5": 0.1,
+        "query_count": 2
+      },
+      "bootstrap_95_ci": {
+        "mrr": {
+          "lower_95": 0.125,
+          "upper_95": 1.0
+        },
+        "ndcg_at_5": {
+          "lower_95": 0.1427300135783134,
+          "upper_95": 0.3652457712878007
+        },
+        "pairwise_accuracy": {
+          "lower_95": 0.525,
+          "upper_95": 0.7045454545454546
+        },
+        "precision_at_5": {
+          "lower_95": 0.0,
+          "upper_95": 0.2
+        }
+      },
+      "per_query": {
+        "q007": {
+          "candidate_count": 25,
+          "judged_candidate_count": 24,
+          "missing_judgment_attraction_ids": [
+            "attraction:846"
+          ],
+          "missing_judgment_count": 1,
+          "mrr": 0.125,
+          "ndcg_at_5": 0.1427300135783134,
+          "pair_count": 44,
+          "pairwise_accuracy": 0.7045454545454546,
+          "precision_at_5": 0.0,
+          "preference_node_ids": [
+            "activity:8"
+          ],
+          "query": "I want an exciting outdoor adventure with white-water rafting on a river.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:199",
+              "rank": 1,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:295",
+              "rank": 2,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:321",
+              "rank": 3,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:332",
+              "rank": 4,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:336",
+              "rank": 5,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:481",
+              "rank": 6,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:507",
+              "rank": 7,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:574",
+              "rank": 8,
+              "relevance_0_to_3": 3,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:578",
+              "rank": 9,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:622",
+              "rank": 10,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 11,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:845",
+              "rank": 12,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:870",
+              "rank": 13,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:1019",
+              "rank": 14,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:1043",
+              "rank": 15,
+              "relevance_0_to_3": 3,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:249",
+              "rank": 16,
+              "relevance_0_to_3": 1,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:329",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:331",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:451",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:519",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:533",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:679",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:808",
+              "rank": 23,
+              "relevance_0_to_3": 1,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:1049",
+              "rank": 24,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            }
+          ],
+          "relevant_candidate_count": 2
+        },
+        "q011": {
+          "candidate_count": 22,
+          "judged_candidate_count": 22,
+          "missing_judgment_attraction_ids": [],
+          "missing_judgment_count": 0,
+          "mrr": 1.0,
+          "ndcg_at_5": 0.3652457712878007,
+          "pair_count": 40,
+          "pairwise_accuracy": 0.525,
+          "precision_at_5": 0.2,
+          "preference_node_ids": [
+            "activity:12"
+          ],
+          "query": "I want an Ayurvedic wellness retreat.",
+          "ranked_judged_candidates": [
+            {
+              "attraction_id": "attraction:38",
+              "rank": 1,
+              "relevance_0_to_3": 2,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:220",
+              "rank": 2,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:226",
+              "rank": 3,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:595",
+              "rank": 4,
+              "relevance_0_to_3": 1,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:657",
+              "rank": 5,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:677",
+              "rank": 6,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:684",
+              "rank": 7,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:687",
+              "rank": 8,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:971",
+              "rank": 9,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:1017",
+              "rank": 10,
+              "relevance_0_to_3": 0,
+              "score": 1.0
+            },
+            {
+              "attraction_id": "attraction:23",
+              "rank": 11,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:28",
+              "rank": 12,
+              "relevance_0_to_3": 3,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:89",
+              "rank": 13,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:340",
+              "rank": 14,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:353",
+              "rank": 15,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:371",
+              "rank": 16,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:418",
+              "rank": 17,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:428",
+              "rank": 18,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:452",
+              "rank": 19,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:617",
+              "rank": 20,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:660",
+              "rank": 21,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            },
+            {
+              "attraction_id": "attraction:747",
+              "rank": 22,
+              "relevance_0_to_3": 0,
+              "score": 0.0
+            }
+          ],
+          "relevant_candidate_count": 2
+        }
+      }
+    }
+  },
+  "node2vec_embeddings_sha256": "af2ac869bf0101560882e3e4155aa8814fa372cf911862b2bca6f3abebb9110e",
+  "postgresql_writes_executed": false,
+  "precision_denominator": 5,
+  "preference_pairs_sha256": "cc2bbd3d27e84e6087b10cbd3bf7a73f84cdd1e559b0d8ce7a7d67ab6731951e",
+  "production_ranking_changed": false,
+  "qdrant_writes_executed": false,
+  "relevance_threshold": 2,
+  "schema_version": "graph_recommender_evaluation_v1",
+  "semantic_vectors_sha256": "f83f683dfa52a7ddf90dbb4d64a7167a08f84e913269e312bccdec299fe26099",
+  "split": "validation",
+  "test_split_opened": false,
+  "warnings": [
+    "Only 2 query groups are in this split; query-level confidence intervals are unstable.",
+    "semantic_graph_fusion is an uncalibrated 0.5/0.5 per-query min-max fusion for comparison only.",
+    "Metrics are judged-pool ranking metrics over semantic, Node2Vec, and background pooled candidates; they do not estimate full-corpus recall."
+  ]
+}

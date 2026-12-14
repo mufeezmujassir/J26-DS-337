@@ -1,0 +1,22 @@
+{
+  "base_attraction_vectors_sha256": "f83f683dfa52a7ddf90dbb4d64a7167a08f84e913269e312bccdec299fe26099",
+  "copied_attraction_vectors": 1056,
+  "embedding_model": "BAAI/bge-large-en-v1.5",
+  "encoded_by_type": {
+    "activity": 13,
+    "category": 8,
+    "district": 25,
+    "province": 9
+  },
+  "encoded_taxonomy_vectors": 55,
+  "generated_at_utc": "2026-12-14T03:07:40.670884+00:00",
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "missing_node_ids": [],
+  "node_count": 1111,
+  "postgresql_writes_executed": false,
+  "qdrant_writes_executed": false,
+  "schema_version": "graph_semantic_vectors_v2_all_nodes",
+  "semantic_vectors_sha256": "d46a4867fd1aee1a3a335ad3bbd0a2d16016e2559ed9be8ec666209f3bbdef29",
+  "taxonomy_documents_sha256": "7b0798e4244e792d32ae523dea79412ac9778577be0e0894bb7107bac472a390",
+  "vector_dimension": 1024
+}
