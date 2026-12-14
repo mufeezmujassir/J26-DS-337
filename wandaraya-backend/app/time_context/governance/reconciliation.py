@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 
 from app.time_context.governance.policy import TimingGovernancePolicy, evidence_applies_on, evidence_freshness
 from app.time_context.governance.schemas import (
@@ -35,7 +35,11 @@ def _effective_ranges_overlap(records: list[TimingSourceEvidence]) -> bool:
 
 
 def reconcile_timing_evidence(
-    records: list[TimingSourceEvidence], policy: TimingGovernancePolicy | None, *, on_date: date | None = None
+    records: list[TimingSourceEvidence],
+    policy: TimingGovernancePolicy | None,
+    *,
+    on_date: date | None = None,
+    now: datetime | None = None,
 ) -> TimingReconciliationResult:
     """Compare offline evidence conservatively; never silently select a winner."""
     ids = [record.evidence_id for record in records]
@@ -64,7 +68,7 @@ def reconcile_timing_evidence(
             reasons.append(GovernanceReasonCode.RETENTION_PROHIBITED)
         if rule and rule.requires_verification and record.verification_status is VerificationStatus.UNVERIFIED:
             reasons.append(GovernanceReasonCode.VERIFICATION_REQUIRED)
-        freshness = evidence_freshness(facts.retrieved_at, policy)
+        freshness = evidence_freshness(facts.retrieved_at, policy, now=now)
         if freshness == "unresolved": reasons.append(GovernanceReasonCode.FRESHNESS_UNRESOLVED)
         if freshness == "stale": reasons.append(GovernanceReasonCode.STALE_EVIDENCE)
         if _signature(record) is None:

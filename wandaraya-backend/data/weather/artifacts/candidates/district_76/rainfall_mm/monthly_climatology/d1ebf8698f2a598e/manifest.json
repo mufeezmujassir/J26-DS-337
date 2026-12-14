@@ -1,0 +1,44 @@
+{
+  "artifact_version": "d1ebf8698f2a598e",
+  "district_id": 76,
+  "target": "rainfall_mm",
+  "model_name": "monthly_climatology",
+  "artifact_path": "data/weather/artifacts/candidates/district_76/rainfall_mm/monthly_climatology/d1ebf8698f2a598e/climatology.json",
+  "artifact_sha256": "d08b4671e4106a954a6c308e4cc535899a94fc276b7174223de9bc96122339d9",
+  "configuration": {
+    "monthly_means": {
+      "1": 209.571875,
+      "2": 142.088125,
+      "3": 82.58875,
+      "4": 136.548125,
+      "5": 143.03312499999998,
+      "6": 30.68625,
+      "7": 37.039375,
+      "8": 63.893750000000004,
+      "9": 88.9025,
+      "10": 294.83625,
+      "11": 431.8675,
+      "12": 374.576875
+    }
+  },
+  "provenance": {
+    "training_start": "2010-01-01",
+    "training_cutoff": "2025-12-01",
+    "calendar_months": 192,
+    "observed_months": 192,
+    "missing_source_months": 0,
+    "imputed_training_months": 0,
+    "training_policy": {
+      "name": "strict_complete_case",
+      "min_coverage": null,
+      "imputed_months": [],
+      "imputation_methods": {}
+    },
+    "data_fingerprint": "b4911afc03025f18116f7d756badf5d30f6eaadf712d31340d19456a40a82d4d",
+    "source_dataset": "NASA POWER daily district representatives aggregated to complete months",
+    "source_path": "data/weather/modeling/nasa_power/district_weather_monthly.csv"
+  },
+  "registry_evidence_fingerprint": "8e80a64bc3762f7de31b21dc2220fd6982c55beb47edfc7a1ec2e5e884f766c0",
+  "created_at_utc": "2026-12-14T11:42:08.438461+00:00",
+  "production_approved": false
+}
