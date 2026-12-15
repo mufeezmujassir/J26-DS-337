@@ -71,8 +71,9 @@ Last updated: 2026-12-14
 - [x] Seasonality services and experimental reports exist.
 - [x] Climate provenance and limitations documented.
 - [x] Restored six pilot climate mappings; remaining climate failure was a stale 129-row forecast baseline.
-- [ ] Rerun climate suite after updating the forecast preservation baseline to 168 rows.
+- [x] Climate suite passed: 72 tests after restoring mappings and reconciling preservation baselines.
 - [ ] Complete prospective validation with reviewed labels.
+- [ ] Resolve empty Stage 12.4G eligible inventory before generating reviewer files.
 - [ ] Verify geographic and activity sensitivity.
 - [ ] Run seasonality API and regression tests after the climate data baseline is reconciled.
 - [ ] Decide whether seasonality is safe for shadow mode.

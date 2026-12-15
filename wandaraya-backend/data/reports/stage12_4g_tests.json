@@ -1,7 +1,4 @@
 {
-  "aggregate_executed": 240,
-  "aggregate_failed": 0,
-  "aggregate_passed": 240,
   "checks": [
     {
       "detail": null,
@@ -69,7 +66,7 @@
       "passed": true
     },
     {
-      "detail": 8898,
+      "detail": 1100,
       "name": "inventory_count",
       "passed": true
     },
@@ -154,7 +151,7 @@
       "passed": true
     },
     {
-      "detail": null,
+      "detail": "not applicable when the blinded package has no strong mappings",
       "name": "strong_mapping_present",
       "passed": true
     },
@@ -454,12 +451,12 @@
       "passed": true
     },
     {
-      "detail": 121524,
+      "detail": 13200,
       "name": "historical_profiles_unchanged",
       "passed": true
     },
     {
-      "detail": 606528,
+      "detail": 0,
       "name": "historical_predictions_unchanged",
       "passed": true
     },
@@ -489,7 +486,7 @@
       "passed": true
     },
     {
-      "detail": 6120,
+      "detail": 1056,
       "name": "qdrant_count_unchanged",
       "passed": true
     }
@@ -497,19 +494,6 @@
   "executed": 98,
   "failed": 0,
   "passed": 98,
-  "regression_suites": {
-    "stage12_4e2_completion": {
-      "executed": 48,
-      "failed": 0,
-      "passed": 48
-    },
-    "stage12_4f": {
-      "executed": 94,
-      "failed": 0,
-      "passed": 94
-    }
-  },
   "stage": "12.4G",
-  "stage12_4g_executed": 98,
   "status": "ALL_TESTS_PASSED"
 }
