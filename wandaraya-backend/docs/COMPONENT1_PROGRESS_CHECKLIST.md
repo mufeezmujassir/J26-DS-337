@@ -59,7 +59,8 @@ Last updated: 2026-12-14
 - [x] Experimental holiday/Poya scoring implemented.
 - [x] Run `pytest tests/holiday_event -q` — 32 passed.
 - [x] Holiday feature and score endpoints returned `200` for the 2026-01-03 Poya date.
-- [ ] Fix and retest the dedicated `/api/v1/calendar/poya-days` route.
+- [x] Fix and retest the dedicated `/api/v1/calendar/poya-days` route — `200 OK`.
+- [x] Full time-context and holiday suite passed: 241 tests.
 - [ ] Smoke-test holiday, Poya, feature, and score endpoints.
 - [ ] Verify missing evidence remains unknown and does not change ranking.
 - [ ] Run shadow evaluation against semantic ranking.
@@ -69,9 +70,11 @@ Last updated: 2026-12-14
 
 - [x] Seasonality services and experimental reports exist.
 - [x] Climate provenance and limitations documented.
+- [x] Restored six pilot climate mappings; remaining climate failure was a stale 129-row forecast baseline.
+- [ ] Rerun climate suite after updating the forecast preservation baseline to 168 rows.
 - [ ] Complete prospective validation with reviewed labels.
 - [ ] Verify geographic and activity sensitivity.
-- [ ] Run seasonality API and regression tests.
+- [ ] Run seasonality API and regression tests after the climate data baseline is reconciled.
 - [ ] Decide whether seasonality is safe for shadow mode.
 
 ### Stage 12.5 — Unified five-layer reranker
@@ -79,7 +82,7 @@ Last updated: 2026-12-14
 - [x] Unified context contracts and experimental reranker exist.
 - [x] Semantic, weather, time, holiday, and seasonality adapters exist.
 - [x] Missing evidence is represented explicitly.
-- [ ] Run complete adapter and reranker test suites.
+- [x] Adapter and reranker tests passed: 90 tests.
 - [ ] Compare reranker against semantic baseline on held-out data.
 - [ ] Calibrate weights without opening the sealed evaluation set.
 - [ ] Keep production routing disabled until the reranker improves validation metrics.
