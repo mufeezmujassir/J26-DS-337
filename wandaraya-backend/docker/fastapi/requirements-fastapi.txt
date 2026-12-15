@@ -84,6 +84,11 @@ pyyaml>=6.0
 python-dotenv>=1.0.0
 redis>=5.0.0
 
+# Test tooling is included because the cutover image is also used for the
+# reproducible in-container verification suite.
+pytest==8.4.1
+pytest-asyncio==1.1.0
+
 # ===== INTENT CLASSIFIER =====
 scikit-learn>=1.3.0
 pandas>=2.0.0
