@@ -1,6 +1,6 @@
 # WANDARAYA Component 1 Progress Checklist
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## How to use this checklist
 
@@ -47,7 +47,7 @@ Last updated: 2026-12-14
 - [x] Time-context suite passed: 209 tests.
 - [x] Governance reconciliation uses an injectable test clock.
 - [x] Time-aware API smoke tests passed.
-- [ ] Commit Stage 12.2 changes.
+- [x] Commit Stage 12.2 changes.
 - [ ] Run a shadow-quality evaluation against the semantic baseline.
 - [ ] Add/confirm a production feature flag before any ranking rollout.
 
@@ -61,10 +61,10 @@ Last updated: 2026-12-14
 - [x] Holiday feature and score endpoints returned `200` for the 2026-01-03 Poya date.
 - [x] Fix and retest the dedicated `/api/v1/calendar/poya-days` route — `200 OK`.
 - [x] Full time-context and holiday suite passed: 241 tests.
-- [ ] Smoke-test holiday, Poya, feature, and score endpoints.
-- [ ] Verify missing evidence remains unknown and does not change ranking.
+- [x] Smoke-test holiday, Poya, feature, and score endpoints.
+- [x] Verify missing evidence remains unknown and does not change ranking.
 - [ ] Run shadow evaluation against semantic ranking.
-- [ ] Commit Stage 12.3 verification.
+- [x] Commit Stage 12.3 verification.
 
 ### Stage 12.4 — Seasonality context
 
@@ -72,8 +72,11 @@ Last updated: 2026-12-14
 - [x] Climate provenance and limitations documented.
 - [x] Restored six pilot climate mappings; remaining climate failure was a stale 129-row forecast baseline.
 - [x] Climate suite passed: 72 tests after restoring mappings and reconciling preservation baselines.
+- [x] Rebuilt Stage 12.4D attraction-activity mappings: 1,100 eligible pairs.
+- [x] Rebuilt Stage 12.4D seasonality profiles: 13,200 active monthly profiles.
+- [x] Generated blinded Stage 12.4G prospective package: 72 queries / 864 month items.
+- [ ] Run the corrected Stage 12.4G verification harness to an `ALL_TESTS_PASSED` result.
 - [ ] Complete prospective validation with reviewed labels.
-- [ ] Resolve empty Stage 12.4G eligible inventory before generating reviewer files.
 - [ ] Verify geographic and activity sensitivity.
 - [ ] Run seasonality API and regression tests after the climate data baseline is reconciled.
 - [ ] Decide whether seasonality is safe for shadow mode.
@@ -146,15 +149,22 @@ Last updated: 2026-12-14
 
 ## Immediate next actions
 
-1. Commit Stage 12.2 changes.
-2. Run the holiday/Poya test suite:
+1. Run the corrected Stage 12.4G verification harness:
+
+   ```cmd
+   docker compose exec -T fastapi-cutover python scripts/run_stage12_4g_tests.py
+   ```
+
+2. Confirm `data/reports/stage12_4g_tests.json` reports `ALL_TESTS_PASSED`.
+3. Run the holiday/Poya test suite:
 
    ```cmd
    docker compose exec -T fastapi-cutover python -m pytest tests/holiday_event -q
    ```
 
-3. Smoke-test `/api/v1/calendar/holidays`, `/api/v1/calendar/poya-days`,
+4. Smoke-test `/api/v1/calendar/holidays`, `/api/v1/calendar/poya-days`,
    `/api/v1/context/holiday-events/evaluate`, and
    `/api/v1/context/holiday-events/score`.
-4. Record the results in this checklist and commit the Stage 12.3 verification.
+5. Distribute the blinded 12.4G reviewer packet for independent human labeling.
+6. Keep all 12.4G production flags disabled until reviewed-label evaluation is complete.
 
