@@ -58,6 +58,8 @@ Last updated: 2026-12-14
 - [x] Evidence-aware event matching implemented.
 - [x] Experimental holiday/Poya scoring implemented.
 - [x] Run `pytest tests/holiday_event -q` — 32 passed.
+- [x] Holiday feature and score endpoints returned `200` for the 2026-01-03 Poya date.
+- [ ] Fix and retest the dedicated `/api/v1/calendar/poya-days` route.
 - [ ] Smoke-test holiday, Poya, feature, and score endpoints.
 - [ ] Verify missing evidence remains unknown and does not change ranking.
 - [ ] Run shadow evaluation against semantic ranking.

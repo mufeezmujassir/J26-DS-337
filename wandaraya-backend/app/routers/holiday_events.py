@@ -33,7 +33,17 @@ async def holidays(date_value: date | None = Query(None, alias="date"), start_da
 
 @router.get("/api/v1/calendar/poya-days")
 async def poya_days(start_date: date | None = None, end_date: date | None = None, limit: int = 50, db: AsyncSession = Depends(get_db)):
-    return await holidays(start_date=start_date, end_date=end_date, holiday_type="poya", limit=limit, db=db)
+    # Pass dependency-backed arguments explicitly when delegating to another
+    # handler; otherwise FastAPI's Query(None) marker reaches SQLAlchemy.
+    return await holidays(
+        date_value=None,
+        start_date=start_date,
+        end_date=end_date,
+        holiday_type="poya",
+        limit=limit,
+        offset=0,
+        db=db,
+    )
 
 @router.get("/api/v1/events")
 async def events(start_date: date | None = None, end_date: date | None = None, district: int | None = None, event_category: str | None = None, limit: int = 50, offset: int = 0, db: AsyncSession = Depends(get_db)):
