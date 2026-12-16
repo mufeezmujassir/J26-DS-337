@@ -1702,9 +1702,18 @@
               <div class="env-score-bar-fill" id="env-score-bar-fill" style="width: 0%; background: #10b981;"></div>
             </div>
             <div class="env-breakdown-row">
+              <span>🌊 Flood: <b id="score-flood-val" style="color: #38bdf8;">0/100</b></span>
               <span>⛰️ Landslide: <b id="score-ls-val" style="color: #ffffff;">0/40</b></span>
               <span>🌧️ Weather: <b id="score-w-val" style="color: #ffffff;">0/30</b></span>
-              <span>⚡ Trigger Warning: <b id="score-compound-val" style="color: #ffffff;">0/30</b></span>
+              <span>⚡ Trigger: <b id="score-compound-val" style="color: #ffffff;">0/30</b></span>
+            </div>
+            <!-- Route-Only Places Risk Check -->
+            <div id="route-only-risk-box" style="display: none; margin-top: 10px; padding: 8px 10px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(56, 189, 248, 0.28); border-radius: 8px;">
+              <div style="font-size: 10px; font-weight: 800; color: #7dd3fc; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px;">
+                📍 Current Route Places Risk Check (This Route Only)
+              </div>
+              <div id="route-domain-status-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px;"></div>
+              <div id="route-places-risk-list" style="max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;"></div>
             </div>
             <div class="env-breakdown-row"
               style="margin-top: 8px; padding-top: 6px; border-top: 1px dashed rgba(255,255,255,0.08); font-size: 11px;">
@@ -2448,6 +2457,9 @@
               const cats = Object.entries(data.recommendation_categories).filter(([, v]) => !!v);
               catPillsEl.innerHTML = cats.map(([k, v]) => `<span style="font-size:9px;font-weight:700;padding:2px 6px;border-radius:5px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.35);color:#6ee7b7;cursor:pointer;" onclick="selectRankedCandidate('${v}')">${k.replace(/_/g, ' ').toUpperCase()}: ${v}</span>`).join('');
             }
+            if (typeof renderRouteRiskProfile === 'function') {
+              renderRouteRiskProfile(recRoute.route_risk_profile || null);
+            }
           }
         }
       }
@@ -2724,6 +2736,13 @@
       if (scoreLs) scoreLs.innerText = `${breakdown.landslide_proximity_score !== undefined ? breakdown.landslide_proximity_score : 0}/40`;
       if (scoreW) scoreW.innerText = `${breakdown.weather_severity_score !== undefined ? breakdown.weather_severity_score : 0}/30`;
       if (scoreCompound) scoreCompound.innerText = `${breakdown.compound_trigger_score !== undefined ? breakdown.compound_trigger_score : 0}/30`;
+      const scoreFloodEl = document.getElementById('score-flood-val');
+      if (scoreFloodEl) {
+        const fScore = breakdown.flood_hazard_score !== undefined ? breakdown.flood_hazard_score : 0;
+        const fLvl = breakdown.flood_warning_level || 'NONE';
+        scoreFloodEl.innerText = `${fScore}/100 (${fLvl})`;
+        scoreFloodEl.style.color = (fScore >= 60 ? '#f87171' : (fScore >= 35 ? '#fbbf24' : '#34d399'));
+      }
 
       // Safety Indicator & Research Metrics
       const safetyVal = document.getElementById('env-safety-indicator-val');
@@ -3670,7 +3689,66 @@
         if (recSafety) recSafety.innerText = cand.safety_score != null ? `${Number(cand.safety_score).toFixed(1)}%` : 'Withheld (<50% cov)';
         if (recMax) recMax.innerText = cand.max_segment_risk != null ? `${Number(cand.max_segment_risk).toFixed(1)}/100` : '--/100';
         if (recDesc && cand.explanation) recDesc.innerText = cand.explanation;
+        if (typeof renderRouteRiskProfile === 'function') {
+          renderRouteRiskProfile(cand.route_risk_profile || null);
+        }
       };
+
+      function renderRouteRiskProfile(profile) {
+        const box = document.getElementById('route-only-risk-box');
+        const grid = document.getElementById('route-domain-status-grid');
+        const list = document.getElementById('route-places-risk-list');
+        if (!box || !grid || !list) return;
+        if (!profile) {
+          box.style.display = 'none';
+          return;
+        }
+        box.style.display = 'block';
+        const fmtWarn = (st) => st === 'ACTIVE_WARNING' ? '⚠️ OFFICIAL ALERT' : (st === 'NO_ACTIVE_WARNING_FOUND' ? '✓ NO BULLETIN' : '? UNVERIFIED');
+        const domains = [
+          { icon: '🌊', name: 'Flood Risk', d: profile.flood || {}, extra: (profile.flood || {}).warning_level || 'NONE' },
+          { icon: '⛰️', name: 'Landslide', d: profile.landslide || {}, extra: (profile.landslide || {}).status || 'NONE' },
+          { icon: '🌧️', name: 'Weather', d: profile.weather || {}, extra: (profile.weather || {}).status || 'NONE' },
+        ];
+        grid.innerHTML = domains.map(item => {
+          const hasR = !!item.d.has_risk;
+          const sc = item.d.score_0_100 != null ? `${Number(item.d.score_0_100).toFixed(1)}/100` : '0/100';
+          const bg = hasR ? 'rgba(245,158,11,0.14)' : 'rgba(16,185,129,0.10)';
+          const bd = hasR ? 'rgba(245,158,11,0.45)' : 'rgba(16,185,129,0.3)';
+          const col = hasR ? '#fbbf24' : '#34d399';
+          const wLbl = fmtWarn(item.d.official_warning_status);
+          return `<div style="padding:5px 6px;border-radius:6px;background:${bg};border:1px solid ${bd};">
+            <div style="font-size:9.5px;color:#cbd5e1;font-weight:700;">${item.icon} ${item.name}</div>
+            <div style="font-size:10.5px;font-weight:800;color:${col};">${hasR ? '⚠️ RISK (' + sc + ')' : '✓ NO RISK (' + sc + ')'}</div>
+            <div style="font-size:9px;color:#94a3b8;">Peak ${Number(item.d.peak_segment_score || 0).toFixed(1)} • ${item.extra}</div>
+            <div style="font-size:8.5px;color:#cbd5e1;margin-top:2px;">${wLbl}</div>
+          </div>`;
+        }).join('');
+
+        const ow = profile.official_warnings || {};
+        const activeBulletins = Array.isArray(ow.active_warnings) ? ow.active_warnings : [];
+        let bannerHtml = '';
+        if (activeBulletins.length > 0) {
+          const items = activeBulletins.slice(0, 3).map(b =>
+            `<div style="font-size:9.5px;color:#fde68a;margin-top:2px;">• <b>[${b.severity_level || 'ALERT'}]</b> ${b.headline || ''}</div>`
+          ).join('');
+          bannerHtml = `<div style="padding:6px 8px;margin-bottom:5px;border-radius:6px;background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.5);">
+            <div style="font-size:9.5px;font-weight:800;color:#fbbf24;">⚠️ ACTIVE OFFICIAL WARNINGS ON THIS ROUTE (${(ow.corridor_districts || []).join(', ') || 'Corridor'})</div>
+            ${items}
+          </div>`;
+        }
+
+        const places = Array.isArray(profile.place_breakdown) ? profile.place_breakdown : [];
+        list.innerHTML = bannerHtml + places.map(p => {
+          const act = Array.isArray(p.active_risks_here) && p.active_risks_here.length > 0;
+          const col = act ? '#fbbf24' : '#34d399';
+          const tag = act ? p.active_risks_here.join(', ') : 'CLEAR';
+          return `<div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;padding:4px 6px;border-radius:5px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);">
+            <span style="color:#e2e8f0;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${p.segment_label}">${p.segment_label}</span>
+            <span style="color:#94a3b8;">F:${p.flood_risk} L:${p.landslide_risk} W:${p.weather_risk} | <b style="color:${col};">${p.total_risk}/100 (${tag})</b></span>
+          </div>`;
+        }).join('');
+      }
 
       // Window resize invalidates map size to avoid blank tiles
       window.addEventListener('resize', () => {
