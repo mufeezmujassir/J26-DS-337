@@ -118,25 +118,26 @@ class FloodWarningService:
         baseline = float(mean_discharge) if mean_discharge is not None and math.isfinite(float(mean_discharge)) else q_val
         p75_val = float(p75_discharge) if p75_discharge is not None and math.isfinite(float(p75_discharge)) else baseline
 
-        # Guard tiny ephemeral creeks where baseline < 5 m3/s against noisy ratio spikes
-        effective_base = max(baseline, p75_val, 8.0)
+        # Guard tiny ephemeral creeks where baseline < 15 m3/s against noisy ratio spikes
+        effective_base = max(baseline, p75_val, 15.0)
         ratio = q_val / effective_base
         peak_ratio = q_max / effective_base
+        significant_river_flow = (q_max >= 25.0 or q_val >= 20.0)
 
-        # Map hydrological surge into 0-100 risk score
-        if peak_ratio >= 3.25 or ratio >= 2.75:
+        # Map hydrological surge into 0-100 risk score (require real river volume for flood alerts)
+        if significant_river_flow and (peak_ratio >= 3.25 or ratio >= 2.75):
             score = min(100.0, 85.0 + (peak_ratio - 3.25) * 8.0)
             level = "SEVERE_FLOOD_WARNING"
-        elif peak_ratio >= 2.00 or ratio >= 1.75:
+        elif significant_river_flow and (peak_ratio >= 2.00 or ratio >= 1.75):
             score = min(84.0, 60.0 + (max(ratio, peak_ratio) - 1.75) * 16.0)
             level = "FLOOD_WARNING"
-        elif peak_ratio >= 1.35 or ratio >= 1.25:
+        elif significant_river_flow and (peak_ratio >= 1.35 or ratio >= 1.25):
             score = min(59.0, 35.0 + (max(ratio, peak_ratio) - 1.25) * 30.0)
             level = "FLOOD_WATCH"
         else:
-            # Normal flow: modest monotonic 0-18 score scaled by river volume & base ratio
+            # Normal flow or minor stream: monotonic 0-18 baseflow score, NO active flood watch
             vol_term = min(8.0, (q_val / 250.0) * 6.0)
-            ratio_term = min(10.0, ratio * 8.0)
+            ratio_term = min(10.0, min(ratio, 1.25) * 8.0)
             score = round(vol_term + ratio_term, 2)
             level = "NONE"
 
