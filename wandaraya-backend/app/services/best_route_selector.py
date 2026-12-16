@@ -24,6 +24,11 @@ from app.services.environmental_risk_service import (
     EnvironmentalRiskService,
     environmental_risk_service,
 )
+from app.services.warning_service import (
+    OfficialWarningService,
+    STATUS_ACTIVE,
+    warning_service,
+)
 from app.services.graph import Edge, GraphMode, MultimodalGraph
 from app.services.dijkstra import DijkstraRouter
 from app.services.ragro import RAGROConfig, RAGROOptimizer
@@ -296,8 +301,10 @@ class BestRouteSelector:
     def __init__(
         self,
         env_service: Optional[EnvironmentalRiskService] = None,
+        warning_svc: Optional[OfficialWarningService] = None,
     ) -> None:
         self.env_service = env_service or environmental_risk_service
+        self.warning_service = warning_svc or getattr(self.env_service, "warning_service", None) or warning_service
 
     def evaluate_candidate_route(
         self,
@@ -425,6 +432,10 @@ class BestRouteSelector:
                 "risk_data_quality": seg_risk_info["data_status"],
                 "h_susceptibility": seg_risk_info["h_susceptibility"],
                 "e_historical_evidence": seg_risk_info["e_historical_evidence"],
+                "landslide_risk": round(
+                    min(100.0, 0.62 * float(seg_risk_info["h_susceptibility"]) + 0.38 * float(seg_risk_info["e_historical_evidence"])),
+                    1,
+                ),
                 "w_weather_trigger": seg_risk_info["w_weather_trigger"],
                 "f_flood_risk": seg_risk_info.get("f_flood_risk", 0.0),
                 "flood_warning_level": seg_risk_info.get("flood_warning_level", "UNKNOWN"),
@@ -496,6 +507,17 @@ class BestRouteSelector:
         )
         flood_srcs = sorted({str(s.get("flood_source") or "UNAVAILABLE") for s in evaluated_segments if s.get("flood_source") not in (None, "UNAVAILABLE")})
 
+        # Route-scoped Risk & Safety Profile (strictly THIS route's traversed places & segments + official bulletins)
+        route_risk_profile = self._build_route_risk_profile(
+            evaluated_segments=evaluated_segments,
+            agg=agg,
+            highest_flood_lvl=highest_flood_lvl,
+            flood_srcs=flood_srcs,
+            stops=stops,
+            coordinates=all_coords,
+            warning_svc=self.warning_service,
+        )
+
         return {
             "route_id": route_id,
             "route_name": route_name,
@@ -528,6 +550,7 @@ class BestRouteSelector:
             "max_flood_risk": round(max(flood_scores), 2) if flood_scores else 0.0,
             "flood_warning_level": highest_flood_lvl,
             "flood_sources": flood_srcs,
+            "route_risk_profile": route_risk_profile,
             "is_connected": is_connected and len(evaluated_segments) > 0,
             "all_segments_valid": all(s["is_valid_segment"] for s in evaluated_segments) and len(evaluated_segments) > 0,
             "has_prohibited_segment": has_prohibited_segment,
@@ -541,6 +564,262 @@ class BestRouteSelector:
                 "live_gps_available": False,
                 "live_traffic_available": False,
             },
+        }
+
+    @staticmethod
+    def _build_route_risk_profile(
+        evaluated_segments: List[Dict[str, Any]],
+        agg: Dict[str, Any],
+        highest_flood_lvl: str,
+        flood_srcs: List[str],
+        stops: List[str],
+        coordinates: Optional[List[Tuple[float, float]]] = None,
+        warning_svc: Optional[OfficialWarningService] = None,
+    ) -> Dict[str, Any]:
+        """
+        Builds a strictly corridor-scoped risk summary for ONLY the current route
+        and its exact traversed places/segments:
+        - Landslide risk (present vs none, score 0-100, affected places)
+        - Flood risk (present vs none, score 0-100, warning level, discharge, affected places)
+        - Weather risk (present vs none, score 0-100, affected places)
+        - Total risk (0-100) & Safety score (0-100%)
+        - Ordered per-place/segment breakdown along this route only.
+        """
+        total_len = sum(max(0.05, float(s.get("distance_km") or 0.0)) for s in evaluated_segments) or 1.0
+        ls_weighted = round(
+            sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s.get("landslide_risk") or 0.0) for s in evaluated_segments) / total_len,
+            1,
+        )
+        fl_weighted = round(
+            sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s.get("f_flood_risk") or 0.0) for s in evaluated_segments) / total_len,
+            1,
+        )
+        wx_weighted = round(
+            sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s.get("w_weather_trigger") or 0.0) for s in evaluated_segments) / total_len,
+            1,
+        )
+
+        ls_peak = round(max((float(s.get("landslide_risk") or 0.0) for s in evaluated_segments), default=0.0), 1)
+        fl_peak = round(max((float(s.get("f_flood_risk") or 0.0) for s in evaluated_segments), default=0.0), 1)
+        wx_peak = round(max((float(s.get("w_weather_trigger") or 0.0) for s in evaluated_segments), default=0.0), 1)
+        discharges = [float(s["river_discharge_m3s"]) for s in evaluated_segments if s.get("river_discharge_m3s") is not None]
+        peak_q = round(max(discharges), 1) if discharges else None
+
+        ls_places: List[str] = []
+        fl_places: List[str] = []
+        wx_places: List[str] = []
+        place_breakdown: List[Dict[str, Any]] = []
+
+        for s in evaluated_segments:
+            f_name = str(s.get("from_name") or s.get("from_node") or "Start")
+            t_name = str(s.get("to_name") or s.get("to_node") or "End")
+            place_lbl = f"{f_name} -> {t_name}" if f_name != t_name else f_name
+            ls_v = round(float(s.get("landslide_risk") or 0.0), 1)
+            fl_v = round(float(s.get("f_flood_risk") or 0.0), 1)
+            wx_v = round(float(s.get("w_weather_trigger") or 0.0), 1)
+            tot_v = round(float(s.get("segment_risk") or 0.0), 1)
+            saf_v = s.get("safety_score")
+            fl_lvl = str(s.get("flood_warning_level") or "NONE")
+
+            has_ls = ls_v >= 25.0 or bool(s.get("lhzm_covered") and ls_v >= 15.0)
+            has_fl = fl_lvl in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING") or fl_v >= 35.0
+            has_wx = wx_v >= 25.0
+
+            if has_ls and t_name not in ls_places:
+                ls_places.append(t_name)
+            if has_fl and t_name not in fl_places:
+                fl_places.append(t_name)
+            if has_wx and t_name not in wx_places:
+                wx_places.append(t_name)
+
+            active_here: List[str] = []
+            if has_fl:
+                active_here.append("FLOOD")
+            if has_ls:
+                active_here.append("LANDSLIDE")
+            if has_wx:
+                active_here.append("WEATHER")
+
+            coords = s.get("coords") or []
+            mid_pt = coords[len(coords) // 2] if coords else None
+            place_breakdown.append({
+                "segment_label": place_lbl,
+                "from_name": f_name,
+                "to_name": t_name,
+                "mode": str(s.get("mode") or "road"),
+                "lat": mid_pt[0] if mid_pt and len(mid_pt) >= 2 else None,
+                "lon": mid_pt[1] if mid_pt and len(mid_pt) >= 2 else None,
+                "landslide_risk": ls_v,
+                "flood_risk": fl_v,
+                "flood_warning_level": fl_lvl,
+                "weather_risk": wx_v,
+                "total_risk": tot_v,
+                "safety_score": saf_v,
+                "has_landslide_risk": has_ls,
+                "has_flood_risk": has_fl,
+                "has_weather_risk": has_wx,
+                "active_risks_here": active_here,
+            })
+
+        w_svc = warning_svc or warning_service
+        coords_for_warn = list(coordinates or [])
+        if not coords_for_warn:
+            for s in evaluated_segments:
+                for pt in (s.get("coords") or []):
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                        coords_for_warn.append((float(pt[0]), float(pt[1])))
+        dest_hint = stops[-1] if stops else None
+        corridor_districts = [
+            d.title()
+            for d in w_svc.match_corridor_to_districts(
+                coords_for_warn, destination_name=dest_hint, stop_names=stops
+            )
+        ]
+
+        ls_warn = w_svc.check_official_landslide_warnings(
+            coords_for_warn, destination_name=dest_hint, stop_names=stops
+        )
+        fl_warn = w_svc.check_official_flood_warnings(
+            coords_for_warn, destination_name=dest_hint, stop_names=stops
+        )
+        wx_warn = w_svc.check_official_weather_warnings(
+            coords_for_warn, destination_name=dest_hint, stop_names=stops
+        )
+
+        ls_official_active = ls_warn.warning_status == STATUS_ACTIVE
+        fl_official_active = fl_warn.warning_status == STATUS_ACTIVE
+        wx_official_active = wx_warn.warning_status == STATUS_ACTIVE
+
+        ls_has = bool(ls_places) or ls_peak >= 25.0 or ls_official_active
+        fl_has = (
+            highest_flood_lvl in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING")
+            or fl_peak >= 35.0
+            or fl_official_active
+        )
+        wx_has = bool(wx_places) or wx_peak >= 25.0 or wx_official_active
+
+        def _tier(val: float, present: bool) -> str:
+            if not present and val < 15.0:
+                return "NONE"
+            if val >= 75.0:
+                return "HIGH"
+            if val >= 50.0:
+                return "ELEVATED"
+            if val >= 25.0 or present:
+                return "MODERATE"
+            return "LOW"
+
+        def _compact_bulletins(res_obj) -> List[Dict[str, Any]]:
+            return [
+                {
+                    "warning_id": w.warning_id,
+                    "warning_type": w.warning_type,
+                    "severity_level": w.severity_level,
+                    "headline": w.headline,
+                    "details": w.details,
+                    "affected_districts": [d.title() for d in w.affected_districts],
+                    "affected_ds_divisions": w.affected_ds_divisions,
+                    "source_reference": w.source_reference,
+                    "expires_at_utc": w.expires_at_utc,
+                }
+                for w in res_obj.active_warnings
+            ]
+
+        ls_bulletins = _compact_bulletins(ls_warn)
+        fl_bulletins = _compact_bulletins(fl_warn)
+        wx_bulletins = _compact_bulletins(wx_warn)
+        all_route_bulletins = ls_bulletins + fl_bulletins + wx_bulletins
+
+        overall_tot = agg.get("route_risk_score")
+        overall_saf = agg.get("safety_score")
+        any_present = ls_has or fl_has or wx_has or (overall_tot is not None and float(overall_tot) >= 35.0)
+
+        ls_msg = (
+            f"ACTIVE NBRO Warning: {ls_bulletins[0]['headline']}."
+            if ls_bulletins
+            else (
+                f"Landslide susceptibility/risk near {', '.join(ls_places[:4])} (peak {ls_peak}/100)."
+                if ls_has
+                else "No active landslide warning or high susceptibility zone detected along this route."
+            )
+        )
+        fl_msg = (
+            f"ACTIVE Flood Warning: {fl_bulletins[0]['headline']}."
+            if fl_bulletins
+            else (
+                f"Flood alert ({highest_flood_lvl}) near {', '.join(fl_places[:4]) or 'corridor rivers'} (peak {fl_peak}/100)."
+                if fl_has
+                else "No active flood warning along this route."
+            )
+        )
+        wx_msg = (
+            f"ACTIVE Met Advisory: {wx_bulletins[0]['headline']}."
+            if wx_bulletins
+            else (
+                f"Elevated weather risk near {', '.join(wx_places[:4])} (peak {wx_peak}/100)."
+                if wx_has
+                else "No severe weather advisory or hazard active along this route."
+            )
+        )
+
+        return {
+            "scope": "CURRENT_ROUTE_CORRIDOR_ONLY",
+            "traversed_places": list(stops),
+            "corridor_districts": corridor_districts,
+            "total_risk_score": overall_tot,
+            "safety_score": overall_saf,
+            "overall_status": "HAZARD_PRESENT" if any_present else "CLEAR_OR_LOW_RISK",
+            "official_warnings": {
+                "landslide_warning_status": ls_warn.warning_status,
+                "flood_warning_status": fl_warn.warning_status,
+                "weather_warning_status": wx_warn.warning_status,
+                "any_active_warning": bool(all_route_bulletins),
+                "active_warnings_count": len(all_route_bulletins),
+                "active_warnings": all_route_bulletins,
+                "corridor_districts": corridor_districts,
+            },
+            "landslide": {
+                "has_risk": ls_has,
+                "score_0_100": ls_weighted,
+                "peak_segment_score": ls_peak,
+                "status": _tier(max(ls_peak, 40.0 if ls_official_active else 0.0), ls_has),
+                "affected_places": ls_places,
+                "official_warning_status": ls_warn.warning_status,
+                "official_source": ls_warn.official_source,
+                "active_bulletins": ls_bulletins,
+                "latest_bulletin_info": ls_warn.latest_bulletin_info,
+                "official_disclosure": ls_warn.disclosures_and_limitations,
+                "message": ls_msg,
+            },
+            "flood": {
+                "has_risk": fl_has,
+                "score_0_100": fl_weighted,
+                "peak_segment_score": fl_peak,
+                "warning_level": highest_flood_lvl,
+                "peak_discharge_m3s": peak_q,
+                "sources": flood_srcs,
+                "affected_places": fl_places,
+                "official_warning_status": fl_warn.warning_status,
+                "official_source": fl_warn.official_source,
+                "active_bulletins": fl_bulletins,
+                "latest_bulletin_info": fl_warn.latest_bulletin_info,
+                "official_disclosure": fl_warn.disclosures_and_limitations,
+                "message": fl_msg,
+            },
+            "weather": {
+                "has_risk": wx_has,
+                "score_0_100": wx_weighted,
+                "peak_segment_score": wx_peak,
+                "status": _tier(max(wx_peak, 40.0 if wx_official_active else 0.0), wx_has),
+                "affected_places": wx_places,
+                "official_warning_status": wx_warn.warning_status,
+                "official_source": wx_warn.official_source,
+                "active_bulletins": wx_bulletins,
+                "latest_bulletin_info": wx_warn.latest_bulletin_info,
+                "official_disclosure": wx_warn.disclosures_and_limitations,
+                "message": wx_msg,
+            },
+            "place_breakdown": place_breakdown,
         }
 
     def check_feasibility(
@@ -810,13 +1089,17 @@ class BestRouteSelector:
                 f"Geographical risk-data coverage is {cov:.1f}% ({route.get('missing_data_pct', 0.0):.1f}% outside NBRO LHZM or missing telemetry)."
             )
 
-        # Peak segment safety flag
+        # Peak segment safety flag + active official route warnings
         if max_seg is not None and max_seg >= 50.0:
             hseg = route.get("highest_risk_segment") or {}
             parts.append(
                 f"Safety Advisory: Highest-risk segment '{hseg.get('segment_id', 'unknown')}' reaches {max_seg:.1f}/100 "
                 f"(elevated exposure along {route.get('elevated_hazard_length_pct', 0.0):.1f}% of route length)."
             )
+        ow = (route.get("route_risk_profile") or {}).get("official_warnings") or {}
+        if ow.get("any_active_warning"):
+            headlines = "; ".join(b.get("headline", "") for b in (ow.get("active_warnings") or [])[:2] if b.get("headline"))
+            parts.append(f"Official Corridor Warnings Active ({ow.get('active_warnings_count', 0)}): {headlines}.")
 
         return " ".join(parts)
 
