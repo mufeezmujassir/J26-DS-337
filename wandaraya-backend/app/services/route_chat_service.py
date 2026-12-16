@@ -301,6 +301,7 @@ class RouteChatbotService:
         turn["optimization_result"] = opt_res
         turn["itinerary"] = itinerary
         turn["map_links"] = map_links
+        turn["route_risk_profile"] = (opt_res.get("recommended_route") or {}).get("route_risk_profile")
         turn["quick_replies"] = [
             "Switch to Safest",
             "Switch to Cheapest",
@@ -548,10 +549,41 @@ class RouteChatbotService:
         flood_lvl = rec.get("flood_warning_level", "UNKNOWN")
         flood_risk = rec.get("max_flood_risk")
         flood_srcs = ", ".join(rec.get("flood_sources") or []) or "Not reached"
-        flood_line = (
-            f"\n• **Flood Hazard Check:** **{flood_lvl}** (Peak Flood Risk {float(flood_risk):.1f}/100 • Sources: {flood_srcs})"
-            if flood_risk is not None else ""
-        )
+        rr_prof = rec.get("route_risk_profile") or {}
+        if rr_prof:
+            ls_info = rr_prof.get("landslide") or {}
+            fl_info = rr_prof.get("flood") or {}
+            wx_info = rr_prof.get("weather") or {}
+            ow_info = rr_prof.get("official_warnings") or {}
+            ls_where = f" (near {', '.join(ls_info['affected_places'][:3])})" if ls_info.get("affected_places") else ""
+            fl_where = f" (near {', '.join(fl_info['affected_places'][:3])})" if fl_info.get("affected_places") else ""
+            wx_where = f" (near {', '.join(wx_info['affected_places'][:3])})" if wx_info.get("affected_places") else ""
+            ls_w_st = ls_info.get("official_warning_status", "WARNING_STATUS_UNKNOWN")
+            fl_w_st = fl_info.get("official_warning_status", "WARNING_STATUS_UNKNOWN")
+            wx_w_st = wx_info.get("official_warning_status", "WARNING_STATUS_UNKNOWN")
+            active_bl = ow_info.get("active_warnings") or []
+            bulletin_line = ""
+            if active_bl:
+                bl_strs = [f"`{b.get('severity_level', '')}` {b.get('headline', '')}" for b in active_bl[:3]]
+                bulletin_line = f"\n• 📢 **Active Official Bulletins (This Route):** {'; '.join(bl_strs)}"
+            corridor_d = ", ".join(ow_info.get("corridor_districts") or [])
+            dist_note = f" [{corridor_d}]" if corridor_d else ""
+            route_risk_block = (
+                f"\n\n**Current Route Hazard & Safety Check (This Route Only{dist_note}):**\n"
+                f"• 🌊 **Flood Risk & Warning:** {'⚠️ YES' if fl_info.get('has_risk') else '✓ NO ACTIVE RISK'}{fl_where} — Score **{fl_info.get('score_0_100', 0)}/100** (Peak {fl_info.get('peak_segment_score', 0)}/100, Hydrology: `{fl_info.get('warning_level', flood_lvl)}`, Official DMC/Irrig: `{fl_w_st}`, Sources: {flood_srcs})\n"
+                f"• ⛰️ **Landslide Risk & Warning:** {'⚠️ YES' if ls_info.get('has_risk') else '✓ NO ACTIVE RISK'}{ls_where} — Score **{ls_info.get('score_0_100', 0)}/100** (Peak {ls_info.get('peak_segment_score', 0)}/100, Official NBRO/DMC: `{ls_w_st}`)\n"
+                f"• 🌧️ **Weather Risk & Advisory:** {'⚠️ YES' if wx_info.get('has_risk') else '✓ NORMAL WEATHER'}{wx_where} — Score **{wx_info.get('score_0_100', 0)}/100** (Peak {wx_info.get('peak_segment_score', 0)}/100, Official Met Dept: `{wx_w_st}`)"
+                f"{bulletin_line}\n"
+                f"• 🛡️ **Total Route Risk & Safety:** Total Risk **{risk_str}** • Safety Score **{safety_str}** • Coverage **{cov}% ({conf})**"
+            )
+        else:
+            flood_line = (
+                f"\n• **Flood Hazard Check:** **{flood_lvl}** (Peak Flood Risk {float(flood_risk):.1f}/100 • Sources: {flood_srcs})"
+                if flood_risk is not None else ""
+            )
+            route_risk_block = (
+                f"\n• **Geo Risk & Safety:** Risk **{risk_str}** • Safety **{safety_str}** • Coverage **{cov}% ({conf})**{flood_line}"
+            )
 
         date_line = f" • Date: {session['travel_date']}" if session.get("travel_date") else ""
         return (
@@ -559,9 +591,8 @@ class RouteChatbotService:
             f"• **Selected Option:** {rec.get('route_name')} (`{modes}`)\n"
             f"• **Distance & Time:** {dist} km • {dur_fmt} ({trf} transfer{'s' if trf != 1 else ''})\n"
             f"• **Estimated Cost:** {cost_str} (for {session.get('num_travellers', 1)} traveller{'s' if session.get('num_travellers', 1) > 1 else ''})\n"
-            f"• **Geo Risk & Safety:** Risk **{risk_str}** • Safety **{safety_str}** • Coverage **{cov}% ({conf})**"
-            f"{flood_line}\n"
             f"• **Evaluated Set:** {len(ranked)} feasible routes ({pareto_n} Pareto-optimal)"
+            f"{route_risk_block}"
             f"{itin_block}"
             f"{links_block}\n\n"
             f"**Why This Route Won:**\n{expl}"
@@ -591,6 +622,7 @@ class RouteChatbotService:
             "optimization_result": None,
             "itinerary": None,
             "map_links": None,
+            "route_risk_profile": None,
         }
 
     def _prompt_origin(self, session: Dict[str, Any], greeting: bool = False, prefix: str = "") -> Dict[str, Any]:
