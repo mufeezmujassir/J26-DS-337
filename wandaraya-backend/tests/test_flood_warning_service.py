@@ -42,6 +42,13 @@ def test_glofas_discharge_ratio_scoring_levels():
     assert lvl_sev == "SEVERE_FLOOD_WARNING"
     assert s_sev >= 85.0
 
+    # Minor creek (4.68 m3/s) must NOT raise false river FLOOD_WATCH
+    s_tiny, lvl_tiny, _ = FloodWarningService.score_river_discharge(
+        discharge=4.68, mean_discharge=4.0, max_discharge=12.0, p75_discharge=5.0
+    )
+    assert lvl_tiny == "NONE"
+    assert s_tiny < 15.0
+
 
 def test_google_flood_hub_unconfigured_or_mocked(monkeypatch):
     svc = FloodWarningService()

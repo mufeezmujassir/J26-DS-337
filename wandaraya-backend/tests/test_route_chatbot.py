@@ -146,6 +146,16 @@ def test_chat_endpoint_wired_to_real_best_route_selector(monkeypatch):
     assert "view=map" in res4["map_links"]["interactive_map_url"]
     assert "openstreetmap.org" in res4["map_links"]["openstreetmap_url"]
     assert "google.com/maps" in res4["map_links"]["google_maps_url"]
+    rrp = res4.get("route_risk_profile") or rec.get("route_risk_profile")
+    assert rrp is not None
+    assert rrp["scope"] == "CURRENT_ROUTE_CORRIDOR_ONLY"
+    assert "flood" in rrp and "landslide" in rrp and "weather" in rrp
+    assert "official_warnings" in rrp
+    assert "landslide_warning_status" in rrp["official_warnings"]
+    assert "flood_warning_status" in rrp["official_warnings"]
+    assert "weather_warning_status" in rrp["official_warnings"]
+    assert len(rrp["place_breakdown"]) >= 1
+    assert "Current Route Hazard & Safety Check" in res4["bot_message"]
 
     # Hard impossible budget constraint should surface NO_FEASIBLE_ROUTE honestly (never fabricated)
     res5 = _run_coro_sync(route_assistant_chat(RouteChatRequest(session_id=sid, message="max 1 LKR")))
