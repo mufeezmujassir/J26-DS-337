@@ -47,10 +47,10 @@ def test_guided_multi_turn_qa_slot_flow():
     assert "car" in t3["collected_inputs"]["excluded_modes"]
     assert t3["current_step"] == "ASK_PREFERENCE"
 
-    # Turn 4: select safest -> asks constraints
+    # Turn 4: select safest -> asks constraints (does not hard-block corridors unless user asks)
     t4 = bot.process_message(sid, "Safest route (Lowest Landslide/Weather Risk)")
     assert t4["collected_inputs"]["optimization_preference"] == "safest"
-    assert t4["collected_inputs"]["avoid_high_susceptibility"] is True
+    assert t4["collected_inputs"]["avoid_high_susceptibility"] is False
     assert t4["current_step"] == "ASK_CONSTRAINTS"
 
     # Turn 5: answer with bare-number budget -> ready for optimization
@@ -138,6 +138,14 @@ def test_chat_endpoint_wired_to_real_best_route_selector(monkeypatch):
     assert rec["explanation"]
     assert "car" not in rec["modes"]
     assert rec["route_name"] in res4["bot_message"]
+    assert "Step-by-Step Travel Itinerary" in res4["bot_message"]
+    assert "Route Map Links" in res4["bot_message"]
+    assert res4["itinerary"] is not None
+    assert len(res4["itinerary"]["steps"]) >= 1
+    assert res4["map_links"] is not None
+    assert "view=map" in res4["map_links"]["interactive_map_url"]
+    assert "openstreetmap.org" in res4["map_links"]["openstreetmap_url"]
+    assert "google.com/maps" in res4["map_links"]["google_maps_url"]
 
     # Hard impossible budget constraint should surface NO_FEASIBLE_ROUTE honestly (never fabricated)
     res5 = _run_coro_sync(route_assistant_chat(RouteChatRequest(session_id=sid, message="max 1 LKR")))

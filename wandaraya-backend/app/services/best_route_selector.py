@@ -426,6 +426,11 @@ class BestRouteSelector:
                 "h_susceptibility": seg_risk_info["h_susceptibility"],
                 "e_historical_evidence": seg_risk_info["e_historical_evidence"],
                 "w_weather_trigger": seg_risk_info["w_weather_trigger"],
+                "f_flood_risk": seg_risk_info.get("f_flood_risk", 0.0),
+                "flood_warning_level": seg_risk_info.get("flood_warning_level", "UNKNOWN"),
+                "river_discharge_m3s": seg_risk_info.get("river_discharge_m3s"),
+                "flood_source": seg_risk_info.get("flood_source", "UNAVAILABLE"),
+                "google_flood_hub_status": seg_risk_info.get("google_flood_hub_status", "UNCONFIGURED"),
                 "q_coverage_pct": seg_risk_info["q_coverage_pct"],
                 "q_missing_pct": seg_risk_info["q_missing_pct"],
                 "q_confidence": seg_risk_info["q_confidence"],
@@ -482,6 +487,14 @@ class BestRouteSelector:
         # Aggregate data quality tags
         time_tags = sorted({s["travel_time_data_quality"] for s in evaluated_segments})
         risk_tags = sorted({s["risk_data_quality"] for s in evaluated_segments})
+        flood_scores = [float(s.get("f_flood_risk") or 0.0) for s in evaluated_segments if s.get("f_flood_risk") is not None]
+        flood_rank = {"UNKNOWN": -1, "NONE": 0, "FLOOD_WATCH": 1, "FLOOD_WARNING": 2, "SEVERE_FLOOD_WARNING": 3}
+        highest_flood_lvl = max(
+            (str(s.get("flood_warning_level") or "UNKNOWN") for s in evaluated_segments),
+            key=lambda lv: flood_rank.get(lv, -1),
+            default="UNKNOWN",
+        )
+        flood_srcs = sorted({str(s.get("flood_source") or "UNAVAILABLE") for s in evaluated_segments if s.get("flood_source") not in (None, "UNAVAILABLE")})
 
         return {
             "route_id": route_id,
@@ -512,6 +525,9 @@ class BestRouteSelector:
             "missing_data_pct": agg["missing_data_pct"],
             "risk_confidence": agg["risk_confidence"],
             "regional_regimes": agg["regional_regimes"],
+            "max_flood_risk": round(max(flood_scores), 2) if flood_scores else 0.0,
+            "flood_warning_level": highest_flood_lvl,
+            "flood_sources": flood_srcs,
             "is_connected": is_connected and len(evaluated_segments) > 0,
             "all_segments_valid": all(s["is_valid_segment"] for s in evaluated_segments) and len(evaluated_segments) > 0,
             "has_prohibited_segment": has_prohibited_segment,

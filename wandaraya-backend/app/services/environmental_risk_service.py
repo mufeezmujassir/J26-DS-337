@@ -32,6 +32,7 @@ from scipy.spatial import cKDTree
 
 from app.services.landslide_service import LandslideService, landslide_service, haversine_distance_m
 from app.services.weather_risk_service import WeatherRiskService, weather_risk_service
+from app.services.flood_warning_service import FloodWarningService, flood_warning_service
 from app.services.warning_service import (
     OfficialWarningService,
     warning_service,
@@ -141,6 +142,7 @@ class EnvironmentalRiskAssessment:
     confidence_status: str = "CONFIRMED_DATA"
     fairness_context: Dict[str, Any] = field(default_factory=dict)
     scope_and_assumptions: Dict[str, Any] = field(default_factory=dict)
+    flood_summary: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -168,6 +170,7 @@ class EnvironmentalRiskAssessment:
             "detected_risks": self.detected_risks,
             "landslide_assessment": self.landslide_summary,
             "weather_assessment": self.weather_summary,
+            "flood_assessment": self.flood_summary,
             "nbro_database_status": self.landslide_summary.get("database_status", {}),
             "dmc_flood_warning_integration": self.dmc_status,
             "evidence_and_limitations": self.evidence_and_limitations,
@@ -484,11 +487,13 @@ class EnvironmentalRiskService:
         weather_svc: Optional[WeatherRiskService] = None,
         dmc_adapter: Optional[DMCWarningAdapterInterface] = None,
         warning_svc: Optional[OfficialWarningService] = None,
+        flood_svc: Optional[FloodWarningService] = None,
     ) -> None:
         self.landslide_service = landslide_svc or landslide_service
         self.weather_service = weather_svc or weather_risk_service
         self.dmc_adapter = dmc_adapter or DMCFutureAdapter()
         self.warning_service = warning_svc or warning_service
+        self.flood_service = flood_svc or flood_warning_service
         self._segment_risk_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
 
     @staticmethod
@@ -543,6 +548,7 @@ class EnvironmentalRiskService:
         travel_date: Optional[date] = None,
         weather_snapshot: Optional[Dict[str, Any]] = None,
         buffer_meters: float = 1000.0,
+        flood_snapshot: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Coordinate-based Segment-Level Risk Function: R_i = f(H_i, E_i, W_i, Q_i).
@@ -579,7 +585,14 @@ class EnvironmentalRiskService:
                 bool(weather_snapshot.get("available", True)),
                 str(weather_snapshot.get("status", "LIVE")),
             )
-        cache_key = (rounded_pts, mode.lower(), req_date.isoformat(), w_snap_key, round(buffer_meters, 0))
+        f_snap_key = None
+        if flood_snapshot is not None:
+            f_snap_key = (
+                round(float(flood_snapshot.get("flood_risk_score", 0.0) or 0.0), 1),
+                str(flood_snapshot.get("flood_warning_level", "NONE")),
+                bool(flood_snapshot.get("available", True)),
+            )
+        cache_key = (rounded_pts, mode.lower(), req_date.isoformat(), w_snap_key, f_snap_key, round(buffer_meters, 0))
         if cache_key in self._segment_risk_cache:
             return dict(self._segment_risk_cache[cache_key])
 
@@ -664,6 +677,33 @@ class EnvironmentalRiskService:
         w_ctx = float(w_ctx_info.get("weather_context_score", 0.0) or 0.0)
         w_i = round(min(100.0, 0.65 * w_rain + 0.35 * w_ctx), 2)
 
+        # 2b. F_i from FloodWarningService (Google Flood Hub when licensed, else live GloFAS / GDACS)
+        flood_available = False
+        f_i = 0.0
+        flood_level = "UNKNOWN"
+        flood_q_m3s: Optional[float] = None
+        flood_source = "UNAVAILABLE"
+        g_flood_hub_status = "UNCONFIGURED"
+        if flood_snapshot is not None:
+            flood_available = bool(flood_snapshot.get("available", True))
+            f_i = float(flood_snapshot.get("flood_risk_score", 0.0) or 0.0)
+            flood_level = str(flood_snapshot.get("flood_warning_level", "NONE" if flood_available else "UNKNOWN"))
+            flood_q_m3s = flood_snapshot.get("river_discharge_m3s")
+            flood_source = str(flood_snapshot.get("source", "SNAPSHOT"))
+            g_flood_hub_status = str(flood_snapshot.get("google_flood_hub_status", "UNCONFIGURED"))
+        elif hasattr(self.flood_service, "assess_point_flood"):
+            try:
+                fp = self.flood_service.assess_point_flood(mid_pt[0], mid_pt[1], travel_date=req_date)
+                if hasattr(fp, "available"):
+                    flood_available = bool(fp.available)
+                    f_i = float(fp.flood_risk_score or 0.0)
+                    flood_level = str(fp.flood_warning_level or "NONE")
+                    flood_q_m3s = fp.river_discharge_m3s
+                    flood_source = str(fp.source or "UNAVAILABLE")
+                    g_flood_hub_status = str(fp.google_flood_hub_status or "UNCONFIGURED")
+            except Exception:
+                flood_available = False
+
         # 3. Q_i: Data quality & coverage (never equate missing data with zero risk)
         has_geo_data = lhzm_covered or (ev.get("inspection_count", 0) > 0) or (ev.get("incident_count", 0) > 0) or (ev.get("polygon_count", 0) > 0)
         if has_geo_data and weather_available:
@@ -699,15 +739,25 @@ class EnvironmentalRiskService:
             rain_amp = 0.38 + 0.42 * min(1.0, w_rain / 75.0)
             dyn_geo = min(100.0, geo_base * rain_amp + 0.35 * w_rain)
             raw_r = 0.68 * dyn_geo + 0.32 * w_ctx + uncertainty_penalty
+            if flood_available and flood_level in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING"):
+                raw_r = min(100.0, max(raw_r, 0.72 * raw_r + 0.35 * f_i))
         else:
             regime = "HYDRO_METEOROLOGICAL_PLAIN"
             # Full 0-100 scale for coastal/lowland/dry-zone flood, wind & visibility hazards
             if weather_available:
                 storm_boost = 10.0 if (w_rain >= 50.0 and w_ctx >= 25.0) else 0.0
-                raw_r = min(100.0, 0.65 * w_rain + 0.35 * w_ctx + storm_boost + uncertainty_penalty)
+                hydro_weather = min(100.0, 0.65 * w_rain + 0.35 * w_ctx + storm_boost + uncertainty_penalty)
+                if flood_available and flood_level in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING"):
+                    raw_r = min(100.0, max(hydro_weather, 0.45 * hydro_weather + 0.55 * f_i))
+                elif flood_available:
+                    raw_r = min(100.0, 0.78 * hydro_weather + 0.22 * f_i)
+                else:
+                    raw_r = hydro_weather
             else:
                 # Dynamic seasonal climatological baseline from Sri Lanka station archive + uncertainty
                 raw_r, _, _ = _get_climatological_baseline_risk(mid_pt[0], mid_pt[1], req_date.month)
+                if flood_available and flood_level in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING"):
+                    raw_r = min(100.0, max(raw_r, f_i * 0.85))
 
         seg_risk = round(min(100.0, max(0.0, raw_r * mode_factor)), 2)
         safety_sc = round(100.0 - seg_risk, 2) if cov_pct >= 50.0 else None
@@ -729,6 +779,12 @@ class EnvironmentalRiskService:
             "w_weather_trigger": round(w_i, 2),
             "w_rain_trigger": round(w_rain, 2),
             "w_weather_context": round(w_ctx, 2),
+            "f_flood_risk": round(f_i, 2),
+            "flood_warning_level": flood_level,
+            "river_discharge_m3s": round(flood_q_m3s, 2) if flood_q_m3s is not None else None,
+            "flood_source": flood_source,
+            "google_flood_hub_status": g_flood_hub_status,
+            "flood_available": flood_available,
             "q_coverage_pct": round(cov_pct, 1),
             "q_missing_pct": miss_pct,
             "q_confidence": conf,
@@ -923,6 +979,29 @@ class EnvironmentalRiskService:
                 f"METEOROLOGICAL_ALERT: {risk_level} weather alert along route; max forecast precipitation {max_p:.1f} mm."
             )
 
+        # 2b. Evaluate Flood Warnings (Google Flood Hub when licensed, else GloFAS / GDACS)
+        flood_res: Dict[str, Any] = {
+            "available": False,
+            "status": "FLOOD_DATA_UNAVAILABLE",
+            "highest_warning_level": "UNKNOWN",
+            "max_flood_risk_score": 0.0,
+        }
+        if hasattr(self.flood_service, "assess_route_flood"):
+            try:
+                raw_f = self.flood_service.assess_route_flood(route_coordinates, travel_date=travel_date)
+                if isinstance(raw_f, dict) and "status" in raw_f:
+                    flood_res = raw_f
+            except Exception as e:
+                logger.debug(f"Route flood assessment skipped: {e}")
+
+        flood_alert_status = str(flood_res.get("status", "FLOOD_DATA_UNAVAILABLE"))
+        max_flood_score = float(flood_res.get("max_flood_risk_score", 0.0) or 0.0)
+        if flood_alert_status in ("ACTIVE_FLOOD_WARNING", "FLOOD_WATCH"):
+            detected_risks.append(
+                f"FLOOD_HAZARD_ALERT: {flood_res.get('highest_warning_level')} along route "
+                f"(peak flood risk {max_flood_score:.1f}/100, source: {', '.join(flood_res.get('sources_checked', [])) or 'GLOFAS'})."
+            )
+
         # 3. Correlate Landslide Hazards with Weather API to Assess Research-Model Trigger Conditions
         weather_points = w_res.get("weather_points", [])
         hazards = ls_res.get("hazards", [])
@@ -1111,6 +1190,16 @@ class EnvironmentalRiskService:
         if not w_res.get("available", False) and unified_status != "RISK_DATA_UNAVAILABLE":
             total_risk_score = max(total_risk_score, 15)
 
+        score_flood = 0
+        if flood_res.get("available", False):
+            score_flood = int(round(max_flood_score))
+            if flood_alert_status in ("ACTIVE_FLOOD_WARNING", "FLOOD_WATCH"):
+                total_risk_score = int(min(100, max(total_risk_score, round(0.45 * total_risk_score + 0.55 * max_flood_score))))
+                if unified_status == "NO_RISK_DETECTED":
+                    unified_status = "RISK_DETECTED"
+            elif max_flood_score > 0.0 and regional_regime == "HYDRO_METEOROLOGICAL_PLAIN":
+                total_risk_score = int(min(100, round(0.82 * total_risk_score + 0.18 * max_flood_score)))
+
         if unified_status == "RISK_DATA_UNAVAILABLE":
             total_risk_score = 0
             risk_rating = "UNKNOWN"
@@ -1129,6 +1218,9 @@ class EnvironmentalRiskService:
             "landslide_proximity_score": score_ls,
             "weather_severity_score": score_w,
             "compound_trigger_score": score_compound,
+            "flood_hazard_score": score_flood,
+            "flood_warning_level": flood_res.get("highest_warning_level", "UNKNOWN"),
+            "google_flood_hub_status": flood_res.get("google_flood_hub_status", "UNCONFIGURED"),
             "total_score": total_risk_score,
             "max_possible_score": 100,
             "active_landslide_warnings_count": active_warnings_count,
@@ -1276,6 +1368,7 @@ class EnvironmentalRiskService:
             confidence_status=confidence,
             fairness_context=fairness_ctx,
             scope_and_assumptions=self.get_scope_and_assumptions(),
+            flood_summary=flood_res,
         )
 
 

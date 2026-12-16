@@ -1271,6 +1271,10 @@
       <div class="brand-badge">Component 2: Multimodal & Scenic</div>
     </div>
     <div class="header-actions">
+      <button id="toggle-workspace-btn" type="button" onclick="toggleMapWorkspace()" style="background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.45); border-radius: 999px; padding: 6px 14px; font-size: 11.5px; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 6px;">
+        <span>🗺️</span>
+        <span id="toggle-workspace-label">Switch to Map Explorer</span>
+      </button>
       <button id="open-chatbot-btn" type="button" onclick="toggleChatbotDrawer(true)" style="background: linear-gradient(135deg, #00d2ff, #3b82f6); color: #050a18; border: none; border-radius: 999px; padding: 6px 14px; font-size: 11.5px; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 6px; box-shadow: 0 0 14px rgba(0,210,255,0.35);">
         <span>💬</span>
         <span>AI Route Assistant</span>
@@ -3678,8 +3682,34 @@
       setTimeout(() => { if (map) map.invalidateSize(); }, 500);
       setTimeout(() => { if (map) map.invalidateSize(); }, 1200);
 
-      // Initial route evaluation on load
-      calculateRoute();
+      // Check URL params for deep-link map open (?view=map&origin=...&destination=...)
+      const urlParams = new URLSearchParams(window.location.search);
+      const viewMode = urlParams.get('view');
+      if (viewMode === 'map') {
+        const pOrigin = urlParams.get('origin');
+        const pDest = urlParams.get('destination');
+        const pPref = urlParams.get('pref');
+        const pBudget = urlParams.get('budget');
+        const pTrav = urlParams.get('travellers');
+        const pDate = urlParams.get('date');
+        const pModes = urlParams.get('modes');
+        if (pOrigin && document.getElementById('origin-input')) document.getElementById('origin-input').value = pOrigin;
+        if (pDest && document.getElementById('dest-input')) document.getElementById('dest-input').value = pDest;
+        if (pPref && document.getElementById('opt-preference-select')) document.getElementById('opt-preference-select').value = pPref;
+        if (pBudget && document.getElementById('max-budget-input')) document.getElementById('max-budget-input').value = pBudget;
+        if (pTrav && document.getElementById('num-travellers-input')) document.getElementById('num-travellers-input').value = pTrav;
+        if (pDate && document.getElementById('travel-date-input')) document.getElementById('travel-date-input').value = pDate;
+        if (pModes) {
+          const allowList = pModes.split(',').map(s => s.trim().toLowerCase());
+          document.querySelectorAll('.mode-allow-cb').forEach(cb => {
+            cb.checked = allowList.includes(cb.value);
+          });
+        }
+        setWorkspaceMode('map');
+        calculateRoute();
+      } else {
+        setWorkspaceMode('chat');
+      }
     });
 
     window.addEventListener('load', () => {
@@ -3688,13 +3718,88 @@
     });
 
     // =========================================================
-    // GUIDED TRAVEL CHATBOT (WANDARAYA COMPONENT 2)
+    // GUIDED TRAVEL CHATBOT FIRST WORKSPACE (WANDARAYA COMPONENT 2)
     // =========================================================
     const chatSessionId = 'web-' + Math.random().toString(36).slice(2, 10);
     let chatInitialized = false;
     let chatBusy = false;
+    let currentWorkspaceMode = 'chat'; // 'chat' (chatbot-first) | 'map' (map explorer + drawer)
+
+    function setWorkspaceMode(mode) {
+      currentWorkspaceMode = mode === 'map' ? 'map' : 'chat';
+      const appEl = document.querySelector('.app-container');
+      const drawer = document.getElementById('chatbot-drawer');
+      const fab = document.getElementById('chat-fab');
+      const label = document.getElementById('toggle-workspace-label');
+
+      if (currentWorkspaceMode === 'chat') {
+        if (appEl) appEl.style.display = 'none';
+        if (fab) fab.style.display = 'none';
+        if (label) label.textContent = 'Switch to Map Explorer';
+        if (drawer) {
+          drawer.style.display = 'flex';
+          drawer.style.position = 'fixed';
+          drawer.style.left = '50%';
+          drawer.style.top = '72px';
+          drawer.style.bottom = '16px';
+          drawer.style.right = 'auto';
+          drawer.style.transform = 'translateX(-50%)';
+          drawer.style.width = '820px';
+          drawer.style.maxWidth = 'calc(100vw - 24px)';
+          drawer.style.height = 'calc(100vh - 90px)';
+          drawer.style.maxHeight = 'calc(100vh - 90px)';
+        }
+        if (!chatInitialized) {
+          chatInitialized = true;
+          sendChatMessage('', true);
+        }
+        setTimeout(() => document.getElementById('chat-input')?.focus(), 120);
+      } else {
+        if (appEl) appEl.style.display = '';
+        if (fab) fab.style.display = 'flex';
+        if (label) label.textContent = 'Back to Chatbot View';
+        if (drawer) {
+          drawer.style.left = 'auto';
+          drawer.style.top = 'auto';
+          drawer.style.right = '20px';
+          drawer.style.bottom = '74px';
+          drawer.style.transform = 'none';
+          drawer.style.width = '400px';
+          drawer.style.maxWidth = 'calc(100vw - 24px)';
+          drawer.style.height = '540px';
+          drawer.style.maxHeight = 'calc(100vh - 100px)';
+          drawer.style.display = 'none';
+        }
+        if (typeof map !== 'undefined' && map) {
+          setTimeout(() => map.invalidateSize(), 120);
+          setTimeout(() => map.invalidateSize(), 360);
+        }
+      }
+    }
+
+    function toggleMapWorkspace() {
+      setWorkspaceMode(currentWorkspaceMode === 'chat' ? 'map' : 'chat');
+      if (currentWorkspaceMode === 'map' && currentPlanData) {
+        renderResults(currentPlanData);
+      }
+    }
+
+    function openRecommendedMapView() {
+      setWorkspaceMode('map');
+      if (currentPlanData) {
+        renderResults(currentPlanData);
+      } else {
+        calculateRoute();
+      }
+    }
 
     function toggleChatbotDrawer(forceOpen) {
+      if (currentWorkspaceMode === 'chat') {
+        if (forceOpen === false) {
+          setWorkspaceMode('map');
+        }
+        return;
+      }
       const drawer = document.getElementById('chatbot-drawer');
       if (!drawer) return;
       const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.style.display === 'none';
@@ -3719,10 +3824,11 @@
       const escaped = escapeHtmlChat(text);
       return escaped
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" style="color:#38bdf8;text-decoration:underline;">$1</a>')
         .replace(/\n/g, '<br>');
     }
 
-    function appendChatBubble(role, text) {
+    function appendChatBubble(role, text, itinerary = null, mapLinks = null) {
       const box = document.getElementById('chat-messages');
       if (!box) return;
       const wrap = document.createElement('div');
@@ -3730,11 +3836,11 @@
       wrap.style.justifyContent = role === 'user' ? 'flex-end' : 'flex-start';
 
       const bubble = document.createElement('div');
-      bubble.style.maxWidth = '86%';
-      bubble.style.padding = '9px 12px';
+      bubble.style.maxWidth = '90%';
+      bubble.style.padding = '10px 14px';
       bubble.style.borderRadius = role === 'user' ? '12px 12px 2px 12px' : '12px 12px 12px 2px';
-      bubble.style.fontSize = '12px';
-      bubble.style.lineHeight = '1.45';
+      bubble.style.fontSize = '12.5px';
+      bubble.style.lineHeight = '1.5';
       bubble.style.wordBreak = 'break-word';
       if (role === 'user') {
         bubble.style.background = 'linear-gradient(135deg, #00d2ff, #2563eb)';
@@ -3745,6 +3851,62 @@
         bubble.style.border = '1px solid rgba(148, 163, 184, 0.25)';
         bubble.style.color = '#e2e8f0';
         bubble.innerHTML = formatChatMarkdown(text);
+
+        if (mapLinks && (mapLinks.interactive_map_url || mapLinks.google_maps_url || mapLinks.openstreetmap_url)) {
+          const btnRow = document.createElement('div');
+          btnRow.style.display = 'flex';
+          btnRow.style.flexWrap = 'wrap';
+          btnRow.style.gap = '8px';
+          btnRow.style.marginTop = '10px';
+          btnRow.style.paddingTop = '8px';
+          btnRow.style.borderTop = '1px solid rgba(148,163,184,0.2)';
+
+          const openMapBtn = document.createElement('button');
+          openMapBtn.type = 'button';
+          openMapBtn.textContent = '🗺️ Open Interactive Route Map';
+          openMapBtn.style.background = 'linear-gradient(135deg, #10b981, #059669)';
+          openMapBtn.style.color = '#03150e';
+          openMapBtn.style.fontWeight = '800';
+          openMapBtn.style.fontSize = '11.5px';
+          openMapBtn.style.padding = '6px 12px';
+          openMapBtn.style.border = 'none';
+          openMapBtn.style.borderRadius = '8px';
+          openMapBtn.style.cursor = 'pointer';
+          openMapBtn.onclick = () => openRecommendedMapView();
+          btnRow.appendChild(openMapBtn);
+
+          if (mapLinks.google_maps_url) {
+            const gLink = document.createElement('a');
+            gLink.href = mapLinks.google_maps_url;
+            gLink.target = '_blank';
+            gLink.textContent = 'Google Maps ↗';
+            gLink.style.background = 'rgba(56,189,248,0.14)';
+            gLink.style.border = '1px solid rgba(56,189,248,0.45)';
+            gLink.style.color = '#7dd3fc';
+            gLink.style.fontSize = '11px';
+            gLink.style.fontWeight = '700';
+            gLink.style.padding = '6px 10px';
+            gLink.style.borderRadius = '8px';
+            gLink.style.textDecoration = 'none';
+            btnRow.appendChild(gLink);
+          }
+          if (mapLinks.openstreetmap_url) {
+            const oLink = document.createElement('a');
+            oLink.href = mapLinks.openstreetmap_url;
+            oLink.target = '_blank';
+            oLink.textContent = 'OpenStreetMap ↗';
+            oLink.style.background = 'rgba(255,255,255,0.06)';
+            oLink.style.border = '1px solid rgba(148,163,184,0.35)';
+            oLink.style.color = '#cbd5e1';
+            oLink.style.fontSize = '11px';
+            oLink.style.fontWeight = '700';
+            oLink.style.padding = '6px 10px';
+            oLink.style.borderRadius = '8px';
+            oLink.style.textDecoration = 'none';
+            btnRow.appendChild(oLink);
+          }
+          bubble.appendChild(btnRow);
+        }
       }
       wrap.appendChild(bubble);
       box.appendChild(wrap);
@@ -3873,7 +4035,7 @@
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        appendChatBubble('bot', data.bot_message || 'Ready.');
+        appendChatBubble('bot', data.bot_message || 'Ready.', data.itinerary || null, data.map_links || null);
         renderChatChips(data.collected_inputs);
         renderQuickReplies(data.quick_replies || []);
         if (data.optimization_result) {

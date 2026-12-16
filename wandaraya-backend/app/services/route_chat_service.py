@@ -21,6 +21,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 from app.services.island_geocoder import IslandGeocoder
 
@@ -292,12 +293,14 @@ class RouteChatbotService:
         session = self.get_or_create_session(session_id)
         session["last_result"] = opt_res
 
-        formatted_msg = self.format_optimization_reply(session, opt_res)
+        formatted_msg, itinerary, map_links = self.build_itinerary_and_reply(session, opt_res)
         session["history"].append({"sender": "bot", "text": formatted_msg})
 
         turn["bot_message"] = formatted_msg
         turn["is_completed"] = True
         turn["optimization_result"] = opt_res
+        turn["itinerary"] = itinerary
+        turn["map_links"] = map_links
         turn["quick_replies"] = [
             "Switch to Safest",
             "Switch to Cheapest",
@@ -308,9 +311,159 @@ class RouteChatbotService:
         return turn
 
     @staticmethod
-    def format_optimization_reply(session: Dict[str, Any], opt_res: Dict[str, Any]) -> str:
+    def build_itinerary_and_reply(
+        session: Dict[str, Any],
+        opt_res: Dict[str, Any],
+    ) -> Tuple[str, Optional[Dict[str, Any]], Optional[Dict[str, str]]]:
         """
-        Builds a strictly factual summary from BestRouteSelector output.
+        Builds structured step-by-step Travel Itinerary + clickable Map Links + strictly
+        factual summary from BestRouteSelector output. Never fabricates risk scores,
+        fares, or unavailable live feeds.
+        """
+        status = opt_res.get("status", "OPTIMAL")
+        origin = session.get("origin") or (opt_res.get("origin") or {}).get("name") or "Origin"
+        dest = session.get("destination") or (opt_res.get("destination") or {}).get("name") or "Destination"
+        pref = opt_res.get("optimization_preference", session.get("optimization_preference", "best_balanced"))
+
+        if status == "NO_FEASIBLE_ROUTE" or not opt_res.get("recommended_route"):
+            diag = opt_res.get("feasibility_diagnostics") or {}
+            suggs = diag.get("suggestions") or []
+            reasons = diag.get("rejection_reasons") or {}
+            reason_txt = ", ".join(f"{k} ({v})" for k, v in reasons.items()) if reasons else "constraints could not be met"
+            sugg_txt = "\n".join(f"• {s}" for s in suggs) if suggs else "• Try relaxing budget, duration, transfers, or allowed modes."
+            msg = (
+                f"⚠️ **No Feasible Route Found for {origin} → {dest}**\n\n"
+                f"Checked {diag.get('total_candidates_evaluated', 0)} candidate routes under your hard constraints ({reason_txt}).\n\n"
+                f"**Suggestions:**\n{sugg_txt}"
+            )
+            return msg, None, None
+
+        rec = opt_res["recommended_route"]
+        segments = rec.get("segments") or []
+
+        # Collapse consecutive hops that share the exact same mode and service line
+        steps: List[Dict[str, Any]] = []
+        for seg in segments:
+            mode = str(seg.get("mode") or "road").lower()
+            raw_lbl = str(seg.get("label") or mode.upper()).strip()
+            service_key = raw_lbl.split(" (via ")[0].strip()
+            from_n = str(seg.get("from_name") or seg.get("from_node") or "Start")
+            to_n = str(seg.get("to_name") or seg.get("to_node") or "End")
+            dist_v = float(seg.get("distance_km") or 0.0)
+            time_v = float(seg["travel_time_min"]) if seg.get("travel_time_min") is not None else None
+            cost_v = float(seg["cost_lkr"]) if seg.get("cost_lkr") is not None else None
+            risk_v = float(seg["segment_risk"]) if seg.get("segment_risk") is not None else None
+            dq_v = str(seg.get("travel_time_data_quality") or "ESTIMATED")
+
+            can_merge = (
+                bool(steps)
+                and steps[-1]["mode"] == mode
+                and mode in ("rail", "car", "road", "bike", "walking")
+                and steps[-1]["_service_key"] == service_key
+            )
+            if can_merge:
+                prev = steps[-1]
+                prev["to_location"] = to_n
+                if to_n not in prev["stops"]:
+                    prev["stops"].append(to_n)
+                prev["distance_km"] = round(prev["distance_km"] + dist_v, 2)
+                if time_v is not None:
+                    prev["travel_time_min"] = round((prev["travel_time_min"] or 0.0) + time_v, 1)
+                if cost_v is not None:
+                    prev["cost_lkr"] = round((prev["cost_lkr"] or 0.0) + cost_v, 2)
+                if risk_v is not None:
+                    prev["segment_risk"] = round(max(prev["segment_risk"] or 0.0, risk_v), 1)
+                prev["hop_count"] += 1
+            else:
+                steps.append({
+                    "step_number": len(steps) + 1,
+                    "mode": mode,
+                    "from_location": from_n,
+                    "to_location": to_n,
+                    "service_label": raw_lbl,
+                    "_service_key": service_key,
+                    "stops": [from_n] if from_n == to_n else [from_n, to_n],
+                    "distance_km": round(dist_v, 2),
+                    "travel_time_min": round(time_v, 1) if time_v is not None else None,
+                    "cost_lkr": round(cost_v, 2) if cost_v is not None else None,
+                    "segment_risk": round(risk_v, 1) if risk_v is not None else None,
+                    "data_quality": dq_v,
+                    "hop_count": 1,
+                })
+
+        for idx, st in enumerate(steps, start=1):
+            st["step_number"] = idx
+            st.pop("_service_key", None)
+
+        itinerary = {
+            "title": f"{origin} to {dest} — {rec.get('route_name')}",
+            "origin": origin,
+            "destination": dest,
+            "travel_date": session.get("travel_date"),
+            "num_travellers": int(session.get("num_travellers") or 1),
+            "optimization_preference": pref,
+            "total_distance_km": rec.get("distance_km"),
+            "total_time_formatted": rec.get("travel_time_formatted") or f"{rec.get('travel_time_min')} min",
+            "total_cost_lkr": rec.get("total_cost_lkr"),
+            "route_risk": rec.get("route_risk"),
+            "safety_score": rec.get("safety_score"),
+            "transfers": rec.get("transfers", 0),
+            "steps": steps,
+        }
+
+        # Build Map Links from exact coordinates + query params
+        orig_obj = opt_res.get("origin") or {}
+        dest_obj = opt_res.get("destination") or {}
+        o_coord = session.get("origin_coord") or (orig_obj.get("lat"), orig_obj.get("lon"))
+        d_coord = session.get("destination_coord") or (dest_obj.get("lat"), dest_obj.get("lon"))
+
+        allowed_modes = session.get("allowed_modes") or ALL_MODES
+        modes_csv = ",".join(allowed_modes)
+        query_parts = [
+            "view=map",
+            f"origin={quote(str(origin))}",
+            f"destination={quote(str(dest))}",
+            f"pref={quote(str(pref))}",
+            f"modes={quote(modes_csv)}",
+            f"travellers={int(session.get('num_travellers') or 1)}",
+        ]
+        if session.get("max_budget_lkr") is not None:
+            query_parts.append(f"budget={session['max_budget_lkr']}")
+        if session.get("travel_date"):
+            query_parts.append(f"date={quote(str(session['travel_date']))}")
+        interactive_map_path = "/?" + "&".join(query_parts)
+
+        map_links: Dict[str, str] = {
+            "interactive_map_path": interactive_map_path,
+            "interactive_map_url": f"http://127.0.0.1:8000{interactive_map_path}",
+        }
+        if o_coord and d_coord and o_coord[0] is not None and d_coord[0] is not None:
+            lat1, lon1 = float(o_coord[0]), float(o_coord[1])
+            lat2, lon2 = float(d_coord[0]), float(d_coord[1])
+            rec_modes = [str(m).lower() for m in (rec.get("modes") or [])]
+            g_mode = "transit" if any(m in ("rail", "bus") for m in rec_modes) else ("walking" if rec_modes == ["walking"] else "driving")
+            map_links["google_maps_url"] = (
+                f"https://www.google.com/maps/dir/?api=1&origin={lat1:.5f},{lon1:.5f}"
+                f"&destination={lat2:.5f},{lon2:.5f}&travelmode={g_mode}"
+            )
+            map_links["openstreetmap_url"] = (
+                f"https://www.openstreetmap.org/directions?route={lat1:.5f}%2C{lon1:.5f}%3B{lat2:.5f}%2C{lon2:.5f}"
+            )
+
+        reply = RouteChatbotService.format_optimization_reply(
+            session, opt_res, itinerary=itinerary, map_links=map_links
+        )
+        return reply, itinerary, map_links
+
+    @staticmethod
+    def format_optimization_reply(
+        session: Dict[str, Any],
+        opt_res: Dict[str, Any],
+        itinerary: Optional[Dict[str, Any]] = None,
+        map_links: Optional[Dict[str, str]] = None,
+    ) -> str:
+        """
+        Builds a strictly factual summary + full itinerary + map links from BestRouteSelector output.
         Never fabricates risk scores, fares, or unavailable live feeds.
         """
         status = opt_res.get("status", "OPTIMAL")
@@ -347,6 +500,38 @@ class RouteChatbotService:
         ranked = opt_res.get("ranked_routes") or []
         pareto_n = len(opt_res.get("pareto_front_ids") or [])
 
+        mode_emoji = {
+            "rail": "🚆",
+            "bus": "🚌",
+            "car": "🚗",
+            "road": "🛣️",
+            "bike": "🚲",
+            "walking": "🚶",
+            "transfer": "🔄",
+        }
+        itin_lines = []
+        for st in (itinerary or {}).get("steps", []):
+            em = mode_emoji.get(st["mode"], "📍")
+            t_str = f"{st['travel_time_min']:.0f} min" if st.get("travel_time_min") is not None else "Time N/A"
+            c_str = f"LKR {st['cost_lkr']:,.0f}" if st.get("cost_lkr") is not None else "Cost N/A"
+            r_str = f"Risk {st['segment_risk']:.1f}/100" if st.get("segment_risk") is not None else "Risk N/A"
+            stops_note = f" ({len(st['stops'])} stops)" if len(st.get("stops", [])) > 2 else ""
+            itin_lines.append(
+                f"{st['step_number']}. {em} **{st['mode'].upper()}**: {st['from_location']} → {st['to_location']}{stops_note} "
+                f"— {st['distance_km']} km • {t_str} • {c_str} • {r_str} [{st['data_quality']}]"
+            )
+        itin_block = ("\n\n**Step-by-Step Travel Itinerary:**\n" + "\n".join(itin_lines)) if itin_lines else ""
+
+        links_lines = []
+        if map_links:
+            if map_links.get("interactive_map_url"):
+                links_lines.append(f"• Interactive Geo-Risk Route Map: {map_links['interactive_map_url']}")
+            if map_links.get("google_maps_url"):
+                links_lines.append(f"• Google Maps Directions: {map_links['google_maps_url']}")
+            if map_links.get("openstreetmap_url"):
+                links_lines.append(f"• OpenStreetMap Route: {map_links['openstreetmap_url']}")
+        links_block = ("\n\n**Route Map Links:**\n" + "\n".join(links_lines)) if links_lines else ""
+
         alts_lines = []
         for cand in ranked[:3]:
             if cand.get("route_id") == rec.get("route_id"):
@@ -360,16 +545,27 @@ class RouteChatbotService:
             )
         alts_block = ("\n\n**Other Pareto / Ranked Alternatives:**\n" + "\n".join(alts_lines)) if alts_lines else ""
 
+        flood_lvl = rec.get("flood_warning_level", "UNKNOWN")
+        flood_risk = rec.get("max_flood_risk")
+        flood_srcs = ", ".join(rec.get("flood_sources") or []) or "Not reached"
+        flood_line = (
+            f"\n• **Flood Hazard Check:** **{flood_lvl}** (Peak Flood Risk {float(flood_risk):.1f}/100 • Sources: {flood_srcs})"
+            if flood_risk is not None else ""
+        )
+
+        date_line = f" • Date: {session['travel_date']}" if session.get("travel_date") else ""
         return (
-            f"🎯 **Best Recommended Route ({pref.replace('_', ' ').title()}): {origin} → {dest}**\n\n"
+            f"🎯 **Best Recommended Route ({pref.replace('_', ' ').title()}): {origin} → {dest}{date_line}**\n\n"
             f"• **Selected Option:** {rec.get('route_name')} (`{modes}`)\n"
             f"• **Distance & Time:** {dist} km • {dur_fmt} ({trf} transfer{'s' if trf != 1 else ''})\n"
             f"• **Estimated Cost:** {cost_str} (for {session.get('num_travellers', 1)} traveller{'s' if session.get('num_travellers', 1) > 1 else ''})\n"
-            f"• **Geo Risk & Safety:** Risk **{risk_str}** • Safety **{safety_str}** • Coverage **{cov}% ({conf})**\n"
-            f"• **Evaluated Set:** {len(ranked)} feasible routes ({pareto_n} Pareto-optimal)\n\n"
+            f"• **Geo Risk & Safety:** Risk **{risk_str}** • Safety **{safety_str}** • Coverage **{cov}% ({conf})**"
+            f"{flood_line}\n"
+            f"• **Evaluated Set:** {len(ranked)} feasible routes ({pareto_n} Pareto-optimal)"
+            f"{itin_block}"
+            f"{links_block}\n\n"
             f"**Why This Route Won:**\n{expl}"
-            f"{alts_block}\n\n"
-            f"🗺️ *I have loaded this route and its segment-level hazards onto your interactive map!*"
+            f"{alts_block}"
         )
 
     # ------------------------------------------------------------------
@@ -393,6 +589,8 @@ class RouteChatbotService:
             "ready_for_optimization": ready,
             "best_select_request": self.build_best_select_payload(session) if ready else None,
             "optimization_result": None,
+            "itinerary": None,
+            "map_links": None,
         }
 
     def _prompt_origin(self, session: Dict[str, Any], greeting: bool = False, prefix: str = "") -> Dict[str, Any]:
@@ -575,7 +773,6 @@ class RouteChatbotService:
         t = text.lower()
         if "safe" in t or "risk" in t or "hazard" in t:
             session["optimization_preference"] = "safest"
-            session["avoid_high_susceptibility"] = True
         elif "fast" in t or "quick" in t or "time" in t:
             session["optimization_preference"] = "fastest"
         elif "cheap" in t or "cost" in t or "low fare" in t:

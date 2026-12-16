@@ -64,6 +64,7 @@ from app.services.transfer_loader import build_transfers, haversine as haversine
 from app.services.scenic_service import scenic_service
 from app.services.fare_verifier import fare_verifier
 from app.services.environmental_risk_service import environmental_risk_service, get_model_risk_category
+from app.services.flood_warning_service import flood_warning_service
 from app.services.landslide_service import landslide_service
 from app.services.warning_service import warning_service, STATUS_ACTIVE, STATUS_NONE_FOUND, STATUS_UNKNOWN
 from app.services.ragro import RAGROOptimizer, RAGROConfig
@@ -1018,7 +1019,32 @@ async def plan_journey(
             )
             return corridor_weather_cache[best_k]
 
-        # Pre-tag edges with coordinate-based region-fair risk (NBRO + live weather) for Dijkstra & RAGRO
+        # Sample corridor hydrological flood telemetry once (start, midpoint, end)
+        # so pre-tagging island-wide graph edges never fires hundreds of blocking HTTP requests.
+        corridor_flood_cache: Dict[Tuple[float, float], Dict[str, Any]] = {}
+        for flat, flon in sample_weather_pts:
+            fk = (round(flat, 1), round(flon, 1))
+            if fk not in corridor_flood_cache:
+                try:
+                    fp = flood_warning_service.assess_point_flood(flat, flon, travel_date=parsed_travel_date)
+                    corridor_flood_cache[fk] = fp.to_dict()
+                except Exception:
+                    corridor_flood_cache[fk] = {
+                        "available": False,
+                        "flood_risk_score": 0.0,
+                        "flood_warning_level": "UNKNOWN",
+                        "source": "UNAVAILABLE",
+                        "google_flood_hub_status": "UNCONFIGURED",
+                    }
+
+        def _nearest_corridor_flood(lat: float, lon: float) -> Dict[str, Any]:
+            best_k = min(
+                corridor_flood_cache.keys(),
+                key=lambda k: (k[0] - lat) ** 2 + (k[1] - lon) ** 2,
+            )
+            return corridor_flood_cache[best_k]
+
+        # Pre-tag edges with coordinate-based region-fair risk (NBRO + live weather + flood) for Dijkstra & RAGRO
         for u, to_dict in graph.edges.items():
             u_node = graph.get_node(u)
             for to_node, edge_list in to_dict.items():
@@ -1036,8 +1062,9 @@ async def plan_journey(
                             _GLOBAL_SUSC_CACHE[s_key] = (susc_val, haz_class)
 
                         w_snap = _nearest_corridor_weather(mid_lat, mid_lon)
+                        f_snap = _nearest_corridor_flood(mid_lat, mid_lon)
                         seg_dist_e = float(edge.attributes.get("distance_km") or 0.0)
-                        if "_geo_eval_done" in edge.attributes and edge.attributes.get("_w_snap_key") == (w_snap.get("available"), w_snap.get("precipitation_mm")):
+                        if "_geo_eval_done" in edge.attributes and edge.attributes.get("_w_snap_key") == (w_snap.get("available"), w_snap.get("precipitation_mm"), f_snap.get("flood_risk_score")):
                             continue
                         seg_eval_e = environmental_risk_service.evaluate_segment_risk(
                             segment_coordinates=[(u_node.lat, u_node.lon), (mid_lat, mid_lon), (v_node.lat, v_node.lon)],
@@ -1045,9 +1072,10 @@ async def plan_journey(
                             distance_km=seg_dist_e,
                             travel_date=parsed_travel_date,
                             weather_snapshot=w_snap,
+                            flood_snapshot=f_snap,
                         )
                         edge.attributes["_geo_eval_done"] = True
-                        edge.attributes["_w_snap_key"] = (w_snap.get("available"), w_snap.get("precipitation_mm"))
+                        edge.attributes["_w_snap_key"] = (w_snap.get("available"), w_snap.get("precipitation_mm"), f_snap.get("flood_risk_score"))
                         edge_risk = round(float(seg_eval_e["segment_risk"]), 1)
                         edge.attributes["environmental_risk_score"] = edge_risk
                         edge.attributes["segment_risk"] = edge_risk
