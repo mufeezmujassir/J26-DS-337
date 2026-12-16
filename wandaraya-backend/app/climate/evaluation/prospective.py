@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 from collections import Counter
 
 PROTOCOL_VERSION = "stage12_4g_prospective_protocol_v1"
-DATASET_VERSION = "stage12_4g_prospective_review_v1"
-SAMPLING_SEED = "wandaraya-stage12.4g-prospective-v1-20261021"
+DATASET_VERSION = os.getenv("STAGE12_4G_DATASET_VERSION", "stage12_4g_prospective_review_v1")
+SAMPLING_SEED = os.getenv("STAGE12_4G_SAMPLING_SEED", "wandaraya-stage12.4g-prospective-v1-20261021")
 BOOTSTRAP_SEED = 12404
 BOOTSTRAP_ITERATIONS = 10_000
-TARGET_QUERY_COUNT = 72
+TARGET_QUERY_COUNT = int(os.getenv("STAGE12_4G_TARGET_QUERIES", "72"))
 MIN_COMPLETE_QUERIES = 60
 MIN_INDEPENDENT_CLUSTERS = 15
 PRACTICAL_IMPROVEMENT = 0.01

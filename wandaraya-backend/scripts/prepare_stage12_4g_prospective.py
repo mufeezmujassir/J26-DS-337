@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from app.climate.evaluation.prospective import (DATASET_VERSION, PROTOCOL_VERSION,
     SAMPLING_SEED, TARGET_QUERY_COUNT, deterministic_sample, protocol, sha256_json)
 
-OUT = ROOT / "data" / "evaluation" / "stage12_4g"
+OUT = Path(os.getenv("STAGE12_4G_OUTPUT_DIR", str(ROOT / "data" / "evaluation" / "stage12_4g")))
 REPORTS = ROOT / "data" / "reports"
 HISTORICAL_GT = ROOT / "data" / "evaluation" / "stage12_4e2" / "stage12_4e2_ground_truth_v1.csv"
 
@@ -146,7 +146,19 @@ def main():
         frozen=protocol(configs)
         dump(OUT/"prospective_protocol_manifest.json",frozen)
         all_rows=inventory(conn); prohibited=historical_queries()
-        eligible=[r for r in all_rows if (r["attraction_id"],r["activity_type_id"]) not in prohibited]
+        excluded_manifest = os.getenv("STAGE12_4G_EXCLUDE_MANIFEST", "")
+        excluded = set()
+        if excluded_manifest:
+            manifest_path = Path(excluded_manifest)
+            if not manifest_path.exists():
+                raise RuntimeError(f"Exclusion manifest not found: {manifest_path}")
+            prior = json.loads(manifest_path.read_text(encoding="utf-8"))
+            excluded = {
+                (int(str(value).split(":", 1)[0]), int(str(value).split(":", 1)[1]))
+                for value in prior.get("selected_query_ids", [])
+            }
+        eligible=[r for r in all_rows if (r["attraction_id"],r["activity_type_id"]) not in prohibited
+                  and (r["attraction_id"],r["activity_type_id"]) not in excluded]
         selected=deterministic_sample(eligible)
         selected_keys={(r["attraction_id"],r["activity_type_id"]) for r in selected}
         for row in all_rows:
@@ -173,7 +185,7 @@ def main():
         cluster_counts=Counter(r["climate_source_identity"] for r in selected)
         audit={"status":"PASS","dataset_version":DATASET_VERSION,"seed":SAMPLING_SEED,
             "candidate_inventory_queries":len(all_rows),"independent_eligible_queries":len(eligible),
-            "historical_queries_excluded":len(prohibited),"selected_queries":len(selected),"selected_month_items":len(monthly),
+            "historical_queries_excluded":len(prohibited),"previous_packet_queries_excluded":len(excluded),"selected_queries":len(selected),"selected_month_items":len(monthly),
             "overlap_with_stage12_4e2":len(selected_keys & prohibited),"independent_climate_clusters":len(cluster_counts),
             "climate_cluster_counts":dict(sorted(cluster_counts.items())),
             "districts":len({r['district'] for r in selected}),"activities":len({r['activity_type_id'] for r in selected}),
@@ -207,10 +219,11 @@ Fill `reviewer_id`, `reviewer_expertise`, an ISO-8601 `review_timestamp`, `evide
             "integration_flags":{"composition":False,"seasonality_evidence":False,"production_reranking":False},
             "limitations":[f"Feasibility target; {len(cluster_counts)} available selected climate-source clusters do not guarantee statistical power.","No prospective human judgments exist at protocol freeze."]}
         now=datetime.now(timezone.utc)
+        run_version = os.getenv("STAGE12_4G_RUN_VERSION", "stage12_4g_run_v1")
         run_id=conn.execute("""INSERT INTO climate_evaluation_runs(run_version,dataset_version,status,started_at,completed_at,metadata_json)
-          VALUES('stage12_4g_run_v1',%s,'PROSPECTIVE_VALIDATION_PENDING',%s,%s,%s)
+          VALUES(%s,%s,'PROSPECTIVE_VALIDATION_PENDING',%s,%s,%s)
           ON CONFLICT(run_version) DO UPDATE SET status=excluded.status,completed_at=excluded.completed_at,metadata_json=excluded.metadata_json RETURNING id""",
-          (DATASET_VERSION,now,now,Json(metadata))).fetchone()[0]
+          (run_version,DATASET_VERSION,now,now,Json(metadata))).fetchone()[0]
         conn.execute("""INSERT INTO climate_evaluation_experiment_results(run_id,experiment_name,status,result_json)
           VALUES(%s,'prospective_protocol_and_sampling','PROSPECTIVE_VALIDATION_PENDING',%s)
           ON CONFLICT(run_id,experiment_name) DO UPDATE SET status=excluded.status,result_json=excluded.result_json""",

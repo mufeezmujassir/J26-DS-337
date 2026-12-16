@@ -1,0 +1,694 @@
+{
+  "baseline_metrics": {
+    "kendall_tau_b": {
+      "mean": 0.7795049358917715,
+      "n": 24
+    },
+    "mrr_relevance_ge_3": {
+      "mean": 1.0,
+      "n": 24
+    },
+    "ndcg@12": {
+      "mean": 0.998369501245269,
+      "n": 24
+    },
+    "ndcg@3": {
+      "mean": 0.9984393028538712,
+      "n": 24
+    },
+    "ndcg@5": {
+      "mean": 0.9987044348791052,
+      "n": 24
+    },
+    "spearman": {
+      "mean": 0.868181856536754,
+      "n": 24
+    },
+    "top_3_overlap": {
+      "mean": 0.722222222222222,
+      "n": 24
+    }
+  },
+  "candidate_metrics": {
+    "kendall_tau_b": {
+      "mean": 0.7503522079877704,
+      "n": 24
+    },
+    "mrr_relevance_ge_3": {
+      "mean": 1.0,
+      "n": 24
+    },
+    "ndcg@12": {
+      "mean": 0.9914469356361094,
+      "n": 24
+    },
+    "ndcg@3": {
+      "mean": 0.9766824998121587,
+      "n": 24
+    },
+    "ndcg@5": {
+      "mean": 0.9777800462933349,
+      "n": 24
+    },
+    "spearman": {
+      "mean": 0.845603805523949,
+      "n": 24
+    },
+    "top_3_overlap": {
+      "mean": 0.7083333333333334,
+      "n": 24
+    }
+  },
+  "complete_queries": 24,
+  "decision": "INSUFFICIENT_INDEPENDENT_EVIDENCE",
+  "human_judgments": 576,
+  "independent_climate_clusters": 24,
+  "model_approved": false,
+  "model_hashes_valid": true,
+  "primary": {
+    "baseline": {
+      "mean": 0.9987044348791052,
+      "n": 24
+    },
+    "candidate": {
+      "mean": 0.9777800462933349,
+      "n": 24
+    },
+    "cluster_bootstrap": {
+      "ci95": [
+        -0.03569515999874737,
+        -0.007536893450524801
+      ],
+      "clusters": 24,
+      "iterations": 10000,
+      "mean": -0.02088060671679439,
+      "seed": 12404,
+      "status": "COMPUTED"
+    },
+    "paired_mean_difference": -0.020924388585770354
+  },
+  "protocol_hash_valid": true,
+  "query_results": [
+    {
+      "activity_type": "Waterfall Viewing & Bathing",
+      "baseline": {
+        "kendall_tau_b": 0.674199862463242,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.7618527288259722,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.6292532049656926,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9993454467212622,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.7526737802859003,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:84",
+      "evaluation_query_id": "1031:11",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Wildlife Safari",
+      "baseline": {
+        "kendall_tau_b": 0.816496580927726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8948180265837857,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "candidate": {
+        "kendall_tau_b": 0.816496580927726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8948180265837857,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "cluster": "dataset:3:district:80",
+      "evaluation_query_id": "118:7",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Wildlife Safari",
+      "baseline": {
+        "kendall_tau_b": 0.8703882797784891,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9460998335825322,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.8355727485873496,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9996063091332281,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9387084286326686,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:88",
+      "evaluation_query_id": "127:7",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Hiking & Trekking",
+      "baseline": {
+        "kendall_tau_b": 0.8790490729915325,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9534625892455925,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.8101040476588632,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.961655036612383,
+        "ndcg@3": 0.81950194104303,
+        "ndcg@5": 0.9524433128407103,
+        "spearman": 0.902122295978522,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:86",
+      "evaluation_query_id": "287:5",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": -0.047556687159289734
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.7497227869060726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.997671869788945,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.851489850224279,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.5959334972843141,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9759564126755254,
+        "ndcg@3": 0.8748590063939317,
+        "ndcg@5": 0.9095572785937024,
+        "spearman": 0.7095748751868991,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:83",
+      "evaluation_query_id": "330:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": -0.09044272140629761
+    },
+    {
+      "activity_type": "Religious & Temple Pilgrimage",
+      "baseline": {
+        "kendall_tau_b": 0.6628679652796169,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.75955452531275,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "candidate": {
+        "kendall_tau_b": 0.6628679652796169,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.75955452531275,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "cluster": "dataset:3:district:74",
+      "evaluation_query_id": "358:10",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Religious & Temple Pilgrimage",
+      "baseline": {
+        "kendall_tau_b": 0.7497227869060726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9970004237727542,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8559209850218258,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "candidate": {
+        "kendall_tau_b": 0.7497227869060726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9970004237727542,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8559209850218258,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "cluster": "dataset:3:district:75",
+      "evaluation_query_id": "496:10",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Wildlife Safari",
+      "baseline": {
+        "kendall_tau_b": 0.8790490729915325,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9534625892455925,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.8790490729915325,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9534625892455925,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:93",
+      "evaluation_query_id": "516:7",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Waterfall Viewing & Bathing",
+      "baseline": {
+        "kendall_tau_b": 0.7487363091276265,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.838330008288623,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.7487363091276265,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.838330008288623,
+        "top_3_overlap": 1.0
+      },
+      "cluster": "dataset:3:district:89",
+      "evaluation_query_id": "571:11",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.8438727464026861,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9386793281621159,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.8438727464026861,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9386793281621159,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:90",
+      "evaluation_query_id": "607:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.8445765603251978,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.974929255962381,
+        "ndcg@3": 0.962543268492907,
+        "ndcg@5": 0.9689064370985236,
+        "spearman": 0.9277924426120572,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.7411590223261941,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9926806931997344,
+        "ndcg@3": 1.0,
+        "ndcg@5": 0.9540645584091968,
+        "spearman": 0.847114838906661,
+        "top_3_overlap": 1.0
+      },
+      "cluster": "dataset:3:district:79",
+      "evaluation_query_id": "676:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": -0.014841878689326848
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.8616404368553291,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9442501742697174,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.791302442009996,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.989235301576317,
+        "ndcg@3": 1.0,
+        "ndcg@5": 0.9220968800838899,
+        "spearman": 0.877597220791855,
+        "top_3_overlap": 1.0
+      },
+      "cluster": "dataset:3:district:82",
+      "evaluation_query_id": "699:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": -0.0779031199161101
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.7487363091276265,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.838330008288623,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.7082640762018088,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9993726725780213,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8258176201052109,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:94",
+      "evaluation_query_id": "708:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.8257228238447704,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9217648016985406,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.7156264473321343,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.986741035309021,
+        "ndcg@3": 1.0,
+        "ndcg@5": 0.9220968800838899,
+        "spearman": 0.8193464903987028,
+        "top_3_overlap": 1.0
+      },
+      "cluster": "dataset:3:district:77",
+      "evaluation_query_id": "748:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": -0.0779031199161101
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.8172694126965067,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9994447925900831,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.914270654575523,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.8172694126965067,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9190227419811784,
+        "ndcg@3": 0.8711600416609142,
+        "ndcg@5": 0.8969049224349435,
+        "spearman": 0.9029833625437266,
+        "top_3_overlap": 1.0
+      },
+      "cluster": "dataset:3:district:78",
+      "evaluation_query_id": "752:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": -0.10309507756505654
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.7497227869060726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.997671869788945,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.851489850224279,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.5959334972843141,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9759564126755254,
+        "ndcg@3": 0.8748590063939317,
+        "ndcg@5": 0.9095572785937024,
+        "spearman": 0.7095748751868991,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:92",
+      "evaluation_query_id": "772:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": -0.09044272140629761
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.6628679652796169,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.75955452531275,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.6628679652796169,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.75955452531275,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:81",
+      "evaluation_query_id": "799:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Waterfall Viewing & Bathing",
+      "baseline": {
+        "kendall_tau_b": 0.816496580927726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8948180265837857,
+        "top_3_overlap": 1.0
+      },
+      "candidate": {
+        "kendall_tau_b": 0.816496580927726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8948180265837857,
+        "top_3_overlap": 1.0
+      },
+      "cluster": "dataset:3:district:95",
+      "evaluation_query_id": "813:11",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Beach Relaxation",
+      "baseline": {
+        "kendall_tau_b": 0.8528028654224418,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9311996924037654,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.8528028654224418,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.9311996924037654,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:76",
+      "evaluation_query_id": "902:1",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.6677918432759911,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9959958489516734,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.7549140870658745,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.7487363091276265,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.838330008288623,
+        "top_3_overlap": 1.0
+      },
+      "cluster": "dataset:3:district:85",
+      "evaluation_query_id": "917:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Religious & Temple Pilgrimage",
+      "baseline": {
+        "kendall_tau_b": 0.6628679652796169,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.75955452531275,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.6628679652796169,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.75955452531275,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:91",
+      "evaluation_query_id": "925:10",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.7881701093115123,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.886968593983624,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "candidate": {
+        "kendall_tau_b": 0.7881701093115123,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.886968593983624,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "cluster": "dataset:3:district:73",
+      "evaluation_query_id": "92:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "baseline": {
+        "kendall_tau_b": 0.816496580927726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8948180265837857,
+        "top_3_overlap": 0.3333333333333333
+      },
+      "candidate": {
+        "kendall_tau_b": 0.816496580927726,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 1.0,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.8948180265837857,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:96",
+      "evaluation_query_id": "964:14",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Beach Relaxation",
+      "baseline": {
+        "kendall_tau_b": 0.7188507574477846,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9981539690316771,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.802968683473954,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "candidate": {
+        "kendall_tau_b": 0.7188507574477846,
+        "mrr_relevance_ge_3": 1.0,
+        "ndcg@12": 0.9981539690316771,
+        "ndcg@3": 1.0,
+        "ndcg@5": 1.0,
+        "spearman": 0.802968683473954,
+        "top_3_overlap": 0.6666666666666666
+      },
+      "cluster": "dataset:3:district:87",
+      "evaluation_query_id": "986:1",
+      "geographic_evidence_level": "DISTRICT_REPRESENTATIVE_PROXY",
+      "ndcg5_difference": 0.0
+    }
+  ],
+  "status": "INSUFFICIENT_INDEPENDENT_EVIDENCE"
+}

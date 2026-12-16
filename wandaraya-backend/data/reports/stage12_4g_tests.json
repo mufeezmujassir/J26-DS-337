@@ -188,7 +188,7 @@
     {
       "detail": null,
       "name": "no_completed_review_files",
-      "passed": true
+      "passed": false
     },
     {
       "detail": null,
@@ -492,8 +492,8 @@
     }
   ],
   "executed": 98,
-  "failed": 0,
-  "passed": 98,
+  "failed": 1,
+  "passed": 97,
   "stage": "12.4G",
-  "status": "ALL_TESTS_PASSED"
+  "status": "TEST_FAILURES"
 }

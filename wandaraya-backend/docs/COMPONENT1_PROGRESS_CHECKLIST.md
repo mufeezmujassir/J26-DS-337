@@ -75,11 +75,15 @@ Last updated: 2026-12-15
 - [x] Rebuilt Stage 12.4D attraction-activity mappings: 1,100 eligible pairs.
 - [x] Rebuilt Stage 12.4D seasonality profiles: 13,200 active monthly profiles.
 - [x] Generated blinded Stage 12.4G prospective package: 72 queries / 864 month items.
-- [ ] Run the corrected Stage 12.4G verification harness to an `ALL_TESTS_PASSED` result.
-- [ ] Complete prospective validation with reviewed labels.
+- [x] Run the corrected Stage 12.4G verification harness: 98/98 checks passed.
+- [x] Complete v1 prospective validation: 1,728 judgments, 19 adjudications.
+- [x] Complete v2 prospective validation: 576 judgments, 12 adjudications.
+- [x] Complete combined v1+v2 evaluation: 72 complete queries and 25 independent climate clusters.
+- [x] Record final decision: activity-aware seasonality did not improve the district baseline; production approval remains disabled.
 - [ ] Verify geographic and activity sensitivity.
 - [ ] Run seasonality API and regression tests after the climate data baseline is reconciled.
-- [ ] Decide whether seasonality is safe for shadow mode.
+- [x] Run seasonality shadow pilot with production reranking disabled.
+- [ ] Improve mapping evidence and activity-specific calibration before any future re-evaluation.
 
 ### Stage 12.5 — Unified five-layer reranker
 
