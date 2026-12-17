@@ -1,6 +1,6 @@
 # WANDARAYA Component 1 Progress Checklist
 
-Last updated: 2026-12-15
+Last updated: 2026-12-17
 
 ## How to use this checklist
 
@@ -33,6 +33,8 @@ Last updated: 2026-12-15
 - [x] Attraction list, detail, nearby, category, district, quality, and semantic-search APIs smoke-tested.
 - [x] Content-based recommendation baseline implemented.
 - [x] Semantic baseline selected as the production ranking baseline.
+- [x] Language-detection dependency contract verified: 4 tests passed.
+- [x] Language-cache expiry behavior verified: 14 tests passed.
 - [ ] Full public API smoke-test report committed.
 
 ## Phase 3 — Context-aware ranking
@@ -91,6 +93,7 @@ Last updated: 2026-12-15
 - [x] Semantic, weather, time, holiday, and seasonality adapters exist.
 - [x] Missing evidence is represented explicitly.
 - [x] Adapter and reranker tests passed: 90 tests.
+- [x] Component 1 regression gate passed: 467 tests across time, holiday, climate, and recommendation suites.
 - [ ] Compare reranker against semantic baseline on held-out data.
 - [ ] Calibrate weights without opening the sealed evaluation set.
 - [ ] Keep production routing disabled until the reranker improves validation metrics.
@@ -153,22 +156,44 @@ Last updated: 2026-12-15
 
 ## Immediate next actions
 
-1. Run the corrected Stage 12.4G verification harness:
+1. Produce and commit the complete public API smoke-test report (health, recommendation, attraction,
+   weather, calendar, context, authentication/error, empty, and malformed requests).
+
+2. Run the corrected Stage 12.4G verification harness only when changing seasonality evidence:
 
    ```cmd
    docker compose exec -T fastapi-cutover python scripts/run_stage12_4g_tests.py
    ```
 
-2. Confirm `data/reports/stage12_4g_tests.json` reports `ALL_TESTS_PASSED`.
-3. Run the holiday/Poya test suite:
+3. Confirm `data/reports/stage12_4g_tests.json` reports `ALL_TESTS_PASSED`.
+4. Run the final Component 1 recovery drills for PostgreSQL, Qdrant, Redis, MinIO, and Airflow.
+5. Complete security review and rotate all credentials that have appeared in development files or logs.
+6. Run load/latency checks and prepare the final demonstration report.
+7. Keep seasonality, graph ranking, and unified reranking production routing disabled unless a new
+   held-out validation evaluation demonstrates improvement.
+
+Previously completed verification commands:
+
+```cmd
+docker compose exec -T fastapi-cutover python -m pytest tests/time_context tests/holiday_event tests/climate tests/recommendation -q
+```
+
+Expected evidence: `467 passed`.
+
+```cmd
+docker compose exec -T fastapi-cutover python -m pytest scripts/test_language_detection.py::TestCache -q
+```
+
+Expected evidence: `14 passed`.
+
+8. Run the holiday/Poya test suite if calendar code changes:
 
    ```cmd
    docker compose exec -T fastapi-cutover python -m pytest tests/holiday_event -q
    ```
 
-4. Smoke-test `/api/v1/calendar/holidays`, `/api/v1/calendar/poya-days`,
+9. Smoke-test `/api/v1/calendar/holidays`, `/api/v1/calendar/poya-days`,
    `/api/v1/context/holiday-events/evaluate`, and
    `/api/v1/context/holiday-events/score`.
-5. Distribute the blinded 12.4G reviewer packet for independent human labeling.
-6. Keep all 12.4G production flags disabled until reviewed-label evaluation is complete.
+10. Do not reopen the completed 12.4G reviewer packet unless a new sampling protocol is approved.
 
