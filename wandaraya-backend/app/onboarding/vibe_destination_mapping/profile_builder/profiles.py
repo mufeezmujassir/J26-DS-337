@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import median
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -44,7 +46,11 @@ class GeneratedAreaProfile(BaseModel):
     latitude: float
     longitude: float
     tags: dict[str, float] = Field(default_factory=dict)
+    tags_data_only: dict[str, float] = Field(default_factory=dict)
     tag_support: dict[str, int] = Field(default_factory=dict)
+    tag_provenance: dict[str, str] = Field(default_factory=dict)
+    tag_data_share: dict[str, float] = Field(default_factory=dict)
+    data_share: float = Field(default=0.0, ge=0.0, le=1.0)
     price_level: int | None = None
     crowd_level: int | None = None
     month_suitability: list[float] | None = None
@@ -59,6 +65,8 @@ class GeneratedAreaProfile(BaseModel):
     radius_source: Literal["config", "area_definitions.json"]
     attraction_count: int = Field(ge=0)
     average_distance_km: float | None = None
+    median_attraction_latitude: float | None = None
+    median_attraction_longitude: float | None = None
     description: str = ""
     description_source_attraction_ids: list[int] = Field(default_factory=list)
     estimate_provenance: dict[str, str] = Field(default_factory=dict)
@@ -69,7 +77,7 @@ class GeneratedAreaProfile(BaseModel):
     source_urls: list[str] = Field(default_factory=list)
     notes: str | None = None
 
-    @field_validator("tags")
+    @field_validator("tags", "tags_data_only")
     @classmethod
     def validate_tags(cls, value: dict[str, float]) -> dict[str, float]:
         """Validate generated tags against the module tag vocabulary."""
@@ -228,9 +236,18 @@ def _extract_activities(row: dict[str, Any], field_name: str) -> list[str]:
     return activities
 
 
+@dataclass
+class _KeywordRule:
+    """Compiled keyword include/exclude rule for one tag."""
+
+    tag: str
+    include: re.Pattern[str] | None
+    exclude: re.Pattern[str] | None
+
+
 def _compile_keyword_patterns(
     keyword_payload: dict[str, Any], config: dict[str, Any]
-) -> list[tuple[str, re.Pattern[str]]]:
+) -> list[_KeywordRule]:
     """Compile keyword rules from the data file into tag patterns."""
     builder_cfg = config.get("profile_builder", {}).get("tag_build", {}) or {}
     keyword_cfg = builder_cfg.get("keyword_source", "data/tag_keywords.json")
@@ -244,29 +261,89 @@ def _compile_keyword_patterns(
     word_boundaries = bool(keyword_payload.get("word_boundaries", True))
     flags = 0 if case_sensitive else re.IGNORECASE
 
-    compiled: list[tuple[str, re.Pattern[str]]] = []
-    for tag, keywords in rules.items():
-        if not isinstance(keywords, list):
-            raise ValueError(f"Keyword rule for '{tag}' must be a list")
-        terms = sorted(
-            (str(k).strip() for k in keywords if is_filled(k)),
-            key=len,
-            reverse=True,
-        )
-        if not terms:
-            continue
-        if not case_sensitive:
-            terms = [term.lower() for term in terms]
-        body = "|".join(re.escape(term) for term in terms)
-        pattern_text = rf"\b(?:{body})\b" if word_boundaries else rf"(?:{body})"
-        compiled.append((str(tag), re.compile(pattern_text, flags)))
+    compiled: list[_KeywordRule] = []
+    for tag, rule in rules.items():
+        if isinstance(rule, list):
+            phrases = rule
+            exclude_phrases: list[str] = []
+        elif isinstance(rule, dict):
+            phrases = rule.get("phrases", []) or []
+            exclude_phrases = rule.get("exclude_phrases", []) or []
+        else:
+            raise ValueError(f"Keyword rule for '{tag}' must be a list or object")
+
+        include = _compile_terms(phrases, case_sensitive, word_boundaries, flags)
+        exclude = _compile_terms(exclude_phrases, case_sensitive, word_boundaries, flags)
+        if include is not None:
+            compiled.append(_KeywordRule(tag=str(tag), include=include, exclude=exclude))
     return compiled
+
+
+def _compile_terms(
+    terms_raw: list[Any], case_sensitive: bool, word_boundaries: bool, flags: int
+) -> re.Pattern[str] | None:
+    """Compile a term list into one regex, or None when empty."""
+    terms = sorted(
+        (str(k).strip() for k in terms_raw if is_filled(k)),
+        key=len,
+        reverse=True,
+    )
+    if not terms:
+        return None
+    if not case_sensitive:
+        terms = [term.lower() for term in terms]
+    body = "|".join(re.escape(term) for term in terms)
+    pattern_text = rf"\b(?:{body})\b" if word_boundaries else rf"(?:{body})"
+    return re.compile(pattern_text, flags)
+
+
+def keyword_matches(
+    rows: list[dict[str, Any]],
+    keyword_payload: dict[str, Any],
+    config: dict[str, Any],
+    tag: str,
+) -> list[dict[str, Any]]:
+    """Read-only diagnostic: return rows where the real keyword rule matches `tag`.
+
+    Uses the same compiled rules and exclude-then-include matching as the builder.
+    """
+    rules = _compile_keyword_patterns(keyword_payload, config)
+    rule = next((r for r in rules if r.tag == tag), None)
+    if rule is None or rule.include is None:
+        return []
+    case_sensitive = bool(keyword_payload.get("case_sensitive", False))
+    tag_cfg = config.get("profile_builder", {}).get("tag_build", {}) or {}
+    match_field = str(tag_cfg.get("keyword_match_field", "name + description"))
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        parts: list[str] = []
+        if "name" in match_field:
+            parts.append(str(row.get("name") or ""))
+        if "description" in match_field:
+            parts.append(str(row.get("description") or ""))
+        if not parts:
+            parts = [str(row.get("name") or ""), str(row.get("description") or "")]
+        text = _strip_non_text(" ".join(parts), config)
+        haystack = text if case_sensitive else text.lower()
+        match_text = haystack
+        if rule.exclude is not None:
+            match_text = rule.exclude.sub(" ", haystack)
+        m = rule.include.search(match_text)
+        if m:
+            out.append(
+                {
+                    "attraction_id": row.get("attraction_id"),
+                    "name": row.get("name"),
+                    "matched_term": m.group(0),
+                }
+            )
+    return out
 
 
 def _attraction_tag_contributions(
     row: dict[str, Any],
     tag_map: dict[str, Any],
-    keyword_patterns: list[tuple[str, re.Pattern[str]]],
+    keyword_rules: list[_KeywordRule],
     config: dict[str, Any],
     case_sensitive: bool,
 ) -> dict[str, float]:
@@ -274,6 +351,8 @@ def _attraction_tag_contributions(
     tag_cfg = config.get("profile_builder", {}).get("tag_build", {}) or {}
     category_multiplier = float(tag_cfg.get("category_weight_multiplier", 1.0))
     activity_multiplier = float(tag_cfg.get("activity_weight_multiplier", 1.0))
+    category_tag_multipliers = tag_cfg.get("category_tag_weight_multipliers", {}) or {}
+    activity_tag_multipliers = tag_cfg.get("activity_tag_weight_multipliers", {}) or {}
     keyword_weight = float(tag_cfg.get("keyword_tag_weight", 0.35))
     combine = str(tag_cfg.get("attraction_combine", "max"))
     split_pattern = str(tag_cfg.get("category_split_pattern", r"[,;/|]+"))
@@ -294,13 +373,17 @@ def _attraction_tag_contributions(
     category_map = tag_map.get("category_to_tags", {}) or {}
     for category in _split_categories(row.get(category_source), split_pattern):
         for mapping in category_map.get(category, []) or []:
-            add(mapping["tag"], float(mapping["weight"]) * category_multiplier)
+            tag = str(mapping["tag"])
+            mult = float(category_tag_multipliers.get(tag, category_multiplier))
+            add(tag, float(mapping["weight"]) * mult)
 
     activity_source = str(tag_cfg.get("activity_source", "activity_details_json"))
     activity_map = tag_map.get("activity_to_tags", {}) or {}
     for activity in _extract_activities(row, activity_source):
         for mapping in activity_map.get(activity, []) or []:
-            add(mapping["tag"], float(mapping["weight"]) * activity_multiplier)
+            tag = str(mapping["tag"])
+            mult = float(activity_tag_multipliers.get(tag, activity_multiplier))
+            add(tag, float(mapping["weight"]) * mult)
 
     match_field = str(tag_cfg.get("keyword_match_field", "name + description"))
     parts: list[str] = []
@@ -314,42 +397,174 @@ def _attraction_tag_contributions(
     if not text:
         return contributions
     haystack = text if case_sensitive else text.lower()
-    for tag, pattern in keyword_patterns:
-        if pattern.search(haystack):
-            add(tag, keyword_weight)
+    for rule in keyword_rules:
+        if rule.include is None:
+            continue
+        match_text = haystack
+        if rule.exclude is not None:
+            # Remove excluded phrases first, then look for include phrases.
+            match_text = rule.exclude.sub(" ", haystack)
+        if rule.include.search(match_text):
+            add(rule.tag, keyword_weight)
     return contributions
 
 
-def _aggregate_tags(
+def _distance_weight(distance_km: float | None, radius_km: float, config: dict[str, Any]) -> float:
+    """Compute distance weight; missing distance falls back to 1.0."""
+    if distance_km is None:
+        return 1.0
+    tag_cfg = config.get("profile_builder", {}).get("tag_build", {}) or {}
+    scale_factor = float(tag_cfg.get("distance_weight_scale_factor", 0.6))
+    scale = max(0.1, radius_km * scale_factor)
+    return math.exp(-((float(distance_km) / scale) ** 2))
+
+
+def _aggregate_tags_raw(
     rows: list[dict[str, Any]],
+    distances_km: list[float | None],
+    radius_km: float,
     tag_map: dict[str, Any],
     keyword_payload: dict[str, Any],
-    keyword_patterns: list[tuple[str, re.Pattern[str]]],
+    keyword_rules: list[_KeywordRule],
     config: dict[str, Any],
-) -> tuple[dict[str, float], dict[str, int]]:
-    """Aggregate attraction tags into one area tag vector."""
+) -> tuple[dict[str, float], dict[str, int], dict[str, int], dict[str, int]]:
+    """Aggregate attraction tags into raw (pre-scaling) area tag values.
+
+    Prevalence: sum(distance_weight * attraction_strength) / sum(distance_weight)
+    over ALL assigned attractions. A tag is zeroed when support is below config.
+    """
     tag_cfg = config.get("profile_builder", {}).get("tag_build", {}) or {}
-    decimals = int(tag_cfg.get("round_decimals", 3))
-    mode = str(tag_cfg.get("area_aggregation", "mean_present"))
     case_sensitive = bool(keyword_payload.get("case_sensitive", False))
+    min_support_count = int(tag_cfg.get("min_support_count", 3))
+    min_support_share = float(tag_cfg.get("min_support_share", 0.05))
+    low_evidence_threshold = int(tag_cfg.get("low_evidence_attraction_threshold", 10))
+    if len(rows) < low_evidence_threshold:
+        min_support_count = int(tag_cfg.get("min_support_count_low_evidence", 2))
+    min_support_by_tag = tag_cfg.get("min_support_count_by_tag", {}) or {}
 
-    totals: dict[str, float] = defaultdict(float)
+    weights = [_distance_weight(d, radius_km, config) for d in distances_km]
+    total_weight = sum(weights)
+    if total_weight <= 0:
+        total_weight = float(len(rows) or 1)
+
+    weighted_totals: dict[str, float] = defaultdict(float)
     support: dict[str, int] = defaultdict(int)
-    for row in rows:
-        for tag, strength in _attraction_tag_contributions(
-            row, tag_map, keyword_patterns, config, case_sensitive
-        ).items():
-            totals[tag] += strength
-            support[tag] += 1
+    for row, w in zip(rows, weights):
+        contributions = _attraction_tag_contributions(
+            row, tag_map, keyword_rules, config, case_sensitive
+        )
+        for tag, strength in contributions.items():
+            if strength > 0:
+                weighted_totals[tag] += w * strength
+                support[tag] += 1
 
-    aggregated: dict[str, float] = {}
-    for tag, total in totals.items():
-        if mode == "mean_all":
-            denominator = max(1, len(rows))
+    raw: dict[str, float] = {}
+    min_used: dict[str, int] = {}
+    effective_support: dict[str, int] = {}
+    for tag in ALLOWED_TAG_SET:
+        count = support.get(tag, 0)
+        share = (count / len(rows)) if rows else 0.0
+        required = int(min_support_by_tag.get(tag, min_support_count))
+        min_used[tag] = required
+        if count < required or share < min_support_share:
+            raw[tag] = 0.0
+            effective_support[tag] = 0
+            continue
+        raw[tag] = clamp(weighted_totals.get(tag, 0.0) / total_weight)
+        effective_support[tag] = count
+    return raw, {tag: support.get(tag, 0) for tag in sorted(support)}, min_used, effective_support
+
+
+def _blend_tags_with_prior(
+    data_tags: dict[str, float],
+    support: dict[str, int],
+    seed_tags: dict[str, float] | None,
+    config: dict[str, Any],
+) -> tuple[dict[str, float], dict[str, str], dict[str, float], float]:
+    """Blend data-driven tags with seed prior.
+
+    Returns (final_tags, provenance, data_share_per_tag, area_data_share).
+    """
+    prior_cfg = config.get("profile_builder", {}).get("tag_prior", {}) or {}
+    tag_cfg = config.get("profile_builder", {}).get("tag_build", {}) or {}
+    enabled = bool(prior_cfg.get("enabled", False))
+    k = float(prior_cfg.get("k", 5))
+    data_min_weight = float(prior_cfg.get("data_min_weight", 0.75))
+    default_prior = float(prior_cfg.get("default_when_no_seed", 0.0))
+    decimals = int(tag_cfg.get("round_decimals", 3))
+    seed_tags = seed_tags or {}
+
+    final: dict[str, float] = {}
+    provenance: dict[str, str] = {}
+    data_share: dict[str, float] = {}
+    shares: list[float] = []
+
+    weighted_data_sum = 0.0
+    final_sum = 0.0
+    for tag in ALLOWED_TAG_SET:
+        d = float(data_tags.get(tag, 0.0))
+        p = float(seed_tags.get(tag, default_prior))
+        s = int(support.get(tag, 0))
+        if not enabled:
+            final_val = d
+            prov = "data"
+            w = 1.0 if s > 0 else 0.0
         else:
-            denominator = max(1, support[tag])
-        aggregated[tag] = round(clamp(total / denominator), decimals)
-    return aggregated, {tag: support[tag] for tag in sorted(support)}
+            w = (s / (s + k)) if (s + k) > 0 else 0.0
+            final_val = (w * d) + ((1.0 - w) * p)
+            if s <= 0:
+                prov = "prior"
+            elif w >= data_min_weight:
+                prov = "data"
+            else:
+                prov = "blend"
+        if final_val > 0:
+            final[tag] = round(clamp(final_val), decimals)
+        provenance[tag] = prov
+        data_share[tag] = round(clamp(w), 3)
+        shares.append(clamp(w))
+        # data_share(area) = share of final tag value coming from data.
+        weighted_data_sum += clamp(w) * max(d, 0.0)
+        final_sum += max(final_val, 0.0)
+
+    area_share = round(weighted_data_sum / final_sum, 3) if final_sum > 0 else 0.0
+    return final, provenance, data_share, area_share
+
+
+def _scale_tags_across_areas(
+    raw_by_area: dict[str, dict[str, float]], config: dict[str, Any]
+) -> dict[str, dict[str, float]]:
+    """Scale each tag across areas so top area gets 1.0 (configurable).
+
+    A scale floor prevents tiny raw prevalences from becoming 1.0 just because
+    they are the highest among areas.
+    """
+    tag_cfg = config.get("profile_builder", {}).get("tag_build", {}) or {}
+    mode = str(tag_cfg.get("cross_area_scaling", "max"))
+    p90 = float(tag_cfg.get("cross_area_p90", 0.9))
+    decimals = int(tag_cfg.get("round_decimals", 3))
+    scale_floor = float(tag_cfg.get("scale_floor_raw", 0.0))
+
+    scaled: dict[str, dict[str, float]] = {area: {} for area in raw_by_area}
+    for tag in ALLOWED_TAG_SET:
+        values = [raw_by_area[a].get(tag, 0.0) for a in raw_by_area]
+        if not values:
+            continue
+        if mode == "p90_capped":
+            ordered = sorted(values)
+            idx = min(len(ordered) - 1, max(0, int(math.ceil(p90 * len(ordered)) - 1)))
+            denom = ordered[idx]
+        else:
+            denom = max(values)
+        denom = max(denom, scale_floor)
+        if denom <= 0:
+            denom = 1.0
+        for area_id in raw_by_area:
+            value = raw_by_area[area_id].get(tag, 0.0)
+            scaled_value = clamp(value / denom) if value > 0 else 0.0
+            if scaled_value > 0:
+                scaled[area_id][tag] = round(scaled_value, decimals)
+    return scaled
 
 
 def _evidence_score(attraction_count: int, config: dict[str, Any]) -> float:
@@ -400,6 +615,35 @@ def _copy_estimates(
         provenance[name] = seed_note
 
     return values, provenance, missing
+
+
+def _estimate_hours_from_colombo(
+    latitude: float, longitude: float, region: str, config: dict[str, Any]
+) -> tuple[float, str]:
+    """Estimate hours from Colombo from coordinates using config factors."""
+    from .assign import haversine_km
+
+    estimate_cfg = config.get("profile_builder", {}).get("estimates", {}) or {}
+    colombo_lat = float(estimate_cfg.get("colombo_latitude", 6.9271))
+    colombo_lon = float(estimate_cfg.get("colombo_longitude", 79.8612))
+    road_factor = float(estimate_cfg.get("road_factor", 1.35))
+    avg_speed = float(estimate_cfg.get("average_speed_kmh", 35.0))
+    by_region = estimate_cfg.get("hours_by_region", {}) or {}
+    region_cfg = by_region.get(region, {}) or {}
+    road_factor = float(region_cfg.get("road_factor", road_factor))
+    avg_speed = float(region_cfg.get("average_speed_kmh", avg_speed))
+    decimals = int(estimate_cfg.get("round_hours", 2))
+    note = str(
+        estimate_cfg.get(
+            "hours_from_colombo_note",
+            "estimated from coordinates (straight-line km x road_factor / average_speed_kmh)",
+        )
+    )
+    if avg_speed <= 0:
+        raise ValueError("average_speed_kmh must be > 0")
+    straight_km = haversine_km(latitude, longitude, colombo_lat, colombo_lon)
+    hours = (straight_km * road_factor) / avg_speed
+    return round(hours, decimals), note
 
 
 def _build_description(
@@ -490,6 +734,20 @@ def build_area_profiles(
     estimate_label = str(estimate_cfg.get("evidence_label", "low"))
     estimate_score = clamp(float(estimate_cfg.get("low_evidence_score", 0.1)))
 
+    # Collect per-area rows/distances and compute raw tags first.
+    per_area_rows: dict[str, list[dict[str, Any]]] = {}
+    per_area_distances: dict[str, list[float | None]] = {}
+    area_meta: dict[str, dict[str, Any]] = {}
+    raw_tags_by_area: dict[str, dict[str, float]] = {}
+    support_by_area: dict[str, dict[str, int]] = {}
+    effective_support_by_area: dict[str, dict[str, int]] = {}
+
+    # Build distance lookup per assigned row (by attraction id for this area pass).
+    distance_by_area_id: dict[str, dict[int, float | None]] = defaultdict(dict)
+    for item in assignment.assignments:
+        if item.status == "assigned" and item.area_id and item.attraction_id is not None:
+            distance_by_area_id[item.area_id][int(item.attraction_id)] = item.distance_km
+
     for area in areas:
         area_id = str(area.get("area_id") or "")
         if not area_id:
@@ -498,19 +756,12 @@ def build_area_profiles(
             assigned_rows.get(area_id, []),
             key=lambda r: (r.get("attraction_id") is None, r.get("attraction_id")),
         )
-        tags, tag_support = _aggregate_tags(
-            rows, tag_map, keyword_payload, keyword_patterns, config
-        )
-        evidence = _evidence_score(len(rows), config)
-        estimates, provenance, missing_fields = _copy_estimates(
-            seed_by_id.get(area_id), config
-        )
-        description, description_ids = _build_description(rows, config)
-
-        area_distances = distances.get(area_id, [])
-        average_distance = (
-            round(sum(area_distances) / len(area_distances), 3) if area_distances else None
-        )
+        row_distances = [
+            distance_by_area_id.get(area_id, {}).get(int(r["attraction_id"])) if r.get("attraction_id") is not None else None
+            for r in rows
+        ]
+        per_area_rows[area_id] = rows
+        per_area_distances[area_id] = row_distances
         configured_radii = builder_cfg.get("area_radii_km", {}) or {}
         if area_id in configured_radii:
             radius_km = float(configured_radii[area_id])
@@ -520,6 +771,54 @@ def build_area_profiles(
             radius_source = "area_definitions.json"
         if radius_km <= 0:
             raise ValueError(f"No usable radius for area '{area_id}'")
+        area_meta[area_id] = {"area": area, "radius_km": radius_km, "radius_source": radius_source}
+        raw_tags, support, _min_count, effective_support = _aggregate_tags_raw(
+            rows, row_distances, radius_km, tag_map, keyword_payload, keyword_patterns, config
+        )
+        raw_tags_by_area[area_id] = raw_tags
+        support_by_area[area_id] = support
+        effective_support_by_area[area_id] = effective_support
+
+    scaled_tags_by_area = _scale_tags_across_areas(raw_tags_by_area, config)
+
+    for area_id, meta in area_meta.items():
+        area = meta["area"]
+        rows = per_area_rows[area_id]
+        row_distances = per_area_distances[area_id]
+        radius_km = meta["radius_km"]
+        radius_source = meta["radius_source"]
+        tags_data_only = scaled_tags_by_area.get(area_id, {})
+        tag_support = support_by_area.get(area_id, {})
+        evidence = _evidence_score(len(rows), config)
+        seed_profile = seed_by_id.get(area_id)
+        estimates, provenance, missing_fields = _copy_estimates(seed_profile, config)
+        # hours_from_colombo is computed from coordinates (all numbers from config).
+        hours_estimate, hours_note = _estimate_hours_from_colombo(
+            float(area["centre_latitude"]),
+            float(area["centre_longitude"]),
+            str(area.get("region") or "unknown"),
+            config,
+        )
+        seed_hours = (seed_profile or {}).get("hours_from_colombo")
+        estimates["hours_from_colombo"] = hours_estimate
+        provenance["hours_from_colombo"] = hours_note
+        missing_fields = [f for f in missing_fields if f != "hours_from_colombo"]
+
+        # Blend tags with seed prior (config switch). Contract tags use final tags.
+        # Tags that failed min-support count as no evidence (effective support 0).
+        seed_tags = (seed_profile or {}).get("tags") if isinstance(seed_profile, dict) else None
+        blend_support = effective_support_by_area.get(area_id, tag_support)
+        final_tags, tag_provenance, tag_data_share, data_share = _blend_tags_with_prior(
+            tags_data_only, blend_support, seed_tags, config
+        )
+
+        description, description_ids = _build_description(rows, config)
+        area_distances = [d for d in row_distances if d is not None]
+        average_distance = (
+            round(sum(area_distances) / len(area_distances), 3) if area_distances else None
+        )
+        median_lat = round(median([float(r["latitude"]) for r in rows]), 6) if rows else None
+        median_lon = round(median([float(r["longitude"]) for r in rows]), 6) if rows else None
 
         source_urls = sorted(
             {
@@ -537,6 +836,14 @@ def build_area_profiles(
             f"Generated from export; tags and description come only from {len(rows)} "
             f"assigned attractions; copied estimates are {estimate_label} evidence."
         )
+        low_evidence_threshold = int((builder_cfg.get("tag_build", {}) or {}).get("low_evidence_attraction_threshold", 10))
+        if len(rows) < low_evidence_threshold:
+            notes += f" Low evidence: fewer than {low_evidence_threshold} assigned attractions."
+        if seed_hours is not None:
+            notes += f" Seed hours_from_colombo was {seed_hours}; generated value is coordinate estimate."
+        prior_cfg = builder_cfg.get("tag_prior", {}) or {}
+        if bool(prior_cfg.get("enabled", False)):
+            notes += " Tags blended with seed prior (w=support/(support+k))."
         if missing_fields:
             notes += " " + str(estimate_cfg.get("missing_note", "NULL: no seed entry; not derivable from export"))
 
@@ -548,8 +855,12 @@ def build_area_profiles(
                 "region": str(area.get("region") or "unknown"),
                 "latitude": float(area["centre_latitude"]),
                 "longitude": float(area["centre_longitude"]),
-                "tags": tags,
+                "tags": final_tags,
+                "tags_data_only": tags_data_only,
                 "tag_support": tag_support,
+                "tag_provenance": tag_provenance,
+                "tag_data_share": tag_data_share,
+                "data_share": data_share,
                 "price_level": estimates["price_level"],
                 "crowd_level": estimates["crowd_level"],
                 "month_suitability": estimates["month_suitability"],
@@ -564,6 +875,8 @@ def build_area_profiles(
                 "radius_source": radius_source,
                 "attraction_count": len(rows),
                 "average_distance_km": average_distance,
+                "median_attraction_latitude": median_lat,
+                "median_attraction_longitude": median_lon,
                 "description": description,
                 "description_source_attraction_ids": description_ids,
                 "estimate_provenance": provenance,

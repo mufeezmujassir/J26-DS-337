@@ -22,7 +22,7 @@ profile_builder:
     kandy: 20.0
     mirissa: 12.0
     galle: 15.0
-    sigiriya: 15.0
+    sigiriya: 20.0
     arugam_bay: 20.0
     nuwara_eliya: 25.0
     unawatuna: 10.0
@@ -48,9 +48,37 @@ profile_builder:
     category_weight_multiplier: 1.0
     activity_weight_multiplier: 1.0
     keyword_tag_weight: 0.35
+    # Per-tag overrides (numbers in config). Adventure sports is keyword-led because
+    # export labels Thrills/Hiking together; keep hiking mapping as-is.
+    category_tag_weight_multipliers:
+      adventure_sports: 0.2
+    activity_tag_weight_multipliers:
+      adventure_sports: 0.2
     attraction_combine: max
-    area_aggregation: mean_present
+    area_aggregation: prevalence
+    distance_weight_scale_factor: 0.6
+    min_support_count: 3
+    min_support_count_low_evidence: 2
+    min_support_count_by_tag:
+      wellness: 1
+      nightlife: 1
+      romantic: 1
+      tea_country: 1
+      food: 1
+      family_friendly: 1
+    min_support_share: 0.05
+    low_evidence_attraction_threshold: 10
+    cross_area_scaling: max
+    cross_area_p90: 0.9
+    scale_floor_raw: 0.15
     round_decimals: 3
+
+  tag_prior:
+    enabled: true
+    # final = w*data + (1-w)*prior, w = support/(support+k); support is per-tag count in area
+    k: 5
+    data_min_weight: 0.75
+    default_when_no_seed: 0.0
 
   evidence:
     saturation_count: 50
@@ -72,10 +100,42 @@ profile_builder:
     missing_note: "NULL: no seed entry; not derivable from export"
     evidence_label: low
     low_evidence_score: 0.1
+    hours_from_colombo_mode: estimated_from_coordinates
+    hours_from_colombo_note: "estimated from coordinates (straight-line km x road_factor / average_speed_kmh)"
+    colombo_latitude: 6.9271
+    colombo_longitude: 79.8612
+    road_factor: 1.35
+    average_speed_kmh: 35.0
+    round_hours: 2
+    # Per-region overrides (keys are area region values). Hill country slower.
+    hours_by_region:
+      hill_country:
+        road_factor: 1.5
+        average_speed_kmh: 28.0
+      south_coast:
+        road_factor: 1.3
+        average_speed_kmh: 40.0
+      west_coast:
+        road_factor: 1.3
+        average_speed_kmh: 40.0
+      east_coast:
+        road_factor: 1.35
+        average_speed_kmh: 38.0
+      cultural_triangle:
+        road_factor: 1.35
+        average_speed_kmh: 38.0
+      north:
+        road_factor: 1.35
+        average_speed_kmh: 38.0
+      wildlife_belt:
+        road_factor: 1.4
+        average_speed_kmh: 32.0
 
   comparison:
     baseline_tolerance: 0.0001
     shortlist_k_values: [3, 5]
+    # Read-only assignment diagnostics: near-miss radius = area radius * this factor
+    near_miss_radius_factor: 1.25
 
 # Semantic layer (disabled by default; no scoring change until explicitly enabled).
 semantic:

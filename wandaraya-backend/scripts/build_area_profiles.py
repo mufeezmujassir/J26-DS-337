@@ -26,7 +26,7 @@ SEED_PATH = MODULE_DIR / "data" / "seed_destination_profiles.json"
 GENERATED_DIR = MODULE_DIR / "data" / "generated"
 PROFILES_OUT = GENERATED_DIR / "area_profiles_from_export.json"
 MAPPING_OUT = GENERATED_DIR / "area_attraction_map.json"
-REPORT_OUT = BACKEND_ROOT / "scripts" / "output" / "area_profiles_b3_report.txt"
+REPORT_OUT = BACKEND_ROOT / "scripts" / "output" / "area_profiles_build_report.txt"
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -36,13 +36,13 @@ def _write_json(path: Path, payload: object) -> None:
 
 
 def build_report() -> str:
-    """Build generated outputs and return the B3 report text."""
+    """Build generated outputs and return the Build report text."""
     config = load_config()
     result = build_area_profiles(
         RAW_PATH, AREAS_PATH, TAG_MAP_PATH, KEYWORDS_PATH, SEED_PATH, config
     )
     if result.summary is None:
-        raise RuntimeError("B3 builder produced no summary")
+        raise RuntimeError("Build builder produced no summary")
 
     contract_valid = 0
     for profile in result.profiles:
@@ -79,8 +79,8 @@ def build_report() -> str:
         f"areas_with_missing_estimates={result.summary.areas_with_missing_estimates}",
         f"keyword_rules={result.summary.tag_rule_count}",
         "",
-        "| area_id | attractions | evidence_score | radius_km | avg_km | top_tags | estimates |",
-        "|---|---:|---:|---:|---:|---|---|",
+        "| area_id | attractions | evidence_score | radius_km | avg_km | data_share | tag_prov (data/blend/prior) | top_tags | estimates |",
+        "|---|---:|---:|---:|---:|---:|---|---|---|",
     ]
     for profile in result.profiles:
         top_tags = ", ".join(
@@ -93,9 +93,17 @@ def build_report() -> str:
             "seed copied" if not profile.missing_estimate_fields else "NULL (no seed)"
         )
         avg_km = "-" if profile.average_distance_km is None else f"{profile.average_distance_km:.3f}"
+        prov = profile.tag_provenance or {}
+        prov_counts = {
+            "data": sum(1 for v in prov.values() if v == "data"),
+            "blend": sum(1 for v in prov.values() if v == "blend"),
+            "prior": sum(1 for v in prov.values() if v == "prior"),
+        }
+        prov_str = f"{prov_counts['data']}/{prov_counts['blend']}/{prov_counts['prior']}"
         lines.append(
             f"| {profile.area_id} | {profile.attraction_count} | "
             f"{profile.evidence_score:.3f} | {profile.radius_km:.1f} | {avg_km} | "
+            f"{profile.data_share:.3f} | {prov_str} | "
             f"{top_tags} | {estimate_status} |"
         )
 
@@ -115,6 +123,8 @@ def build_report() -> str:
             f"estimate_evidence_label={result.profiles[0].estimate_evidence_label if result.profiles else 'n/a'}",
             "Non-derivable estimates copied from seed are marked low evidence; "
             "NULL fields carry an explicit note and are not contract-ready.",
+            "data_share = sum(w*data_tag)/sum(final_tag) over tags; tag_data_share = per-tag w = support/(support+k) (effective support; tags failing min-support count as 0).",
+            "provenance: prior when no effective support; data when w >= tag_prior.data_min_weight; else blend.",
             "",
             "Generated files:",
             f"- {PROFILES_OUT}",
@@ -125,7 +135,7 @@ def build_report() -> str:
 
 
 def main() -> None:
-    """Print and save the B3 report."""
+    """Print and save the Build report."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     report = build_report()
