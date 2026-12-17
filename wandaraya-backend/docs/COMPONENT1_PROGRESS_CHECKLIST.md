@@ -35,7 +35,7 @@ Last updated: 2026-12-17
 - [x] Semantic baseline selected as the production ranking baseline.
 - [x] Language-detection dependency contract verified: 4 tests passed.
 - [x] Language-cache expiry behavior verified: 14 tests passed.
-- [ ] Full public API smoke-test report committed.
+- [x] Full public API smoke-test report committed: `data/reports/component1_public_api_smoke_2026-12-17.md`.
 
 ## Phase 3 — Context-aware ranking
 
