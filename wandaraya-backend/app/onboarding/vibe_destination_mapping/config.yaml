@@ -137,6 +137,11 @@ profile_builder:
     # Read-only assignment diagnostics: near-miss radius = area radius * this factor
     near_miss_radius_factor: 1.25
 
+  loader:
+    # Safety allowlist for --apply. Loader stops if current_database() is not listed.
+    allowed_databases:
+      - wandaraya_dev
+
 # Semantic layer (disabled by default; no scoring change until explicitly enabled).
 semantic:
   enabled: false

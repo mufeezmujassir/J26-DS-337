@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -36,8 +37,7 @@ class ProfileRepository(ABC):
 class SeedProfileRepository(ProfileRepository):
     """Load destination profiles from the local seed JSON file.
 
-    The seed data is for development only and must not be presented as measured
-    or expert-validated ground truth.
+    The seed data is for development only
     """
 
     def __init__(self, seed_path: Optional[str] = None, config: Optional[Dict[str, Any]] = None) -> None:
@@ -119,52 +119,133 @@ class SeedProfileRepository(ProfileRepository):
 
 
 class PostgresProfileRepository(ProfileRepository):
-    """Postgres-backed destination profile repository (not yet implemented).
-
-    Raises ``NotImplementedError`` until the ``destination_profile`` table and
-    migration exist. Use ``data.backend='seed'`` in the meantime.
-
-    Expected ``destination_profile`` table columns (mirrors DestinationProfile):
-        - area_id TEXT PRIMARY KEY
-        - name TEXT NOT NULL
-        - district TEXT NOT NULL
-        - region TEXT NOT NULL
-        - latitude DOUBLE PRECISION NOT NULL
-        - longitude DOUBLE PRECISION NOT NULL
-        - tags JSONB NOT NULL                  -- tag -> strength (0..1)
-        - price_level INTEGER NOT NULL         -- 1 budget .. 4 luxury
-        - crowd_level INTEGER NOT NULL         -- 1 quiet .. 5 very crowded
-        - month_suitability JSONB NOT NULL     -- 12 values, Jan..Dec (0..1)
-        - typical_stay_days_min INTEGER NOT NULL
-        - typical_stay_days_max INTEGER NOT NULL
-        - accessibility_score DOUBLE PRECISION NOT NULL  -- 0..1
-        - hours_from_colombo DOUBLE PRECISION NOT NULL
-        - evidence_score DOUBLE PRECISION NOT NULL       -- 0..1
-        - source TEXT NOT NULL                 -- seed | kb | mixed | manual
-        - notes TEXT NULL
-
-    The table is intended to be built from Component 1's knowledge base.
+    """Postgres-backed destination profile repository.
     """
 
-    def __init__(self, database_url: Optional[str] = None, config: Optional[Dict[str, Any]] = None) -> None:
-        """Create a Postgres repository stub."""
-
-        self.database_url = database_url
+    def __init__(
+        self,
+        database_url: Optional[str] = None,
+        config: Optional[Dict[str, Any]] = None,
+        table_name: Optional[str] = None,
+    ) -> None:
+        """Create a Postgres repository.
+        """
         self.config = config or load_config()
+        self._database_url = database_url
+        self.table_name = str(
+            table_name
+            or self.config.get("data", {}).get("postgres_table", "destination_profiles")
+        )
+        self._validate_table_name(self.table_name)
+
+    @staticmethod
+    def _validate_table_name(table_name: str) -> None:
+        """Allow only a simple SQL identifier to avoid unsafe interpolation."""
+        if not table_name or not all(part.isidentifier() for part in table_name.split(".")):
+            raise ValueError("Invalid postgres table name")
+
+    @staticmethod
+    def _normalize_database_url(url: str) -> str:
+        """Normalize supported SQLAlchemy-style URLs for psycopg."""
+        if url.startswith("postgresql+psycopg://"):
+            return "postgresql://" + url[len("postgresql+psycopg://") :]
+        if url.startswith("postgresql://") or url.startswith("postgres://"):
+            return url
+        raise ValueError(
+            "Unsupported DATABASE_URL scheme; expected postgresql:// or postgresql+psycopg://"
+        )
+
+    def _resolve_database_url(self) -> str:
+        """Resolve the database URL from argument or environment."""
+        url = self._database_url or os.getenv("DATABASE_URL")
+        if not url:
+            raise NotImplementedError(
+                "PostgresProfileRepository is an optional stub until configured: "
+                "set DATABASE_URL in the environment. "
+                "Use data.backend='seed' when Postgres is not configured."
+            )
+        return self._normalize_database_url(url)
+
+    def _connect(self):
+        """Create a DB connection with a lazily imported driver."""
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:  # pragma: no cover - depends on environment
+            raise ImportError(
+                "psycopg is required for PostgresProfileRepository. "
+                "Install the project DB dependencies or use data.backend='seed'."
+            ) from exc
+        return psycopg.connect(self._resolve_database_url(), row_factory=dict_row)
+
+    @staticmethod
+    def _coerce_json(value: Any) -> Any:
+        """Decode JSON text values when drivers return them as strings."""
+        if isinstance(value, str):
+            return json.loads(value)
+        return value
+
+    def _row_to_profile(self, row: Dict[str, Any]) -> DestinationProfile:
+        """Validate and convert a DB row to a DestinationProfile."""
+        payload = {
+            "area_id": row["area_id"],
+            "name": row["name"],
+            "district": row["district"],
+            "region": row["region"],
+            "latitude": row["latitude"],
+            "longitude": row["longitude"],
+            "tags": self._coerce_json(row["tags"]),
+            "price_level": row["price_level"],
+            "crowd_level": row["crowd_level"],
+            "month_suitability": self._coerce_json(row["month_suitability"]),
+            "typical_stay_days_min": row["typical_stay_days_min"],
+            "typical_stay_days_max": row["typical_stay_days_max"],
+            "accessibility_score": row["accessibility_score"],
+            "hours_from_colombo": row["hours_from_colombo"],
+            "evidence_score": row["evidence_score"],
+            "source": row["source"],
+            "notes": row.get("notes"),
+        }
+        return DestinationProfile.model_validate(payload)
+
+    def _fetch_rows(self, where_clause: str = "", params: tuple[Any, ...] = ()) -> List[Dict[str, Any]]:
+        """Fetch contract-compatible destination profile rows from Postgres."""
+        contract_ready = (
+            "price_level IS NOT NULL AND crowd_level IS NOT NULL "
+            "AND month_suitability IS NOT NULL AND typical_stay_days_min IS NOT NULL "
+            "AND typical_stay_days_max IS NOT NULL AND accessibility_score IS NOT NULL "
+            "AND hours_from_colombo IS NOT NULL"
+        )
+        query = (
+            "SELECT area_id, name, district, region, latitude, longitude, tags, "
+            "price_level, crowd_level, month_suitability, typical_stay_days_min, "
+            "typical_stay_days_max, accessibility_score, hours_from_colombo, "
+            "evidence_score, source, notes "
+            f"FROM {self.table_name} WHERE {contract_ready}"
+        )
+        if where_clause:
+            query += f" AND ({where_clause})"
+        query += " ORDER BY area_id"
+
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query, params)
+                rows = cur.fetchall()
+        return [dict(row) for row in rows]
 
     def get_all(self) -> List[DestinationProfile]:
-        """Raise until the Postgres backend is implemented."""
-        raise NotImplementedError(
-            "PostgresProfileRepository is a stub: the destination_profile table/backend "
-            "is not implemented yet. Use data.backend='seed' until the KB-derived table exists."
-        )
+        """Return all destination profiles from Postgres."""
+        rows = self._fetch_rows()
+        profiles = [self._row_to_profile(row) for row in rows]
+        LOGGER.info("Loaded %s destination profiles from Postgres backend", len(profiles))
+        return profiles
 
     def get(self, area_id: str) -> Optional[DestinationProfile]:
-        """Raise until the Postgres backend is implemented."""
-        raise NotImplementedError(
-            "PostgresProfileRepository is a stub: the destination_profile table/backend "
-            "is not implemented yet. Use data.backend='seed' until the KB-derived table exists."
-        )
+        """Return one destination profile by area_id."""
+        rows = self._fetch_rows("area_id = %s", (area_id,))
+        if not rows:
+            return None
+        return self._row_to_profile(rows[0])
 
     def data_source_name(self) -> str:
         """Return the postgres source name."""
