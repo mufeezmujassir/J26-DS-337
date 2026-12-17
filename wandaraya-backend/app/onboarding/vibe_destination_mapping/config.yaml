@@ -2,6 +2,81 @@
   backend: seed
   seed_path: data/seed_destination_profiles.json
 
+# Raw attraction export -> area profile builder (does not affect mapper scoring).
+profile_builder:
+  data_version: "2026-12-16"
+  junk_patterns:
+    - bus stand
+    - bus stop
+    - bus depot
+    - travel agency
+    - junction
+    - bank
+  assignment_tie_break_km: 1.0
+  large_district_threshold: 20
+
+  # Single source of truth for assignment radius. The copy in
+  # area_definitions.json is a review snapshot only.
+  area_radii_km:
+    ella: 25.0
+    kandy: 20.0
+    mirissa: 12.0
+    galle: 15.0
+    sigiriya: 15.0
+    arugam_bay: 20.0
+    nuwara_eliya: 25.0
+    unawatuna: 10.0
+    trincomalee: 20.0
+    anuradhapura: 20.0
+    polonnaruwa: 20.0
+    yala: 30.0
+    negombo: 15.0
+    bentota: 15.0
+    hikkaduwa: 12.0
+    weligama: 12.0
+    tangalle: 15.0
+    pasikudah: 12.0
+    sinharaja: 25.0
+    jaffna: 20.0
+
+  tag_build:
+    category_source: categories
+    category_split_pattern: '[,;/|]+'
+    activity_source: activity_details_json
+    keyword_source: tag_keywords.json
+    keyword_match_field: name + description
+    category_weight_multiplier: 1.0
+    activity_weight_multiplier: 1.0
+    keyword_tag_weight: 0.35
+    attraction_combine: max
+    area_aggregation: mean_present
+    round_decimals: 3
+
+  evidence:
+    saturation_count: 50
+    min_score: 0.05
+    max_score: 1.0
+
+  description:
+    min_source_chars: 200
+    min_sentence_chars: 40
+    max_chars: 1200
+    max_sentences: 8
+    sentence_pattern: '(?<=[.!?])\s+'
+    url_pattern: 'https?://\S+'
+    email_pattern: '\b[\w.+-]+@[\w.-]+\.\w+\b'
+    phone_pattern: '\b\d{9,10}\b'
+
+  estimates:
+    seed_note: "seed estimate, not from export"
+    missing_note: "NULL: no seed entry; not derivable from export"
+    evidence_label: low
+    low_evidence_score: 0.1
+
+  comparison:
+    baseline_tolerance: 0.0001
+    shortlist_k_values: [3, 5]
+
 # Semantic layer (disabled by default; no scoring change until explicitly enabled).
 semantic:
   enabled: false
