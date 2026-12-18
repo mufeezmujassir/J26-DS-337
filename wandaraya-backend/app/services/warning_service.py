@@ -87,8 +87,9 @@ SRI_LANKA_DISTRICTS: Dict[str, Dict[str, float]] = {
     "puttalam": {"lat_min": 7.30, "lat_max": 8.48, "lon_min": 79.70, "lon_max": 80.18},
     "anuradhapura": {"lat_min": 7.95, "lat_max": 8.85, "lon_min": 80.05, "lon_max": 80.95},
     "polonnaruwa": {"lat_min": 7.75, "lat_max": 8.35, "lon_min": 80.75, "lon_max": 81.35},
-    "monaragala": {"lat_min": 6.30, "lat_max": 7.35, "lon_min": 80.95, "lon_max": 81.70},
-    "ampara": {"lat_min": 6.60, "lat_max": 7.60, "lon_min": 81.20, "lon_max": 81.90},
+    "matale": {"lat_min": 7.40, "lat_max": 7.96, "lon_min": 80.50, "lon_max": 80.92},
+    "monaragala": {"lat_min": 6.30, "lat_max": 7.22, "lon_min": 80.95, "lon_max": 81.48},
+    "ampara": {"lat_min": 6.60, "lat_max": 7.60, "lon_min": 81.48, "lon_max": 81.90},
     "batticaloa": {"lat_min": 7.45, "lat_max": 8.20, "lon_min": 81.25, "lon_max": 81.85},
     "trincomalee": {"lat_min": 8.20, "lat_max": 9.00, "lon_min": 80.80, "lon_max": 81.45},
     "vavuniya": {"lat_min": 8.55, "lat_max": 9.15, "lon_min": 80.25, "lon_max": 80.75},
@@ -335,7 +336,7 @@ class OfficialWarningService:
         for blob in text_blobs:
             low = blob.lower()
             for dist in SRI_LANKA_DISTRICTS:
-                if dist in low:
+                if re.search(rf"\b{re.escape(dist)}\b", low):
                     districts.add(dist)
         return sorted(districts)
 

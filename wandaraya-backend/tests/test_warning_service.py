@@ -338,3 +338,41 @@ def test_best_route_selector_attaches_corridor_warnings_only():
     assert prof_kdy["landslide"]["has_risk"] is True
     assert prof_kdy["flood"]["has_risk"] is True
 
+
+def test_murikandy_word_boundary_does_not_match_kandy(warning_svc):
+    """Stop name 'Murikandy' (Mullaitivu/Kilinochchi) must NOT falsely match 'kandy' district warnings."""
+    matched = warning_svc.match_corridor_to_districts(
+        [(9.3803, 80.3770), (8.7542, 80.4982)],
+        destination_name="Vavuniya",
+        stop_names=["Kilinochchi Railway Station", "Murikandy Railway Station", "Vavuniya Railway Station"],
+    )
+    assert "kandy" not in matched
+    assert "kilinochchi" in matched
+    assert "vavuniya" in matched
+
+
+def test_train_only_allows_short_station_access_walk():
+    """allowed_modes=['train'] must permit short <=3km station access walking legs unless walking is explicitly excluded."""
+    from app.services.best_route_selector import BestRouteSelector, RouteSelectionPreferences
+
+    selector = BestRouteSelector()
+    cand = selector.evaluate_candidate_route(
+        route_id="RAIL-ACC",
+        route_name="Train with short platform access",
+        source_algorithm="test",
+        segments_raw=[
+            {"from_node": "CMB", "to_node": "CMB_ST", "from_name": "Colombo", "to_name": "Colombo Fort Station", "mode": "walking", "distance_km": 0.2, "travel_time_min": 3.0, "cost_lkr": 0.0, "coords": [(6.9271, 79.8612), (6.9337, 79.8500)]},
+            {"from_node": "CMB_ST", "to_node": "KDY_ST", "from_name": "Colombo Fort Station", "to_name": "Kandy Station", "mode": "rail", "distance_km": 120.0, "travel_time_min": 210.0, "cost_lkr": 240.0, "coords": [(6.9337, 79.8500), (7.2906, 80.6337)]},
+        ],
+        nodes=["CMB", "CMB_ST", "KDY_ST"],
+        prefs=RouteSelectionPreferences(allowed_modes=["train"]),
+    )
+    feas, infeas, _ = selector.check_feasibility([cand], RouteSelectionPreferences(allowed_modes=["train"]))
+    assert len(feas) == 1
+    assert len(infeas) == 0
+
+    feas_ex, infeas_ex, _ = selector.check_feasibility([cand], RouteSelectionPreferences(allowed_modes=["train"], excluded_modes=["walking"]))
+    assert len(feas_ex) == 0
+    assert len(infeas_ex) == 1
+
+

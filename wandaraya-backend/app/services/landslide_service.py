@@ -1346,6 +1346,108 @@ class LandslideService:
             ),
         }
 
+    def get_spatial_coverage_report(self) -> Dict[str, Any]:
+        """
+        Maps actual spatial coverage of NBRO polygons, historical landslide incidents,
+        Dithawa inspections, and 1:50,000 LHZM grid points across all Sri Lankan districts
+        and 9 provinces/regions.
+        """
+        district_to_province = {
+            "colombo": "Western", "gampaha": "Western", "kalutara": "Western",
+            "kandy": "Central", "matale": "Central", "nuwara eliya": "Central",
+            "galle": "Southern", "matara": "Southern", "hambantota": "Southern",
+            "jaffna": "Northern", "kilinochchi": "Northern", "mannar": "Northern",
+            "vavuniya": "Northern", "mullaitivu": "Northern",
+            "batticaloa": "Eastern", "ampara": "Eastern", "trincomalee": "Eastern",
+            "kurunegala": "North Western", "puttalam": "North Western",
+            "anuradhapura": "North Central", "polonnaruwa": "North Central",
+            "badulla": "Uva", "monaragala": "Uva", "moneragala": "Uva",
+            "ratnapura": "Sabaragamuwa", "kegalle": "Sabaragamuwa",
+        }
+
+        def _prov(d_name: str) -> str:
+            key = (d_name or "").strip().lower()
+            if key in district_to_province:
+                return district_to_province[key]
+            for k, p in district_to_province.items():
+                if k in key:
+                    return p
+            return "Other/Unclassified"
+
+        poly_by_district: Dict[str, int] = {}
+        poly_by_province: Dict[str, int] = {}
+        poly_by_layer: Dict[str, int] = {}
+        poly_with_geom = 0
+        poly_lats: List[float] = []
+        poly_lons: List[float] = []
+        for p in self.polygons:
+            d = p.district or "Unknown"
+            poly_by_district[d] = poly_by_district.get(d, 0) + 1
+            prov = _prov(d)
+            poly_by_province[prov] = poly_by_province.get(prov, 0) + 1
+            lyr = p.layer_name or "Unknown"
+            poly_by_layer[lyr] = poly_by_layer.get(lyr, 0) + 1
+            if p.shapely_geom is not None:
+                poly_with_geom += 1
+            if p.centroid_lat and p.centroid_lon:
+                poly_lats.append(p.centroid_lat)
+                poly_lons.append(p.centroid_lon)
+
+        inc_by_district: Dict[str, int] = {}
+        inc_by_province: Dict[str, int] = {}
+        for r in self.records:
+            d = r.district or "Unknown"
+            inc_by_district[d] = inc_by_district.get(d, 0) + 1
+            prov = _prov(d)
+            inc_by_province[prov] = inc_by_province.get(prov, 0) + 1
+
+        insp_by_district: Dict[str, int] = {}
+        insp_by_province: Dict[str, int] = {}
+        insp_by_level: Dict[str, int] = {}
+        for i in self.inspections:
+            d = i.district or "Unknown"
+            insp_by_district[d] = insp_by_district.get(d, 0) + 1
+            prov = _prov(d)
+            insp_by_province[prov] = insp_by_province.get(prov, 0) + 1
+            lvl = (i.risk_level or "UNKNOWN").upper()
+            insp_by_level[lvl] = insp_by_level.get(lvl, 0) + 1
+
+        self._ensure_local_lhzm_tree()
+        lhzm_count = len(_LHZM_TREE_STATE["scores"]) if _LHZM_TREE_STATE.get("scores") is not None else 0
+
+        return {
+            "polygons": {
+                "total_count": len(self.polygons),
+                "with_shapely_geometry": poly_with_geom,
+                "by_district": dict(sorted(poly_by_district.items(), key=lambda x: -x[1])),
+                "by_province": dict(sorted(poly_by_province.items(), key=lambda x: -x[1])),
+                "by_layer": dict(sorted(poly_by_layer.items(), key=lambda x: -x[1])),
+                "bounding_box": (
+                    {
+                        "min_lat": round(min(poly_lats), 4),
+                        "max_lat": round(max(poly_lats), 4),
+                        "min_lon": round(min(poly_lons), 4),
+                        "max_lon": round(max(poly_lons), 4),
+                    }
+                    if poly_lats and poly_lons
+                    else None
+                ),
+            },
+            "historical_incidents": {
+                "total_count": len(self.records),
+                "districts_count": len(inc_by_district),
+                "by_district": dict(sorted(inc_by_district.items(), key=lambda x: -x[1])),
+                "by_province": dict(sorted(inc_by_province.items(), key=lambda x: -x[1])),
+            },
+            "inspections": {
+                "total_count": len(self.inspections),
+                "by_district": dict(sorted(insp_by_district.items(), key=lambda x: -x[1])),
+                "by_province": dict(sorted(insp_by_province.items(), key=lambda x: -x[1])),
+                "by_risk_level": dict(sorted(insp_by_level.items())),
+            },
+            "lhzm_grid_points": lhzm_count,
+        }
+
     def get_dataset_inventory_metadata(self) -> Dict[str, Any]:
         """
         Documents empirical spatial and temporal inventory of integrated NBRO datasets.
@@ -1353,9 +1455,7 @@ class LandslideService:
         (2011-2026) of multi-thousand verified incidents, not 16 individual rows.
         """
         years: Set[int] = set()
-        districts: Dict[str, int] = {}
         for r in self.records:
-            districts[r.district] = districts.get(r.district, 0) + 1
             if r.event_date:
                 try:
                     yr = int(str(r.event_date).strip()[:4])
@@ -1363,19 +1463,25 @@ class LandslideService:
                         years.add(yr)
                 except ValueError:
                     pass
-        self._ensure_local_lhzm_tree()
-        lhzm_count = len(_LHZM_TREE_STATE["scores"]) if _LHZM_TREE_STATE.get("scores") is not None else 0
-        insp_districts = sorted({i.district for i in self.inspections if i.district})
+        cov = self.get_spatial_coverage_report()
+        districts = cov["historical_incidents"]["by_district"]
+        lhzm_count = cov["lhzm_grid_points"]
+        insp_districts = sorted(cov["inspections"]["by_district"].keys())
         return {
             "historical_incidents_years_span": f"{min(years)}-{max(years)}" if years else "2011-2026",
             "historical_incidents_year_count": len(years) or 16,
             "historical_incidents_valid_records": len(self.records),
             "historical_incidents_districts_count": len(districts),
-            "historical_incidents_top_districts": dict(sorted(districts.items(), key=lambda x: -x[1])[:10]),
+            "historical_incidents_top_districts": dict(list(districts.items())[:10]),
+            "historical_incidents_by_district": districts,
+            "historical_incidents_by_province": cov["historical_incidents"]["by_province"],
             "lhzm_1_50000_grid_points": lhzm_count or 194016,
             "dithawa_inspections_count": len(self.inspections),
             "dithawa_inspections_districts": insp_districts,
+            "dithawa_inspections_by_district": cov["inspections"]["by_district"],
             "hazard_footprint_polygons_count": len(self.polygons),
+            "hazard_footprint_polygons_by_district": cov["polygons"]["by_district"],
+            "hazard_footprint_polygons_by_province": cov["polygons"]["by_province"],
             "spatial_coverage_limitation": (
                 "NBRO datasets cover landslide-monitored central, southern, and wet-zone slope districts "
                 "(13 districts). Northern, Eastern, and North-Central lowlands lie outside NBRO 1:50,000 LHZM "
