@@ -1,9 +1,4 @@
 ﻿"""Tests for the Vibe-to-Destination Mapping module.
-
-Run from repo root:
-    pytest scripts/test_vibe_destination_mapping.py -q
-
-These tests are development checks over seed data and rule logic.
 """
 
 from __future__ import annotations
@@ -637,8 +632,13 @@ class _EmptyRepo:
         return "seed"
 
 
-def _mapper(repo=None):
-    return VibeToDestinationMapper(config_path=CONFIG_PATH, repository=repo or SeedProfileRepository(config=load_config(CONFIG_PATH)))
+def _seed_repo():
+    return SeedProfileRepository(config=load_config(CONFIG_PATH))
+
+
+def _mapper(repo=None, config_path=CONFIG_PATH):
+    # Pinned to seed by default: tests must stay deterministic and database-free.
+    return VibeToDestinationMapper(config_path=config_path, repository=repo or _seed_repo())
 
 
 def test_mapper_end_to_end_honeymoon_relaxed():
@@ -837,7 +837,7 @@ def test_practical_fit_missing_departure_is_neutral_and_assumption_once():
     assert "travel distance not considered" in far_assumptions
 
     # mapper should emit it once
-    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=_seed_repo())
     result = mapper.map_to_destinations(profile)
     assert sum(1 for a in result.assumptions if a == "travel distance not considered") == 1
 
@@ -1108,7 +1108,7 @@ def test_must_include_restored_after_season_filter_with_warning():
     cfg = load_config(CONFIG_PATH)
     cfg.setdefault("thresholds", {})["season_hard_filter"] = 0.35
     # Build mapper with this config by writing no files; construct components directly via mapper internals.
-    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=_seed_repo())
     mapper.config = cfg
     mapper.filter = DestinationFilter(cfg)
     mapper.scorer = DestinationScorer(cfg)
@@ -1137,7 +1137,7 @@ def test_must_include_restored_after_budget_filter_with_warning():
         duration_days=5, departure_point="Colombo",
         must_include_areas=["bentota"],
     )
-    result = VibeToDestinationMapper(config_path=CONFIG_PATH).map_to_destinations(profile)
+    result = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=_seed_repo()).map_to_destinations(profile)
     ids = [i.area_id for i in result.items]
     assert "bentota" in ids
     item = next(i for i in result.items if i.area_id == "bentota")
@@ -1150,7 +1150,7 @@ def test_exclude_beats_must_include_conflict():
         trip_type="friends", vibe="mixed", group_size=2, duration_days=5, departure_point="Colombo",
         must_include_areas=["ella"], exclude_areas=["ella"],
     )
-    result = VibeToDestinationMapper(config_path=CONFIG_PATH).map_to_destinations(profile)
+    result = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=_seed_repo()).map_to_destinations(profile)
     ids = [i.area_id for i in result.items]
     assert "ella" not in ids
     assert any("conflicts with exclude_areas" in n.lower() and "ella" in n.lower() for n in result.notes)
@@ -1161,7 +1161,7 @@ def test_unknown_must_include_id_noted():
         trip_type="friends", vibe="mixed", group_size=2, duration_days=5, departure_point="Colombo",
         must_include_areas=["atlantis"],
     )
-    result = VibeToDestinationMapper(config_path=CONFIG_PATH).map_to_destinations(profile)
+    result = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=_seed_repo()).map_to_destinations(profile)
     assert any("atlantis" in n and "not found in destination profiles" in n.lower() for n in result.notes)
 
 # ---------------------------------------------------------------------------
@@ -1249,7 +1249,7 @@ def test_relaxation_tries_distance_then_season_never_budget_exclude_avoid():
     # Make season hard filter aggressive so season would remove, and distance also removes
     cfg.setdefault("thresholds", {})["season_hard_filter"] = 0.95
     cfg.setdefault("filters", {})["short_trip_distance_days"] = 10  # force short-trip distance rule for 3-day
-    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=_seed_repo())
     mapper.config = cfg
     mapper.filter = DestinationFilter(cfg)
     mapper.scorer = DestinationScorer(cfg, destination_filter=mapper.filter)
@@ -1282,7 +1282,7 @@ def test_relaxed_output_keeps_scorer_assumptions():
     cfg = load_config(CONFIG_PATH)
     # Force no candidates by making season impossible
     cfg.setdefault("thresholds", {})["season_hard_filter"] = 0.99
-    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=_seed_repo())
     mapper.config = cfg
     mapper.filter = DestinationFilter(cfg)
     mapper.scorer = DestinationScorer(cfg, destination_filter=mapper.filter)
@@ -1303,7 +1303,7 @@ def test_relaxed_output_keeps_scorer_assumptions():
 
 
 def test_mapper_and_scorer_share_one_destination_filter_instance():
-    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH)
+    mapper = VibeToDestinationMapper(config_path=CONFIG_PATH, repository=_seed_repo())
     assert mapper.scorer._filter is mapper.filter
 
 
@@ -1611,7 +1611,7 @@ def test_semantic_match_scoring_disabled_keeps_total_unchanged():
         departure_point="Colombo",
         vibe_phrases=["quiet beach", "sunset views"],
     )
-    result = VibeToDestinationMapper().map_to_destinations(profile)
+    result = _mapper().map_to_destinations(profile)
     assert result.scoring_mode == "tags_only"
     assert all(item.breakdown.semantic_match is None for item in result.items)
 
@@ -1769,7 +1769,7 @@ def test_shortlist_calibration_disabled_keeps_diagnostics_empty():
         group_size=2,
         departure_point="Colombo",
     )
-    result = VibeToDestinationMapper().map_to_destinations(profile)
+    result = _mapper().map_to_destinations(profile)
     assert result.selection_diagnostics == {}
 
 
@@ -1840,12 +1840,12 @@ def test_counterfactuals_empty_by_default():
         group_size=2,
         departure_point="Colombo",
     )
-    result = VibeToDestinationMapper().map_to_destinations(profile)
+    result = _mapper().map_to_destinations(profile)
     assert result.counterfactuals == []
 
 
 def test_counterfactuals_explicit_call_returns_items():
-    mapper = VibeToDestinationMapper()
+    mapper = _mapper()
     profile = PPEProfile(
         trip_type="family",
         vibe="relaxed",
@@ -1866,7 +1866,7 @@ def test_counterfactuals_explicit_call_returns_items():
 
 
 def test_counterfactuals_are_deterministic():
-    mapper = VibeToDestinationMapper()
+    mapper = _mapper()
     profile = PPEProfile(
         trip_type="honeymoon",
         vibe="relaxed",
@@ -2129,7 +2129,7 @@ def test_stability_disabled_by_default_keeps_item_stability_none():
         trip_type="family", vibe="relaxed", budget_tier="mid", duration_days=5,
         group_size=2, departure_point="Colombo",
     )
-    result = VibeToDestinationMapper().map_to_destinations(profile)
+    result = _mapper().map_to_destinations(profile)
     assert all(item.stability is None for item in result.items)
     assert "stability_conf" not in result.confidence_breakdown
 
@@ -2369,3 +2369,29 @@ def test_property_seeded_random_valid_profiles_200():
             # but if not present there must be an explanatory note.
             if must_id not in all_ids:
                 assert must_id in notes_text, f"must-include {must_id} missing without note at profile #{idx}"
+
+
+def test_demo_vibe_mapping_script_runs_on_example_and_exits_zero(monkeypatch, capsys):
+    """Mock-only: demo script runs on a built-in example and exits 0 (no database)."""
+    import importlib.util
+
+    script_path = BACKEND_ROOT / "scripts" / "demo_vibe_mapping.py"
+    spec = importlib.util.spec_from_file_location("demo_vibe_mapping_testmod", script_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+
+    # Force deterministic, DB-free execution: use the real mapper logic pinned to seed.
+    from app.onboarding.vibe_destination_mapping.repository import SeedProfileRepository
+    from app.onboarding.vibe_destination_mapping.utils import load_config
+
+    real_mapper = VibeToDestinationMapper(repository=SeedProfileRepository(config=load_config(CONFIG_PATH)))
+    monkeypatch.setattr(mod, "VibeToDestinationMapper", lambda: real_mapper)
+
+    exit_code = mod.main(["--example", "honeymoon_relaxed"])
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "Data source used:" in captured.out
+    assert "Primary areas:" in captured.out
+    assert "overall_confidence" not in captured.out

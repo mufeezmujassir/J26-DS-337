@@ -18,10 +18,12 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from app.onboarding.vibe_destination_mapping.mapper import VibeToDestinationMapper  # noqa: E402
 from app.onboarding.vibe_destination_mapping.models import PPEProfile  # noqa: E402
+from app.onboarding.vibe_destination_mapping.repository import SeedProfileRepository  # noqa: E402
+from app.onboarding.vibe_destination_mapping.utils import load_config  # noqa: E402
 
 
 def _profiles() -> List[Tuple[str, PPEProfile]]:
-    """Return the fixed v1 reference profiles (7 total)."""
+    """Return the fixed v1 reference profiles."""
     near_excludes = [
         "ella",
         "kandy",
@@ -164,7 +166,13 @@ def main() -> None:
     print("WARNING: This changes the locked v1 reference baseline. Do this only intentionally.")
     print("SEED DATA - NOT FINAL EVIDENCE")
 
-    mapper = VibeToDestinationMapper()
+    # Pinned to seed: the locked v1 baseline is seed-based and must remain
+    # deterministic/database-free regardless of the runtime default backend.
+    config = load_config()
+    config.setdefault("data", {})["backend"] = "seed"
+    mapper = VibeToDestinationMapper(
+        repository=SeedProfileRepository(config=config),
+    )
     out: Dict[str, Any] = {"version": "v1", "all_v2_features_off": True, "profiles": []}
     for name, profile in _profiles():
         result = mapper.map_to_destinations(profile)

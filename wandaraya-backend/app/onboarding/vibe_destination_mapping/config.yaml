@@ -1,5 +1,5 @@
 ﻿data:
-  backend: seed
+  backend: postgres
   seed_path: data/seed_destination_profiles.json
 
 # Raw attraction export -> area profile builder (does not affect mapper scoring).

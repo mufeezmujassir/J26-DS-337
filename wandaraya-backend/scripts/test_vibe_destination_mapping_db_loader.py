@@ -28,6 +28,10 @@ def _load_module(name: str, path: Path):
 
 loader = _load_module("load_destination_profiles", BACKEND_ROOT / "scripts" / "load_destination_profiles.py")
 verify = _load_module("verify_loaded_profiles", BACKEND_ROOT / "scripts" / "verify_loaded_profiles.py")
+compare = _load_module(
+    "compare_seed_vs_postgres_shortlists",
+    BACKEND_ROOT / "scripts" / "compare_seed_vs_postgres_shortlists.py",
+)
 
 AREA_MAP_TABLE = loader.AREA_MAP_TABLE
 DEST_GENERATED_TABLE = loader.DEST_GENERATED_TABLE
@@ -454,6 +458,39 @@ def test_shared_mapping_defaults_helper_is_used_by_loader_and_verify():
     compare_row = verify._mapping_as_compare_row(row)
     assert compare_row["assignment_status"] == "assigned"
     assert compare_row["is_duplicate_name"] is False
+
+
+def test_compare_script_refuses_wrong_database(monkeypatch: pytest.MonkeyPatch):
+    secret = "SuperSecretPassword123"
+    conn = FakeConn("wandaraya_prod", {})
+    monkeypatch.setattr(compare, "_connect", lambda url: conn)
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        f"postgresql://user:{secret}@example.invalid:5432/wandaraya_prod",
+    )
+    config = {"profile_builder": {"loader": {"allowed_databases": ["wandaraya_dev"]}}}
+
+    with pytest.raises(RuntimeError, match="Refusing to run") as exc:
+        compare.run_compare(config=config)
+
+    assert secret not in str(exc.value)
+    # Refusal happens before any repository/mapper work: only the DB-name check ran.
+    assert [q for q, _ in conn.executed] == ["SELECT current_database() AS db"]
+
+
+def test_compare_report_is_side_by_side_and_descriptive_only():
+    report = compare.format_report(
+        {
+            "database": "wandaraya_dev",
+            "profile_count": 1,
+            "sections": [("honeymoon_relaxed_luxury", ["ella", "mirissa"], ["kandy", "galle"])],
+        }
+    )
+    assert "seed top-5" in report
+    assert "postgres top-5" in report
+    assert "ella" in report and "kandy" in report
+    assert compare.DISCLAIMER in report
+    assert report.strip().endswith(compare.DISCLAIMER)
 
 
 def test_verify_compare_mapper_shortlists_identical_for_same_repo():

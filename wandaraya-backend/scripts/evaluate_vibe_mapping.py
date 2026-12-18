@@ -1,8 +1,4 @@
 ﻿"""Evaluation and ablation runner for the Vibe-to-Destination Mapping module.
-
-Runs the mapper and baselines on development scenarios and reports metrics.
-Results on seed data are for DEVELOPMENT ONLY and must not be reported as
-final evidence.
 """
 
 from __future__ import annotations
@@ -86,7 +82,9 @@ def main() -> None:
     print(data.get("metadata", {}).get("warning", ""))
     print(f"Loaded {len(scenarios)} development scenarios.")
 
+    # Pinned to seed: deterministic and database-free regardless of runtime default.
     config = load_config(CONFIG_PATH)
+    config.setdefault("data", {})["backend"] = "seed"
     repo = SeedProfileRepository(config=config)
     harness = EvaluationHarness(scenarios)
 

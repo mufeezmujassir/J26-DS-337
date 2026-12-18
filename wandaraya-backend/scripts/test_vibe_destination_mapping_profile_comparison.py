@@ -124,7 +124,10 @@ def test_baseline_profiles_parse_all_seven_stored_profiles():
 
 
 def test_reference_baseline_is_unchanged_with_seed_backend():
+    # Pinned to seed: baseline is the locked seed-based reference and this check
+    # must stay deterministic/database-free regardless of runtime default backend.
     config = load_config()
+    config.setdefault("data", {})["backend"] = "seed"
     payload = read_json(BASELINE_PATH)
     mapper = VibeToDestinationMapper(repository=get_repository(config))
     checks = check_reference_baseline(mapper, payload, config)

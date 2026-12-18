@@ -33,7 +33,9 @@ REPORT_OUT = BACKEND_ROOT / "scripts" / "output" / "pipeline_verify_report.txt"
 
 def build_report() -> str:
     """Run local readiness checks and return a report."""
+    # Pinned to seed: deterministic/database-free local check regardless of runtime default.
     config = load_config()
+    config.setdefault("data", {})["backend"] = "seed"
     generated_payload = read_json(GENERATED)
     generated_rows = generated_payload.get("profiles", [])
     generated = [GeneratedAreaProfile.model_validate(row) for row in generated_rows]

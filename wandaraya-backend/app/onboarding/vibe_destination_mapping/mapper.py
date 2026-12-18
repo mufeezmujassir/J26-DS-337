@@ -1,8 +1,4 @@
 """Main mapper for the Vibe-to-Destination Mapping module.
-
-This module maps a PPEProfile to a diverse shortlist of destination AREAS.
-It is a fast first filter and suggestion; Component 1 ranks attractions inside
-selected areas.
 """
 
 from __future__ import annotations
@@ -49,8 +45,15 @@ class VibeToDestinationMapper:
             self.get_data_source(),
         )
 
+    def _fallback_data_source_label(self) -> Optional[str]:
+        """Return the repository's fallback label, if it is reporting one."""
+        return getattr(self.repository, "fallback_data_source_label", None)
+
     def get_data_source(self) -> str:
-        """Return the active data source name."""
+        """Return the active data source name """
+        fallback_label = self._fallback_data_source_label()
+        if fallback_label:
+            return fallback_label
         return self.repository.data_source_name()
 
     def map_to_destinations(self, profile: PPEProfile) -> DestinationShortlist:
@@ -433,7 +436,11 @@ class VibeToDestinationMapper:
         return assumptions
 
     def _resolve_data_source(self, destinations: List[Any]) -> str:
-        """Resolve data source label from repository and loaded profiles."""
+        """Resolve data source label from repository and loaded profiles.
+        """
+        fallback_label = self._fallback_data_source_label()
+        if fallback_label:
+            return fallback_label
         names = {getattr(d, "source", None) for d in destinations}
         names.discard(None)
         if not names:

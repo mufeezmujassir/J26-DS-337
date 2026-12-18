@@ -252,8 +252,67 @@ class PostgresProfileRepository(ProfileRepository):
         return "postgres"
 
 
+class FallbackProfileRepository(ProfileRepository):
+    """Wrap a seed repository used after a Postgres backend failure.
+
+    This is a transparent delegate for reads. It adds a safe label so the
+    mapper output can show that seed data was used as a fallback (without
+    exposing any connection details).
+    """
+
+    def __init__(
+        self,
+        seed_repository: ProfileRepository,
+        fallback_from: str,
+        fallback_reason: str,
+    ) -> None:
+        self._seed = seed_repository
+        self.fallback_from = fallback_from
+        self.fallback_reason = fallback_reason
+        self.fallback_data_source_label = (
+            f"seed ({fallback_from} fallback: {fallback_reason})"
+        )
+
+    def get_all(self) -> List[DestinationProfile]:
+        """Return profiles from the underlying seed repository."""
+        return self._seed.get_all()
+
+    def get(self, area_id: str) -> Optional[DestinationProfile]:
+        """Return one profile from the underlying seed repository."""
+        return self._seed.get(area_id)
+
+    def data_source_name(self) -> str:
+        """Return the underlying seed source name."""
+        return self._seed.data_source_name()
+
+
+def _fallback_to_seed(
+    config: Dict[str, Any], reason: str, detail: Optional[str] = None
+) -> FallbackProfileRepository:
+    """Log a credential-free warning and return a seed fallback repository.
+
+    """
+    detail_text = {
+        "connection_error": "connection or read failed",
+        "empty_table": "returned zero rows",
+    }.get(reason, reason)
+    LOGGER.warning(
+        "Postgres destination profile backend %s; using seed data as fallback "
+        "(reason=%s%s). Check DATABASE_URL and the destination_profiles table.",
+        detail_text,
+        reason,
+        f"; detail={detail}" if detail else "",
+    )
+    return FallbackProfileRepository(
+        seed_repository=SeedProfileRepository(config=config),
+        fallback_from="postgres",
+        fallback_reason=reason,
+    )
+
+
 def get_repository(config: Optional[Dict[str, Any]] = None) -> ProfileRepository:
-    """Return the configured destination profile repository."""
+    """Return the configured destination profile repository.
+    """
     cfg = config or load_config()
     backend = str(cfg.get("data", {}).get("backend", "seed")).strip().lower()
     LOGGER.info("Selecting destination profile repository backend: %s", backend)
@@ -261,7 +320,14 @@ def get_repository(config: Optional[Dict[str, Any]] = None) -> ProfileRepository
     if backend == "seed":
         return SeedProfileRepository(config=cfg)
     if backend == "postgres":
-        return PostgresProfileRepository(config=cfg)
+        try:
+            repo = PostgresProfileRepository(config=cfg)
+            profiles = repo.get_all()
+        except Exception as exc:
+            return _fallback_to_seed(cfg, "connection_error", detail=type(exc).__name__)
+        if not profiles:
+            return _fallback_to_seed(cfg, "empty_table")
+        return repo
 
     raise ValueError(
         f"Unknown destination profile backend '{backend}'. Supported backends: seed, postgres"

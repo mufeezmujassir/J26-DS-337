@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,13 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.onboarding.vibe_destination_mapping.repository import PostgresProfileRepository
+from app.onboarding.vibe_destination_mapping.mapper import VibeToDestinationMapper
+from app.onboarding.vibe_destination_mapping.models import PPEProfile
+from app.onboarding.vibe_destination_mapping.repository import (
+    FallbackProfileRepository,
+    PostgresProfileRepository,
+    get_repository,
+)
 
 
 def _sample_row() -> dict[str, Any]:
@@ -140,3 +147,129 @@ def test_get_returns_none_when_not_found(monkeypatch: pytest.MonkeyPatch):
     repo = PostgresProfileRepository(database_url="postgresql://example.invalid/db")
 
     assert repo.get("missing") is None
+
+
+# ---------------------------------------------------------------------------
+# Safe fallback to seed when data.backend=postgres is unavailable
+# ---------------------------------------------------------------------------
+
+
+def _postgres_config() -> dict[str, Any]:
+    return {"data": {"backend": "postgres"}}
+
+
+def _sample_profile_input() -> PPEProfile:
+    return PPEProfile(
+        trip_type="honeymoon",
+        vibe="relaxed",
+        group_size=2,
+        budget_tier="luxury",
+        duration_days=3,
+        departure_point="Colombo",
+    )
+
+
+def _warning_text(caplog: pytest.LogCaptureFixture) -> str:
+    return "\n".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.WARNING
+    )
+
+
+def test_get_repository_connection_error_falls_back_to_seed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    secret = "SuperSecretPassword123"
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        f"postgresql://user:{secret}@example.invalid:5432/wandaraya_dev",
+    )
+
+    def boom_connect(url, row_factory=None):
+        raise OSError("connection refused")
+
+    fake_module = SimpleNamespace(connect=boom_connect, rows=SimpleNamespace(dict_row=object()))
+    monkeypatch.setitem(sys.modules, "psycopg", fake_module)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", fake_module.rows)
+
+    with caplog.at_level(logging.WARNING):
+        repo = get_repository(_postgres_config())
+
+    assert isinstance(repo, FallbackProfileRepository)
+    assert repo.fallback_from == "postgres"
+    assert repo.fallback_reason == "connection_error"
+    assert repo.data_source_name() == "seed"
+    assert len(repo.get_all()) >= 20
+
+    warnings = _warning_text(caplog)
+    assert "fallback" in warnings.lower()
+    assert "connection or read failed" in warnings
+    assert secret not in warnings
+    assert "postgresql://" not in warnings
+
+    result = VibeToDestinationMapper(repository=repo).map_to_destinations(_sample_profile_input())
+    assert "fallback" in result.data_source
+    assert "seed" in result.data_source
+
+
+def test_get_repository_empty_table_falls_back_to_seed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    _install_fake_psycopg(monkeypatch, [])
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:x@example.invalid:5432/wandaraya_dev")
+    with caplog.at_level(logging.WARNING):
+        repo = get_repository(_postgres_config())
+
+    assert isinstance(repo, FallbackProfileRepository)
+    assert repo.fallback_reason == "empty_table"
+    assert "returned zero rows" in _warning_text(caplog)
+
+    result = VibeToDestinationMapper(repository=repo).map_to_destinations(_sample_profile_input())
+    assert "fallback" in result.data_source
+    assert "empty_table" in result.data_source
+
+
+def test_get_repository_postgres_normal_path_uses_postgres_repo(monkeypatch: pytest.MonkeyPatch):
+    captured = _install_fake_psycopg(monkeypatch, [_sample_row()])
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:x@example.invalid:5432/wandaraya_dev")
+
+    repo = get_repository(_postgres_config())
+
+    assert isinstance(repo, PostgresProfileRepository)
+    assert not isinstance(repo, FallbackProfileRepository)
+    assert repo.data_source_name() == "postgres"
+    assert getattr(repo, "fallback_reason", None) is None
+    assert [p.area_id for p in repo.get_all()] == ["ella"]
+    assert captured["url"].startswith("postgresql://")
+
+    mapper = VibeToDestinationMapper(repository=repo)
+    assert mapper.get_data_source() == "postgres"
+    result = mapper.map_to_destinations(_sample_profile_input())
+    assert "fallback" not in result.data_source
+
+
+def test_get_repository_no_database_url_falls_back_to_seed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    # Ensure psycopg import would work but no DB URL is present; the repo should
+    # fail on missing URL and fall back safely without any DB connection.
+    _install_fake_psycopg(monkeypatch, [_sample_row()])
+
+    with caplog.at_level(logging.WARNING):
+        repo = get_repository(_postgres_config())
+
+    assert isinstance(repo, FallbackProfileRepository)
+    assert repo.fallback_reason == "connection_error"
+    warnings = _warning_text(caplog)
+    assert "fallback" in warnings.lower()
+    assert "connection or read failed" in warnings
+    assert "DATABASE_URL" not in warnings or "Check DATABASE_URL" in warnings
+    assert "postgresql://" not in warnings
+    assert "secret" not in warnings.lower()
+
+    mapper = VibeToDestinationMapper(repository=repo)
+    result = mapper.map_to_destinations(_sample_profile_input())
+    assert len(result.items) > 0
+    assert result.data_source == "seed (postgres fallback: connection_error)"
