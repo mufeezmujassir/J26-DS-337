@@ -849,7 +849,12 @@ class BestRouteSelector:
             excluded = {m.lower().strip() for m in prefs.excluded_modes}
             effective_allowed = {"bus", "rail", "train", "car", "road", "bike", "walking", "transfer"} - excluded
 
-        def _mode_ok(m: str) -> bool:
+        explicit_walk_excluded = bool(
+            prefs.excluded_modes
+            and ("walking" in {x.lower() for x in prefs.excluded_modes} or "walk" in {x.lower() for x in prefs.excluded_modes})
+        )
+
+        def _mode_ok(m: str, seg_modes_set: Set[str], walk_km: float) -> bool:
             if effective_allowed is None:
                 return True
             ml = m.lower()
@@ -861,11 +866,15 @@ class BestRouteSelector:
                 return True
             if ml in ("car", "road") and ("car" in effective_allowed or "road" in effective_allowed):
                 return True
-            if ml in ("walking", "transfer") and ("walking" in effective_allowed or "walk" in effective_allowed):
-                # Allow short transit access walking unless walking explicitly excluded AND route is pure walking
-                if prefs.excluded_modes and ("walking" in {x.lower() for x in prefs.excluded_modes} or "walk" in {x.lower() for x in prefs.excluded_modes}):
+            if ml in ("walking", "transfer"):
+                if explicit_walk_excluded:
                     return False
-                return True
+                if "walking" in effective_allowed or "walk" in effective_allowed:
+                    return True
+                # Allow short station/stop access walking legs on transit itineraries (e.g. allowed_modes=['train'])
+                has_motorized_transit = any(sm.lower() in ("bus", "rail", "train") for sm in seg_modes_set)
+                if has_motorized_transit and walk_km <= 3.0:
+                    return True
             return False
 
         feasible: List[Dict[str, Any]] = []
@@ -890,7 +899,8 @@ class BestRouteSelector:
 
             # Mode compliance
             seg_modes = {s["mode"] for s in c.get("segments", [])}
-            bad_modes = [m for m in seg_modes if not _mode_ok(m)]
+            walk_km_tot = float(c.get("walking_distance_km") or 0.0)
+            bad_modes = [m for m in seg_modes if not _mode_ok(m, seg_modes, walk_km_tot)]
             if bad_modes:
                 reasons.append(f"Uses disallowed transport mode(s): {', '.join(sorted(bad_modes))}.")
                 failed_keys.append("allowed_modes")

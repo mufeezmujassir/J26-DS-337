@@ -818,6 +818,7 @@ async def plan_journey(
 
         # 1. External Route API (OpenRouteService) driving benchmark (cached in-memory for fast mode switching)
         b_key = (round(start_lat, 3), round(start_lon, 3), round(end_lat, 3), round(end_lon, 3))
+        approx_road_km = round(direct_dist * 1.25, 2)
         if b_key in _SWAGGER_ROAD_BENCHMARK_CACHE:
             car_api_res = _SWAGGER_ROAD_BENCHMARK_CACHE[b_key]
         else:
@@ -838,8 +839,8 @@ async def plan_journey(
             )
             _SWAGGER_ROAD_BENCHMARK_CACHE[b_key] = car_api_res
 
-        driving_distance_km = round(car_api_res.distance, 2) if car_api_res.distance else approx_road_km
-        driving_duration_min = round(car_api_res.duration / 60.0, 1) if car_api_res.duration else round((driving_distance_km / 50.0) * 60.0, 1)
+        driving_distance_km = round(car_api_res.distance, 2) if car_api_res.distance is not None else approx_road_km
+        driving_duration_min = round(car_api_res.duration / 60.0, 1) if car_api_res.duration is not None else round((driving_distance_km / 50.0) * 60.0, 1)
         h_drive = int(driving_duration_min // 60)
         m_drive = int(driving_duration_min % 60)
 
