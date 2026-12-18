@@ -1,0 +1,98 @@
+"""Configuration loader for the PPE module."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+from typing import Any, Dict
+
+import yaml
+
+DEFAULT_CONFIG_PATH = Path(__file__).with_name("config.yaml")
+
+REQUIRED_TOP_LEVEL_KEYS = {
+    "version",
+    "input",
+    "fields",
+    "extraction",
+    "llm",
+    "evidence_guard",
+    "questions",
+    "session",
+    "areas",
+    "tag_keywords",
+    "currency",
+    "logging",
+    "llm_max_confidence",
+}
+
+
+class PPEConfigError(ValueError):
+    """Raised when PPE config is missing required structure."""
+
+
+def load_config(path: Path | None = None) -> Dict[str, Any]:
+    """Load and minimally validate PPE YAML config.
+    """
+    config_path = path or DEFAULT_CONFIG_PATH
+    with config_path.open("r", encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+
+    if not isinstance(data, dict):
+        raise PPEConfigError("PPE config must be a YAML mapping")
+
+    missing = REQUIRED_TOP_LEVEL_KEYS - set(data.keys())
+    if missing:
+        raise PPEConfigError(f"PPE config missing keys: {sorted(missing)}")
+
+    fields = data.get("fields")
+    if not isinstance(fields, dict):
+        raise PPEConfigError("fields must be a mapping")
+    for key in ("required", "optional", "question_priority"):
+        if not isinstance(fields.get(key), list):
+            raise PPEConfigError(f"fields.{key} must be a list")
+    if "allow_vibe_fallback" not in fields:
+        raise PPEConfigError("fields.allow_vibe_fallback is required")
+    if not isinstance(fields.get("allow_vibe_fallback"), bool):
+        raise PPEConfigError("fields.allow_vibe_fallback must be a boolean")
+
+    llm = data.get("llm")
+    if not isinstance(llm, dict):
+        raise PPEConfigError("llm must be a mapping")
+    if not isinstance(llm.get("api_key_env_name"), str) or not llm.get("api_key_env_name"):
+        raise PPEConfigError("llm.api_key_env_name must be a non-empty string")
+    if not isinstance(llm.get("model"), str) or not llm.get("model"):
+        raise PPEConfigError("llm.model must be a non-empty string")
+    if not isinstance(llm.get("paraphrase_templates"), bool):
+        raise PPEConfigError("llm.paraphrase_templates must be a boolean")
+    window = llm.get("message_window", 50)
+    if not isinstance(window, int) or isinstance(window, bool) or window < 1:
+        raise PPEConfigError("llm.message_window must be a positive integer")
+
+    cap = data.get("llm_max_confidence")
+    if not isinstance(cap, (int, float)) or isinstance(cap, bool) or not 0.0 <= float(cap) <= 1.0:
+        raise PPEConfigError("llm_max_confidence must be between 0 and 1")
+
+    questions = data.get("questions")
+    if not isinstance(questions, dict):
+        raise PPEConfigError("questions must be a mapping")
+    if not isinstance(questions.get("supported_languages"), list):
+        raise PPEConfigError("questions.supported_languages must be a list")
+
+    areas = data.get("areas")
+    if not isinstance(areas, list) or not areas:
+        raise PPEConfigError("areas must be a non-empty list")
+    for item in areas:
+        if not isinstance(item, dict):
+            raise PPEConfigError("each area must be a mapping")
+        for key in ("area_id", "name", "aliases"):
+            if key not in item:
+                raise PPEConfigError(f"area entry missing '{key}'")
+        if not isinstance(item["aliases"], list) or not item["aliases"]:
+            raise PPEConfigError(f"area '{item.get('area_id')}' aliases must be a non-empty list")
+
+    tag_keywords = data.get("tag_keywords")
+    if not isinstance(tag_keywords, dict) or not tag_keywords:
+        raise PPEConfigError("tag_keywords must be a non-empty mapping")
+
+    return deepcopy(data)

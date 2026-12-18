@@ -1,0 +1,643 @@
+
+version: 1
+status: draft
+notes: PPE module config. Sinhala strings are drafts and need native review. Tag keyword lists/excludes are drafts; Sinhala
+  matching uses phrase matching (no word boundaries) and needs native review.
+input:
+  accept_normalised_text: true
+  allow_missing_normalised_text: true
+  missing_normalised_confidence_penalty: 0.15
+fields:
+  required:
+  - trip_type
+  - vibe
+  optional:
+  - budget_per_person_per_day
+  - budget_currency
+  - budget_tier
+  - start_date
+  - end_date
+  - duration_days
+  - group_size
+  - has_children
+  - has_elderly
+  - departure_point
+  - avoid_tags
+  - must_include_areas
+  - exclude_areas
+  - interest_vector
+  - member_top_interests
+  - vibe_phrases
+  question_priority:
+  - trip_type
+  - vibe
+  - duration_days
+  - budget_per_person_per_day
+  - group_size
+  - has_children
+  - has_elderly
+  - avoid_tags
+  - must_include_areas
+  - departure_point
+  - start_date
+  confidence_threshold: 0.6
+  max_questions_per_session: 5
+  allow_vibe_fallback: false
+  vibe_fallback_value: mixed
+  vibe_fallback_confidence: 0.2
+extraction:
+  rules_first: true
+  llm_enabled: true
+  llm_fields:
+  - trip_type
+  - vibe
+  - vibe_phrases
+  - avoid_tags
+  rules_win_fields:
+  - start_date
+  - end_date
+  - duration_days
+  - budget_per_person_per_day
+  - budget_currency
+  - budget_tier
+  - group_size
+  - has_children
+  - has_elderly
+  - must_include_areas
+  - exclude_areas
+  - departure_point
+  disagreement_confidence_penalty: 0.2
+  min_field_confidence: 0.0
+  max_field_confidence: 1.0
+llm:
+  provider: gemini
+  api_key_env_name: GEMINI_API_KEY
+  model: gemini-2.0-flash
+  timeout_seconds: 20
+  temperature: 0.0
+  max_output_tokens: 512
+  strict_json: true
+  paraphrase_templates: false
+  # Number of most-recent messages sent to the LLM; both texts are included.
+  message_window: 50
+# LLM-derived confidence cap. Default 0.7: the LLM alone is never "certain".
+llm_max_confidence: 0.7
+evidence_guard:
+  enabled: true
+  require_evidence_for_llm_fields: true
+  evidence_must_appear_in_original_or_normalised: true
+  normalise_for_match: unicode_casefold_whitespace
+questions:
+  default_language: en
+  supported_languages:
+  - en
+  - si
+  - mixed
+  allow_skip: true
+  allow_dont_know: true
+  never_reask_answered: true
+session:
+  store: memory
+  session_ttl_seconds: 86400
+  redis_key_prefix: 'ppe:session:'
+  stop_when_profile_good_enough: true
+areas:
+- area_id: ella
+  name: Ella
+  aliases:
+  - ella
+  - ඇල්ල  # si draft, needs native review
+  ambiguous_aliases:
+  - ඇල්ල  # si draft, needs native review
+  ambiguous_alias_note: ඇල්ල may also mean waterfall; treat as plain mention only unless intent phrase is present (si draft,
+    needs native review)
+- area_id: kandy
+  name: Kandy
+  aliases:
+  - kandy
+  - මහනුවර  # si draft, needs native review
+  - nuwara
+  ambiguous_aliases: []
+- area_id: mirissa
+  name: Mirissa
+  aliases:
+  - mirissa
+  - මිරිස්ස  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: galle
+  name: Galle
+  aliases:
+  - galle
+  - ගාල්ල  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: sigiriya
+  name: Sigiriya
+  aliases:
+  - sigiriya
+  - සීගිරිය  # si draft, needs native review
+  - sigiri
+  ambiguous_aliases: []
+- area_id: arugam_bay
+  name: Arugam Bay
+  aliases:
+  - arugam bay
+  - arugambay
+  - arugam
+  - අරුගම් බොක්ක  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: nuwara_eliya
+  name: Nuwara Eliya
+  aliases:
+  - nuwara eliya
+  - nuwaraeliya
+  - nuwara eliya town
+  - නුවරඑළිය  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: unawatuna
+  name: Unawatuna
+  aliases:
+  - unawatuna
+  - උණවටුන  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: trincomalee
+  name: Trincomalee
+  aliases:
+  - trincomalee
+  - trinco
+  - ත්‍රිකුණාමලය  # si draft, needs native review
+  - ත්රිකුණාමලය  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: anuradhapura
+  name: Anuradhapura
+  aliases:
+  - anuradhapura
+  - anuradapura
+  - අනුරාධපුරය  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: polonnaruwa
+  name: Polonnaruwa
+  aliases:
+  - polonnaruwa
+  - polonaruwa
+  - පොළොන්නරුව  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: yala
+  name: Yala
+  aliases:
+  - yala
+  - යාල  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: negombo
+  name: Negombo
+  aliases:
+  - negombo
+  - මීගමුව  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: bentota
+  name: Bentota
+  aliases:
+  - bentota
+  - බෙන්තොට  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: hikkaduwa
+  name: Hikkaduwa
+  aliases:
+  - hikkaduwa
+  - හික්කඩුව  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: weligama
+  name: Weligama
+  aliases:
+  - weligama
+  - වැලිගම  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: tangalle
+  name: Tangalle
+  aliases:
+  - tangalle
+  - තංගල්ල  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: pasikudah
+  name: Pasikudah
+  aliases:
+  - pasikudah
+  - pasikuda
+  - පාසිකුඩා  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: sinharaja
+  name: Sinharaja
+  aliases:
+  - sinharaja
+  - සිංහරාජ  # si draft, needs native review
+  ambiguous_aliases: []
+- area_id: jaffna
+  name: Jaffna
+  aliases:
+  - jaffna
+  - යාපනය  # si draft, needs native review
+  ambiguous_aliases: []
+tag_keywords:
+  beach:
+    en:
+      phrases:
+      - beach
+      - sea
+      - ocean
+      - coast
+      - lagoon
+      exclude_phrases:
+      - season
+      - seasonal
+      - offseason
+    si:
+      phrases:
+      - මුහුද  # si draft, needs native review
+      - වෙරළ  # si draft, needs native review
+      - බීච්  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - beach eka
+      - beach ekak
+      - sea side
+      exclude_phrases: []
+  surf:
+    en:
+      phrases:
+      - surf
+      - surfing
+      - surf point
+      exclude_phrases: []
+    si:
+      phrases:
+      - සර්ෆ්  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - surf karanna
+      - surfing yanna
+      exclude_phrases: []
+  hiking:
+    en:
+      phrases:
+      - hike
+      - hiking
+      - trek
+      - trekking
+      - trail
+      exclude_phrases: []
+    si:
+      phrases:
+      - කඳු නැගීම  # si draft, needs native review
+      - හයික්  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - hike ekak
+      - hiking yamu
+      - trek ekak
+      exclude_phrases: []
+  wildlife:
+    en:
+      phrases:
+      - wildlife
+      - safari
+      - animals
+      - elephant
+      - leopard
+      exclude_phrases: []
+    si:
+      phrases:
+      - වන සතුන්  # si draft, needs native review
+      - සෆාරි  # si draft, needs native review
+      - අලි  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - safari ekak
+      - wildlife balanna
+      exclude_phrases: []
+  culture_heritage:
+    en:
+      phrases:
+      - culture
+      - heritage
+      - history
+      - historical
+      - ancient
+      - ruins
+      exclude_phrases: []
+    si:
+      phrases:
+      - උරුමය  # si draft, needs native review
+      - ඉතිහාස  # si draft, needs native review
+      - පුරාවිද්‍යා  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - culture balanna
+      - history eka
+      exclude_phrases: []
+  spiritual:
+    en:
+      phrases:
+      - temple
+      - spiritual
+      - pilgrimage
+      - shrine
+      - religious
+      exclude_phrases: []
+    si:
+      phrases:
+      - පන්සල  # si draft, needs native review
+      - දේවාලය  # si draft, needs native review
+      - වන්දනා  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - temple ekak
+      - pansal yanna
+      exclude_phrases: []
+  wellness:
+    en:
+      phrases:
+      - wellness
+      - spa
+      - yoga
+      - relax
+      - relaxing
+      - ayurveda
+      exclude_phrases: []
+    si:
+      phrases:
+      - ස්පා  # si draft, needs native review
+      - යෝගා  # si draft, needs native review
+      - විවේක  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - relax wenna
+      - spa ekak
+      exclude_phrases: []
+  nightlife:
+    en:
+      phrases:
+      - nightlife
+      - party
+      - club
+      - bar
+      - pub
+      exclude_phrases: []
+    si:
+      phrases:
+      - රාත්‍රී ජීවිතය  # si draft, needs native review
+      - පාටිය  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - party karanna
+      - nightlife eka
+      exclude_phrases: []
+  food:
+    en:
+      phrases:
+      - food
+      - restaurant
+      - cuisine
+      - seafood
+      - cafe
+      exclude_phrases: []
+    si:
+      phrases:
+      - කෑම  # si draft, needs native review
+      - ආහාර  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - kema
+      - food eka
+      - seafood kanna
+      exclude_phrases: []
+  scenic:
+    en:
+      phrases:
+      - scenic
+      - views
+      - view
+      - scenery
+      - mountain view
+      - waterfall
+      exclude_phrases: []
+    si:
+      phrases:
+      - දර්ශන  # si draft, needs native review
+      - සුන්දර  # si draft, needs native review
+      - දියඇල්ල  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - view eka
+      - scenic place
+      - waterfall ekak
+      exclude_phrases: []
+  romantic:
+    en:
+      phrases:
+      - romantic
+      - honeymoon
+      - couple
+      - couples
+      exclude_phrases: []
+    si:
+      phrases:
+      - රොමැන්ටික්  # si draft, needs native review
+      - හනിമූන්  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - honeymoon ekak
+      - romantic trip
+      exclude_phrases: []
+  family_friendly:
+    en:
+      phrases:
+      - family
+      - kids
+      - children
+      - child friendly
+      exclude_phrases: []
+    si:
+      phrases:
+      - පවුල  # si draft, needs native review
+      - දරුවන්  # si draft, needs native review
+      - ළමයි  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - family ekka
+      - lamai ekka
+      - kids la ekka
+      exclude_phrases: []
+  adventure_sports:
+    en:
+      phrases:
+      - adventure
+      - rafting
+      - zipline
+      - diving
+      - snorkeling
+      - kayak
+      exclude_phrases: []
+    si:
+      phrases:
+      - ත්‍රාසජනක  # si draft, needs native review
+      - සාහසික  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - adventure ekak
+      - rafting karanna
+      exclude_phrases: []
+  tea_country:
+    en:
+      phrases:
+      - tea
+      - tea estate
+      - tea plantation
+      - tea country
+      exclude_phrases:
+      - team
+      - steal
+      - steam
+      - instead
+    si:
+      phrases:
+      - තේ  # si draft, needs native review
+      - තේ වත්ත  # si draft, needs native review
+      exclude_phrases: []
+    mixed:
+      phrases:
+      - tea estate ekak
+      - tea plantations
+      exclude_phrases:
+      - team
+      - steam
+negation_cues:
+  en:
+  - don't like
+  - do not like
+  - dont like
+  - don't want
+  - do not want
+  - dont want
+  - can't stand
+  - cant stand
+  - 'no'
+  - not
+  - avoid
+  - hate
+  - without
+  - dislike
+  - never
+  - skip
+  si:
+  - නැහැ  # si draft, needs native review
+  - එපා  # si draft, needs native review
+  - බැහැ  # si draft, needs native review
+  - කැමති නැහැ  # si draft, needs native review
+  - අකමැති  # si draft, needs native review
+  mixed:
+  - epaa
+  - epa
+  - naha
+  - nehe
+  - kamathi na
+  - kamathi ne
+  - one na
+  - one ne
+  - ba
+  - bane
+area_intent_cues:
+  include:
+    en:
+    - want to visit
+    - want to go to
+    - let's go to
+    - lets go to
+    - plan to go to
+    - planning to go to
+    - must include
+    - should go to
+    - we should go
+    - we will go to
+    - go to
+    - visit
+    - include
+    - heading to
+    si:
+    - යමු  # si draft, needs native review
+    - යන්න  # si draft, needs native review
+    - ගිහින්  # si draft, needs native review
+    - ඇතුළත්  # si draft, needs native review
+    mixed:
+    - yamu
+    - yanna
+    - yanawa
+    - gihilla
+    - visit karamu
+    - plan karamu
+  exclude:
+    en:
+    - don't want to go
+    - do not want to go
+    - dont want to go
+    - avoid
+    - skip
+    - not go to
+    - 'no'
+    - not
+    si:
+    - එපා  # si draft, needs native review
+    - යන්න එපා  # si draft, needs native review
+    - නැහැ  # si draft, needs native review
+    mixed:
+    - epa
+    - yanna epa
+    - one na
+    - kamathi na
+question_cues:
+  en_start:
+  - who
+  - what
+  - where
+  - when
+  - why
+  - how
+  - can
+  - could
+  - do
+  - does
+  - is
+  - are
+  - should
+  - would
+  - will
+  - which
+  si:
+  - ද  # si draft, needs native review
+  - කොහොමද  # si draft, needs native review
+  - මොකක්ද  # si draft, needs native review
+  mixed:
+  - da
+  - mokakda
+  - kohomada
+  - monawada
+currency:
+  known_currencies:
+  - USD
+  - LKR
+  default_currency: USD
+  never_guess_conversion_rate: true
+logging:
+  level: INFO
+  log_raw_chat_text: false
