@@ -2,6 +2,13 @@
 """
 
 from .config import PPEConfigError, load_config
+from .gap_analysis import (
+    GapAnalysisResult,
+    GapItem,
+    QuestionSelection,
+    analyze_gaps,
+    select_next_question,
+)
 from .llm_client import (
     FakeLLMClient,
     GeminiLLMClient,
@@ -38,6 +45,11 @@ from .rule_extractor import RuleExtractionResult, extract_rules
 __all__ = [
     "PPEConfigError",
     "load_config",
+    "GapAnalysisResult",
+    "GapItem",
+    "QuestionSelection",
+    "analyze_gaps",
+    "select_next_question",
     "ChatMessage",
     "ExtractedField",
     "FieldConflict",

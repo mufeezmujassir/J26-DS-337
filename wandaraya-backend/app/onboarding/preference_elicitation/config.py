@@ -24,6 +24,7 @@ REQUIRED_TOP_LEVEL_KEYS = {
     "currency",
     "logging",
     "llm_max_confidence",
+    "confirm_fields",
 }
 
 
@@ -55,6 +56,13 @@ def load_config(path: Path | None = None) -> Dict[str, Any]:
         raise PPEConfigError("fields.allow_vibe_fallback is required")
     if not isinstance(fields.get("allow_vibe_fallback"), bool):
         raise PPEConfigError("fields.allow_vibe_fallback must be a boolean")
+
+    confirm_cfg = data.get("confirm_fields")
+    if not isinstance(confirm_cfg, dict):
+        raise PPEConfigError("confirm_fields must be a mapping")
+    for key in ("always", "llm_only_required"):
+        if not isinstance(confirm_cfg.get(key), list):
+            raise PPEConfigError(f"confirm_fields.{key} must be a list")
 
     llm = data.get("llm")
     if not isinstance(llm, dict):

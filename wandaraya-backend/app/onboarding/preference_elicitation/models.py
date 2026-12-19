@@ -88,6 +88,7 @@ class FieldState(BaseModel):
     status: FieldStatus = "missing"
     source_message_ids: List[str] = Field(default_factory=list)
     extractor: Optional[ExtractorName] = None
+    source_extractors: List[ExtractorName] = Field(default_factory=list)
     evidence_snippet: Optional[str] = None
     evidence_source: Optional[TextSource] = None
     member_values: Dict[str, Any] = Field(default_factory=dict)
@@ -135,13 +136,23 @@ class SessionState(BaseModel):
     asked_question_ids: List[str] = Field(default_factory=list)
     asked_fields: List[str] = Field(default_factory=list)
     answered_question_ids: List[str] = Field(default_factory=list)
+    answered_fields: List[str] = Field(default_factory=list)
     skipped_fields: List[str] = Field(default_factory=list)
+    dont_know_fields: List[str] = Field(default_factory=list)
     pending_question: Optional[Question] = None
     question_count: int = Field(default=0, ge=0)
     complete: bool = False
     completion_reason: Optional[str] = None
 
-    @field_validator("member_ids", "asked_question_ids", "asked_fields", "answered_question_ids", "skipped_fields")
+    @field_validator(
+        "member_ids",
+        "asked_question_ids",
+        "asked_fields",
+        "answered_question_ids",
+        "answered_fields",
+        "skipped_fields",
+        "dont_know_fields",
+    )
     @classmethod
     def validate_string_items(cls, value: List[str]) -> List[str]:
         """Reject empty identifiers."""

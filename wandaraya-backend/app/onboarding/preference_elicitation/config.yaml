@@ -1,3 +1,5 @@
+# NOTE: Gemini model name is an UNVERIFIED PLACEHOLDER (confirm exact model id before any live run).
+# Sinhala strings are drafts and need native review.
 
 version: 1
 status: draft
@@ -45,6 +47,16 @@ fields:
   allow_vibe_fallback: false
   vibe_fallback_value: mixed
   vibe_fallback_confidence: 0.2
+confirm_fields:
+  # Hard-filter fields always need confirmation unless the value came from a question answer.
+  # Required fuzzy fields need confirmation when they came only from the LLM,
+  # unless a rule or a second member agrees.
+  always:
+  - avoid_tags
+  - exclude_areas
+  llm_only_required:
+  - trip_type
+  - vibe
 extraction:
   rules_first: true
   llm_enabled: true
