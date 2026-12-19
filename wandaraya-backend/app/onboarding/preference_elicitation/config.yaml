@@ -1,5 +1,3 @@
-# NOTE: Gemini model name is an UNVERIFIED PLACEHOLDER (confirm exact model id before any live run).
-# Sinhala strings are drafts and need native review.
 
 version: 1
 status: draft
@@ -108,6 +106,8 @@ questions:
   allow_skip: true
   allow_dont_know: true
   never_reask_answered: true
+  answer_confidence: 0.9
+  max_clarification_attempts: 1
 session:
   store: memory
   session_ttl_seconds: 86400

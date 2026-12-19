@@ -140,6 +140,7 @@ class SessionState(BaseModel):
     skipped_fields: List[str] = Field(default_factory=list)
     dont_know_fields: List[str] = Field(default_factory=list)
     pending_question: Optional[Question] = None
+    clarification_attempts: int = Field(default=0, ge=0)
     question_count: int = Field(default=0, ge=0)
     complete: bool = False
     completion_reason: Optional[str] = None
