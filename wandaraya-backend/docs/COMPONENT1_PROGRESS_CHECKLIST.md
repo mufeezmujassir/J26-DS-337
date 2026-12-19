@@ -155,22 +155,28 @@ Last updated: 2026-12-17
 - [ ] Prepare final Component 1 demonstration.
 - [ ] Make an explicit production-scope decision for deferred modules.
 
+### Current release-gate notes
+
+- [x] Post-restart recovery checks passed for FastAPI, Airflow, PostgreSQL, Redis, Qdrant, and MinIO.
+- [x] Git security scan confirmed `.env` is not tracked and no literal provider credentials were found in `HEAD`.
+- [x] Production unified-context flags verified disabled.
+- [ ] Recommendation load/latency test is blocked until the content-based endpoint consistently returns a valid `200 OK` in the current container session.
+
 ## Immediate next actions
 
-1. Produce and commit the complete public API smoke-test report (health, recommendation, attraction,
-   weather, calendar, context, authentication/error, empty, and malformed requests).
+1. Diagnose and resolve the content-based recommendation request that is currently hanging during
+   the load/latency test.
 
-2. Run the corrected Stage 12.4G verification harness only when changing seasonality evidence:
+2. Rerun the load/latency test only after receiving repeated `200 OK` responses.
 
    ```cmd
    docker compose exec -T fastapi-cutover python scripts/run_stage12_4g_tests.py
    ```
 
-3. Confirm `data/reports/stage12_4g_tests.json` reports `ALL_TESTS_PASSED`.
-4. Run the final Component 1 recovery drills for PostgreSQL, Qdrant, Redis, MinIO, and Airflow.
-5. Complete security review and rotate all credentials that have appeared in development files or logs.
-6. Run load/latency checks and prepare the final demonstration report.
-7. Keep seasonality, graph ranking, and unified reranking production routing disabled unless a new
+3. Record the latency evidence in the final Component 1 report.
+4. Complete credential rotation and document the security review.
+5. Prepare the final Component 1 demonstration report.
+6. Keep seasonality, graph ranking, and unified reranking production routing disabled unless a new
    held-out validation evaluation demonstrates improvement.
 
 Previously completed verification commands:
