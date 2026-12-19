@@ -142,6 +142,9 @@ class SessionState(BaseModel):
     pending_question: Optional[Question] = None
     clarification_attempts: int = Field(default=0, ge=0)
     question_count: int = Field(default=0, ge=0)
+    no_confirm_retry_used: List[str] = Field(default_factory=list)
+    rules_extracted: bool = False
+    llm_extracted: bool = False
     complete: bool = False
     completion_reason: Optional[str] = None
 
@@ -153,6 +156,7 @@ class SessionState(BaseModel):
         "answered_fields",
         "skipped_fields",
         "dont_know_fields",
+        "no_confirm_retry_used",
     )
     @classmethod
     def validate_string_items(cls, value: List[str]) -> List[str]:

@@ -82,7 +82,7 @@ extraction:
 llm:
   provider: gemini
   api_key_env_name: GEMINI_API_KEY
-  model: gemini-2.0-flash
+  model: gemini-2.0-flash  # UNVERIFIED PLACEHOLDER
   timeout_seconds: 20
   temperature: 0.0
   max_output_tokens: 512
@@ -113,6 +113,9 @@ session:
   session_ttl_seconds: 86400
   redis_key_prefix: 'ppe:session:'
   stop_when_profile_good_enough: true
+  extraction_mode: passive  # passive | on_trigger
+  purge_messages_on_complete: true
+  purge_evidence_on_complete: true
 areas:
 - area_id: ella
   name: Ella
@@ -463,7 +466,7 @@ tag_keywords:
     si:
       phrases:
       - රොමැන්ටික්  # si draft, needs native review
-      - හනിമූන්  # si draft, needs native review
+      - හනිමූන්  # si draft, needs native review
       exclude_phrases: []
     mixed:
       phrases:

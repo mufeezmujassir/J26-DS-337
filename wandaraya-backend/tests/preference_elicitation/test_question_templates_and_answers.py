@@ -120,13 +120,17 @@ def test_yes_multilingual(text) -> None:
 
 
 @pytest.mark.parametrize("text", ["no", "naha", "නැහැ"])  # en/si/mixed drafts
-def test_no_multilingual(text) -> None:
+def test_no_multilingual_required_field_allows_one_retry(text) -> None:
+    # P6: required field (vibe) gets exactly one open ask after "no" confirmation.
     q = render_question(field_name="vibe", reason="needs_confirmation", language="en", confirm_value="relaxed")
     fs = FieldState(field_name="vibe", value="relaxed", confidence=0.5, extractor="llm", source_extractors=["llm"])
     session = _session_with_pending(q, field_state=fs)
     res = apply_answer(session, _msg("a1", text), CFG, reference_date=REF_DATE)
-    assert res.action == "answered"
+    assert res.action == "rejected_retry"
     assert "vibe" not in session.field_states
+    assert "vibe" not in session.answered_fields
+    assert "vibe" in session.no_confirm_retry_used
+    assert session.pending_question is None
 
 
 def test_skip_and_dont_know() -> None:

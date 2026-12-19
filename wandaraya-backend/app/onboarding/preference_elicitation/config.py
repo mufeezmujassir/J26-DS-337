@@ -87,6 +87,19 @@ def load_config(path: Path | None = None) -> Dict[str, Any]:
     if not isinstance(questions.get("supported_languages"), list):
         raise PPEConfigError("questions.supported_languages must be a list")
 
+    session = data.get("session")
+    if not isinstance(session, dict):
+        raise PPEConfigError("session must be a mapping")
+    mode = session.get("extraction_mode", "passive")
+    if mode not in {"passive", "on_trigger"}:
+        raise PPEConfigError("session.extraction_mode must be 'passive' or 'on_trigger'")
+    purge = session.get("purge_messages_on_complete", True)
+    if not isinstance(purge, bool):
+        raise PPEConfigError("session.purge_messages_on_complete must be a boolean")
+    purge_evidence = session.get("purge_evidence_on_complete", True)
+    if not isinstance(purge_evidence, bool):
+        raise PPEConfigError("session.purge_evidence_on_complete must be a boolean")
+
     areas = data.get("areas")
     if not isinstance(areas, list) or not areas:
         raise PPEConfigError("areas must be a non-empty list")

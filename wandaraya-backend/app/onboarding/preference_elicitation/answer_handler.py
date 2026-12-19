@@ -343,10 +343,19 @@ def apply_answer(
             return AnswerResult(session=session, handled=True, action="answered")
         if _is_no(text):
             _remove_field_value(session, field_name, note=f"field={field_name}: user rejected confirmed value")
-            _mark_status(session, field_name, "answered")  # answered the question; value removed so it may be re-evaluated
-            # but should not be asked again as same confirm; removal means missing later is fine
-            # Keep it out of answered_fields? spec says "A no to a confirm question removes the extracted value"
-            # We mark as answered so we don't re-ask same confirmation loop.
+            # Required trip_type/vibe get exactly one open ask retry after a "no" confirmation.
+            required_retry_fields = {"trip_type", "vibe"}
+            if field_name in required_retry_fields and field_name not in session.no_confirm_retry_used:
+                session.no_confirm_retry_used.append(field_name)
+                # remove from answered/skipped/dont_know so gap analysis can ask once more
+                session.answered_fields = [f for f in session.answered_fields if f != field_name]
+                session.skipped_fields = [f for f in session.skipped_fields if f != field_name]
+                session.dont_know_fields = [f for f in session.dont_know_fields if f != field_name]
+                _clear_pending(session)
+                if pending.question_id and pending.question_id not in session.answered_question_ids:
+                    session.answered_question_ids.append(pending.question_id)
+                return AnswerResult(session=session, handled=True, action="rejected_retry")
+            _mark_status(session, field_name, "answered")  # optional / retry already used: do not re-ask
             _clear_pending(session)
             if pending.question_id and pending.question_id not in session.answered_question_ids:
                 session.answered_question_ids.append(pending.question_id)
