@@ -15,6 +15,7 @@ Last updated: 2026-12-17
 - [x] Redis service running.
 - [x] MinIO service running.
 - [x] Airflow metadata service configured.
+- [x] Airflow 3 health verified: `/api/v2/monitor/health` returned `200 OK`; metadata, scheduler, triggerer, and DAG processor healthy.
 - [x] Qdrant service running.
 - [x] Docker Compose configuration starts the cutover API stack.
 - [x] Backup and restore procedures documented.
