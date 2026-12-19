@@ -15,6 +15,9 @@ from app.routers.weather_forecasts import router as weather_forecast_router
 from app.routers.weather_context import (
     router as weather_context_router,
 )
+
+from app.routers.fuel import router as fuel_router
+
 from app.routers.weather_suitability import (
     router as weather_suitability_router,
 )
@@ -28,6 +31,7 @@ from app.routers.content_recommendations import router as content_recommendation
 from app.routers.time_aware_recommendations import router as time_aware_recommendations_router
 from app.routers.holiday_events import router as holiday_events_router
 from app.routers.unified_context_research import router as unified_context_research_router
+
 app = FastAPI(
     title=settings.APP_NAME,
     version="1.0.0",
@@ -42,6 +46,7 @@ app.add_middleware(
 )
 
 app.include_router(weather_forecast_router)
+app.include_router(fuel_router)
 
 @app.get("/health")
 async def health_check():

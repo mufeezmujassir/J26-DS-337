@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     GOOGLE_PLACES_API_KEY: str = ""
+    GOOGLE_FLOOD_API_KEY: str = ""
     OPENWEATHER_API_KEY: str = ""
     OPENWEATHERMAP_API_KEY: str = ""
     OPENWEATHERMAP_API_KEY: str = ""

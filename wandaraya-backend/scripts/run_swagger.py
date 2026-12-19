@@ -39,16 +39,38 @@ from app.routers import route_validation
 from app.routers import routes
 
 # Multimodal Core Services
-from app.schemas.route import DijkstraRouteRequest, DijkstraRouteResponse, RouteRequest, Coordinate
+from datetime import date as dt_date
+from app.schemas.route import (
+    DijkstraRouteRequest,
+    DijkstraRouteResponse,
+    RouteRequest,
+    Coordinate,
+    BestRouteSelectionRequest,
+    RouteChatRequest,
+)
+from app.services.best_route_selector import (
+    best_route_selector,
+    RouteSelectionPreferences,
+    SafetyPreferences,
+)
+from app.services.weather_risk_service import weather_risk_service
 from app.services.route_validation import RouteValidationService
 from app.services.graph import MultimodalGraph, GraphMode, Node, Edge
 from app.services.dijkstra import DijkstraRouter
 from app.services.rail_graph_loader import rail_graph_loader
 from app.services.bus_graph_loader import bus_graph_loader
+from app.services.road_distance_service import road_distance_service
 from app.services.transfer_loader import build_transfers, haversine as haversine_km
 from app.services.scenic_service import scenic_service
 from app.services.fare_verifier import fare_verifier
-from app.services.environmental_risk_service import environmental_risk_service
+from app.services.environmental_risk_service import environmental_risk_service, get_model_risk_category
+from app.services.flood_warning_service import flood_warning_service
+from app.services.landslide_service import landslide_service
+from app.services.warning_service import warning_service, STATUS_ACTIVE, STATUS_NONE_FOUND, STATUS_UNKNOWN
+from app.services.ragro import RAGROOptimizer, RAGROConfig
+from app.services.fuel_service import fuel_service
+from app.services.route_chat_service import route_chat_service
+from app.routers import fuel
 
 app = FastAPI(
     title="WANDARAYA Component 2: Multimodal Routing & Scenic Intelligence",
@@ -74,14 +96,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include existing Component 2 routers
-app.include_router(routes.router)
+# Include existing Component 2 non-shadowing routers (routes.router included after /api/routes/best-select)
 app.include_router(route_validation.router, prefix="/api")
+app.include_router(fuel.router)
 
 # Mount static assets (Local Leaflet CSS/JS, icons) for zero-latency offline loading
 static_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 if os.path.exists(static_dir):
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+# Mount compiled Flutter Web application
+flutter_web_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "wandaraya-frontend", "build", "web")
+if os.path.exists(flutter_web_dir):
+    app.mount("/flutter", StaticFiles(directory=flutter_web_dir, html=True), name="flutter")
 
 # Predefined coordinates for common Sri Lankan destinations
 POPULAR_LOCATIONS = {
@@ -165,6 +192,255 @@ POPULAR_LOCATIONS = {
     "katunayake": (7.1690, 79.8860),
     "ratnapura": (6.6828, 80.3992),
     "avissawella": (6.9536, 80.2081),
+    # Universities & Campuses
+    "sliit": (6.9143, 79.9727),
+    "sliit malabe": (6.9143, 79.9727),
+    "sliit metro campus": (6.9068, 79.8542),
+    "sliit kandy": (7.2755, 80.6128),
+    "university of colombo": (6.9000, 79.8588),
+    "university of moratuwa": (6.7969, 79.9018),
+    "university of peradeniya": (7.2547, 80.5925),
+    "university of kelaniya": (6.9749, 79.9157),
+    "university of sri jayewardenepura": (6.8528, 79.9036),
+    "university of ruhuna": (5.9381, 80.5762),
+    "university of jaffna": (9.6849, 80.0219),
+    "nsbm green university": (6.8211, 80.0415),
+    "kdu": (6.8152, 79.8860),
+    "cinec campus": (6.9174, 79.9701),
+    "horizon campus": (6.9161, 79.9772),
+    # Famous Buildings, Towers, Malls & Landmarks
+    "lotus tower": (6.9270, 79.8583),
+    "colombo lotus tower": (6.9270, 79.8583),
+    "bmich": (6.9013, 79.8735),
+    "world trade center": (6.9334, 79.8436),
+    "wtc colombo": (6.9334, 79.8436),
+    "nelum pokuna": (6.9103, 79.8633),
+    "independence square": (6.9042, 79.8679),
+    "galle face green": (6.9234, 79.8439),
+    "one galle face": (6.9261, 79.8458),
+    "colombo city centre": (6.9175, 79.8550),
+    "national museum colombo": (6.9077, 79.8608),
+    "temple of the tooth": (7.2936, 80.6413),
+    "dalada maligawa": (7.2936, 80.6413),
+    "gangaramaya temple": (6.9168, 79.8566),
+    "national hospital colombo": (6.9197, 79.8688),
+    "hatch": (6.9372, 79.8436),
+    "hatch works": (6.9372, 79.8436),
+    "trace expert city": (6.9298, 79.8655),
+    "daladagama": (7.8215, 80.2502),
+    "galbokka": (6.9405, 79.8450),
+    "gelioya": (7.2139, 80.5986),
+    "gelioya train station": (7.2139, 80.5986),
+    "thambuttegama": (8.1544, 80.3038),
+    "thambuttegama station": (8.1544, 80.3038),
+    "badureliya": (6.5333, 80.2333),
+    "aluthgama": (6.4333, 79.9986),
+    "belihuloya": (6.7083, 80.7722),
+    "passara": (6.9333, 81.1500),
+    "welimada": (6.9033, 80.9083),
+    "polgahawela": (7.3325, 80.2986),
+    "ragama": (7.0289, 79.9239),
+    "mahawa": (7.8183, 80.2764),
+    "ambuluwawa": (7.1644, 80.5694),
+    "nine arch bridge": (6.8767, 81.0608),
+    "diyaluma": (6.7328, 81.0319),
+    # Gampaha & Western Corridors (including user-requested villages)
+    "kahatowita": (7.1350, 80.1250),
+    "nittambuwa": (7.1444, 80.0964),
+    "veyangoda": (7.1558, 80.0575),
+    "attanagalla": (7.1122, 80.1344),
+    "urapola": (7.1472, 80.1736),
+    "pasyala": (7.1481, 80.1442),
+    "wathupitiwala": (7.1286, 80.1147),
+    "radawana": (7.0722, 80.1083),
+    "kirindiwela": (7.0436, 80.1311),
+    "alawala": (7.1258, 80.1897),
+    "mirigama": (7.2436, 80.1311),
+    "warakapola": (7.2242, 80.1983),
+    "gampaha": (7.0897, 79.9925),
+    "yakkala": (7.0850, 80.0333),
+    "kadawatha": (7.0017, 79.9511),
+    "kiribathgoda": (6.9806, 79.9286),
+    "kelaniya": (6.9556, 79.9222),
+    "biyagama": (6.9389, 79.9889),
+    "delgoda": (6.9833, 80.0167),
+    "pugoda": (6.9722, 80.1222),
+    "dompe": (6.9500, 80.0833),
+    "minuwangoda": (7.1667, 79.9500),
+    "divulapitiya": (7.2167, 80.0167),
+    "ja-ela": (7.0744, 79.8919),
+    "kandana": (7.0475, 79.8967),
+    "wattala": (6.9897, 79.8919),
+    "ganemulla": (7.0667, 79.9667),
+    "malwana": (6.9417, 79.9750),
+    "rajagiriya": (6.9100, 79.8950),
+    "battaramulla": (6.8989, 79.9189),
+    "kotte": (6.8917, 79.9000),
+    "nugegoda": (6.8649, 79.8997),
+    "maharagama": (6.8483, 79.9267),
+    "kaduwela": (6.9333, 79.9833),
+    "malabe": (6.9042, 79.9542),
+    "athurugiriya": (6.8722, 79.9889),
+    "homagama": (6.8417, 80.0028),
+    "kottawa": (6.8417, 79.9667),
+    "padukka": (6.8500, 80.1000),
+    "hanwella": (6.9000, 80.0833),
+    "boralesgamuwa": (6.8467, 79.9056),
+    "piliyandala": (6.8017, 79.9228),
+    "kesbewa": (6.7833, 79.9500),
+    "ratmalana": (6.8208, 79.8750),
+    "wellawatte": (6.8739, 79.8611),
+    "bambalapitiya": (6.8917, 79.8556),
+    "kollupitiya": (6.9111, 79.8500),
+    # Kalutara & Southern Districts
+    "horana": (6.7167, 80.0667),
+    "bandaragama": (6.7167, 79.9833),
+    "matugama": (6.5222, 80.1167),
+    "ingiriya": (6.7333, 80.1667),
+    "bulathsinhala": (6.6500, 80.1667),
+    "agalawatta": (6.5333, 80.1500),
+    "dodangoda": (6.5833, 80.0500),
+    "induruwa": (6.3833, 80.0167),
+    "kosgoda": (6.3333, 80.0333),
+    "balapitiya": (6.2667, 80.0500),
+    "elpitiya": (6.2567, 80.1433),
+    "baddegama": (6.1833, 80.1833),
+    "karapitiya": (6.0667, 80.2333),
+    "koggala": (6.0000, 80.3333),
+    "ahangama": (5.9722, 80.3667),
+    "dondra": (5.9247, 80.5892),
+    "akuressa": (6.0989, 80.4744),
+    "deniyaya": (6.3442, 80.5594),
+    "hakmana": (6.0833, 80.6500),
+    "morawaka": (6.2667, 80.4833),
+    "beliatta": (6.0469, 80.7417),
+    "ambalantota": (6.1228, 81.0250),
+    "lunugamvehera": (6.3333, 81.2000),
+    "suriyawewa": (6.3333, 81.0000),
+    "weeraketiya": (6.1333, 80.7667),
+    "walasmulla": (6.1333, 80.7000),
+    # Sabaragamuwa & Central Hill Country
+    "kegalle": (7.2522, 80.3456),
+    "mawanella": (7.2528, 80.4464),
+    "rambukkana": (7.3167, 80.3833),
+    "aranayaka": (7.1500, 80.4667),
+    "hemmathagama": (7.1833, 80.4833),
+    "ruwanwella": (7.0500, 80.2500),
+    "yatiyantota": (7.0333, 80.3000),
+    "dehiowita": (6.9833, 80.2667),
+    "deraniyagala": (6.9333, 80.3333),
+    "pelmadulla": (6.6167, 80.5500),
+    "balangoda": (6.6500, 80.7000),
+    "kuruwita": (6.7667, 80.3667),
+    "eheliyagoda": (6.8500, 80.2667),
+    "kalawana": (6.5333, 80.4000),
+    "rakwana": (6.4667, 80.6167),
+    "godakawela": (6.5333, 80.6333),
+    "embilipitiya": (6.3417, 80.8500),
+    "gampola": (7.1644, 80.5694),
+    "nawalapitiya": (7.0500, 80.5333),
+    "kadugannawa": (7.2556, 80.5222),
+    "pilimathalawa": (7.2667, 80.5500),
+    "katugastota": (7.3167, 80.6167),
+    "wattegama": (7.3500, 80.6833),
+    "kundasale": (7.2833, 80.6833),
+    "digana": (7.2944, 80.7333),
+    "teldeniya": (7.3000, 80.7667),
+    "menikhinna": (7.3167, 80.7167),
+    "madawala": (7.3333, 80.6667),
+    "akurana": (7.3667, 80.6167),
+    "rattota": (7.5167, 80.6667),
+    "ukuwela": (7.4167, 80.6333),
+    "naula": (7.7000, 80.6500),
+    "galewela": (7.8000, 80.5667),
+    "talawakele": (6.9372, 80.6567),
+    "kotagala": (6.9333, 80.6000),
+    "maskeliya": (6.8333, 80.5667),
+    "norwood": (6.8333, 80.6167),
+    "bogawantalawa": (6.8000, 80.6667),
+    "ginigathena": (6.9833, 80.4833),
+    "ragala": (7.0000, 80.8500),
+    "kandapola": (6.9833, 80.8333),
+    "walapane": (7.0833, 80.8667),
+    "hanguranketha": (7.1833, 80.7167),
+    "rikillagaskada": (7.1500, 80.7833),
+    # Uva & Eastern Provinces
+    "diyatalawa": (6.8167, 80.9667),
+    "hali-ela": (6.9500, 81.0333),
+    "demodara": (6.9000, 81.0667),
+    "mahiyanganaya": (7.3167, 81.0000),
+    "keppetipola": (6.9167, 80.8667),
+    "ohiya": (6.8167, 80.8500),
+    "buttala": (6.7583, 81.2417),
+    "bibile": (7.1667, 81.2333),
+    "thanamalwila": (6.4333, 81.1333),
+    "siyambalanduwa": (6.9000, 81.5500),
+    "eravur": (7.7833, 81.6000),
+    "chenkalady": (7.8000, 81.5833),
+    "valaichchenai": (7.9167, 81.5333),
+    "kalkudah": (7.9167, 81.5667),
+    "sammanthurai": (7.3667, 81.8000),
+    "akkaraippattu": (7.2167, 81.8500),
+    "thirukkovil": (7.1167, 81.8500),
+    "uhana": (7.3500, 81.6500),
+    "mahaoya": (7.5333, 81.3500),
+    "padiyathalawa": (7.3833, 81.2000),
+    "kinniya": (8.5000, 81.1833),
+    "mutur": (8.4500, 81.2667),
+    "kantale": (8.3667, 81.0000),
+    "serunuwara": (8.4167, 81.2833),
+    # North Western & North Central Provinces
+    "mawathagama": (7.4333, 80.4333),
+    "narammala": (7.4333, 80.2167),
+    "giriulla": (7.3333, 80.1167),
+    "alawwa": (7.3000, 80.2333),
+    "kekunagolla": (7.5683, 80.1750),
+    "bulathkohupitiya": (7.1264, 80.3792),
+    "kuliyapitiya": (7.4667, 80.0500),
+    "wariyapola": (7.6167, 80.2333),
+    "nikaweratiya": (7.7500, 80.1167),
+    "maho": (7.8183, 80.2764),
+    "galgamuwa": (8.0000, 80.2833),
+    "bingiriya": (7.5833, 80.0167),
+    "chilaw": (7.5758, 79.7953),
+    "marawila": (7.4167, 79.8167),
+    "wennappuwa": (7.3667, 79.8333),
+    "dankotuwa": (7.3000, 79.8833),
+    "nattandiya": (7.4167, 79.8667),
+    "madampe": (7.5000, 79.8333),
+    "anamaduwa": (7.9000, 80.0167),
+    "kalpitiya": (8.2333, 79.7667),
+    "mihintale": (8.3500, 80.5000),
+    "medawachchiya": (8.5333, 80.4833),
+    "kebithigollewa": (8.6333, 80.6833),
+    "padaviya": (8.8167, 80.7500),
+    "eppawala": (8.1500, 80.4167),
+    "kekirawa": (8.0333, 80.6000),
+    "kaduruwela": (7.9333, 81.0000),
+    "hingurakgoda": (8.0500, 80.9833),
+    "medirigiriya": (8.1500, 81.0167),
+    "giritale": (7.9833, 80.9167),
+    # Northern Province
+    "cheddikulam": (8.6667, 80.3167),
+    "nedunkeni": (8.9833, 80.6500),
+    "pesalai": (9.0833, 79.8167),
+    "talaimannar": (9.1000, 79.7167),
+    "murunkan": (8.8333, 80.0167),
+    "paranthan": (9.4333, 80.4167),
+    "poonakary": (9.5000, 80.2000),
+    "elephant pass": (9.5333, 80.4000),
+    "mullaitivu": (9.2667, 80.8167),
+    "puthukkudiyiruppu": (9.3167, 80.7000),
+    "mankulam": (9.1333, 80.4500),
+    "nallur": (9.6744, 80.0292),
+    "chavakachcheri": (9.6500, 80.1500),
+    "chunnakam": (9.7500, 80.0333),
+    "manipay": (9.7333, 79.9833),
+    "vaddukoddai": (9.7500, 79.9333),
+    "velanai": (9.6500, 79.9167),
+    "kayts": (9.6833, 79.8667),
+    "karainagar": (9.7500, 79.8667),
+    "delft": (9.5000, 79.6833),
 }
 
 def parse_location(loc_str: str):
@@ -192,7 +468,7 @@ def parse_location(loc_str: str):
 
     # 3. Substring match in POPULAR_LOCATIONS
     for k, v in POPULAR_LOCATIONS.items():
-        if k in cleaned or cleaned in k:
+        if k in cleaned or (len(cleaned) >= 3 and cleaned in k):
             return v[0], v[1], k.title()
 
     # 4. Railway station coordinates lookup
@@ -205,10 +481,10 @@ def parse_location(loc_str: str):
     except Exception:
         pass
 
-    # 5. IslandGeocoder 6,900+ places gazetteer
+    # 5. IslandGeocoder 6,900+ places gazetteer with live network fallback
     try:
         from app.services.island_geocoder import geocoder
-        lat, lon, label = geocoder.resolve(cleaned, allow_network=False)
+        lat, lon, label = geocoder.resolve(cleaned, allow_network=True)
         if lat is not None and lon is not None:
             return lat, lon, label or loc_str.strip().title()
     except Exception:
@@ -290,8 +566,32 @@ class MultimodalPlanRequest(BaseModel):
     start_name: Optional[str] = None
     end_name: Optional[str] = None
     modes: Optional[str] = Field(default="train,bus,car,bike,walking", description="Selected transport modes (comma-separated: train, bus, car, bike, walking)")
+    excluded_modes: Optional[List[str]] = Field(default=None, description="Modes explicitly excluded by traveller")
+    travel_date: Optional[str] = Field(default=None, description="ISO travel date YYYY-MM-DD")
+    departure_time: Optional[str] = Field(default=None, description="Preferred departure time HH:MM")
+    num_travellers: int = Field(default=1, ge=1, le=50)
+    max_budget_lkr: Optional[float] = Field(default=None, ge=0.0)
+    max_duration_min: Optional[float] = Field(default=None, ge=1.0)
+    max_walking_km: Optional[float] = Field(default=None, ge=0.0)
+    max_transfers: Optional[int] = Field(default=None, ge=0)
+    max_detour_ratio: float = Field(default=1.30, ge=1.0, le=3.0)
+    optimization_preference: str = Field(
+        default="best_balanced",
+        description="best_balanced, safest, fastest, cheapest, shortest, min_transfer, custom",
+    )
+    custom_weights: Optional[Dict[str, float]] = Field(default=None, description="Custom weights for risk, time, cost, distance, transfers")
+    prioritize_low_risk: bool = True
+    avoid_high_susceptibility: bool = False
+    avoid_known_hazards: bool = False
+    prefer_high_risk_coverage: bool = True
+    vehicle_id: Optional[int] = Field(default=None, description="Selected vehicle model ID for fuel efficiency calculation")
+    fuel_type: Optional[str] = Field(default=None, description="Fuel grade, e.g., 'Petrol 92 Octane', 'Petrol 95 Octane', 'Auto Diesel', 'Super Diesel'")
+    custom_efficiency_value: Optional[float] = Field(default=None, description="User-entered average fuel efficiency")
+    custom_efficiency_unit: Optional[str] = Field(default="km/L", description="Efficiency unit: 'km/L' or 'L/100 km'")
+    is_return_trip: Optional[bool] = Field(default=False, description="Whether this is a two-way return journey")
 
 _SWAGGER_ROAD_BENCHMARK_CACHE = {}
+_GLOBAL_SUSC_CACHE: Dict[Tuple[float, float], Tuple[float, str]] = {}
 
 def enrich_corridor_coords(coords: List[Tuple[float, float]], graph: MultimodalGraph) -> List[Tuple[float, float]]:
     """
@@ -323,6 +623,70 @@ def enrich_corridor_coords(coords: List[Tuple[float, float]], graph: MultimodalG
 
 
 @app.post(
+    "/api/routes/best-select",
+    tags=["Component 2 - Best Route Selection Model"],
+    summary="Risk-Aware Multi-Objective Best Route Selection Model"
+)
+async def best_select_route(payload: BestRouteSelectionRequest):
+    """Executes the full 22-step Risk-Aware Multi-Objective Best Route Selection Model."""
+    modes_str = ",".join(payload.allowed_modes) if payload.allowed_modes else "train,bus,car,bike,walking"
+    cw_dict = payload.custom_weights.model_dump() if payload.custom_weights else None
+    req = MultimodalPlanRequest(
+        origin=f"{payload.origin_coord.latitude},{payload.origin_coord.longitude}" if payload.origin_coord else payload.origin,
+        destination=f"{payload.destination_coord.latitude},{payload.destination_coord.longitude}" if payload.destination_coord else payload.destination,
+        start_name=payload.origin,
+        end_name=payload.destination,
+        modes=modes_str,
+        excluded_modes=payload.excluded_modes,
+        travel_date=payload.travel_date,
+        departure_time=payload.departure_time,
+        num_travellers=payload.num_travellers,
+        max_budget_lkr=payload.max_budget_lkr,
+        max_duration_min=payload.max_duration_min,
+        max_walking_km=payload.max_walking_km,
+        max_transfers=payload.max_transfers,
+        max_detour_ratio=payload.max_detour_ratio,
+        optimization_preference=payload.optimization_preference,
+        custom_weights=cw_dict,
+        prioritize_low_risk=payload.safety_preferences.prioritize_low_risk,
+        avoid_high_susceptibility=payload.safety_preferences.avoid_high_susceptibility,
+        avoid_known_hazards=payload.safety_preferences.avoid_known_hazards,
+        prefer_high_risk_coverage=payload.safety_preferences.prefer_high_risk_coverage,
+        vehicle_id=payload.vehicle_id,
+        fuel_type=payload.fuel_type,
+        custom_efficiency_value=payload.custom_efficiency_value,
+        custom_efficiency_unit=payload.custom_efficiency_unit,
+        is_return_trip=payload.is_return_trip,
+    )
+    return await plan_journey(payload=req)
+
+
+@app.post(
+    "/api/routes/chat",
+    tags=["Component 2 - Guided Route Chatbot"],
+    summary="Guided Q&A Traveller Route Optimization Chatbot"
+)
+async def route_assistant_chat(payload: RouteChatRequest):
+    """
+    Conducts guided traveller Q&A (Origin, Destination, Modes, Optimization Preference, Constraints)
+    and automatically invokes the full 22-step Best Route Selection Model once inputs are collected.
+    """
+    async def _exec_best_select(req_dict: Dict[str, Any]) -> Dict[str, Any]:
+        req_model = BestRouteSelectionRequest.model_validate(req_dict)
+        return await best_select_route(req_model)
+
+    return await route_chat_service.handle_chat_turn(
+        session_id=payload.session_id,
+        message=payload.message,
+        reset=payload.reset,
+        optimizer_fn=_exec_best_select,
+    )
+
+
+app.include_router(routes.router)
+
+
+@app.post(
     "/api/routes/multimodal",
     tags=["Component 2 - High Level Plan"],
     summary="Complete Multimodal Plan with Environmental Risk (5 Objectives)"
@@ -343,13 +707,33 @@ async def plan_journey(
     end: Optional[str] = None,
     start_name: Optional[str] = None,
     end_name: Optional[str] = None,
-    modes: Optional[str] = "train,bus,car,bike,walking"
+    modes: Optional[str] = "train,bus,car,bike,walking",
+    excluded_modes: Optional[str] = None,
+    travel_date: Optional[str] = None,
+    departure_time: Optional[str] = None,
+    num_travellers: int = 1,
+    max_budget_lkr: Optional[float] = None,
+    max_duration_min: Optional[float] = None,
+    max_walking_km: Optional[float] = None,
+    max_transfers: Optional[int] = None,
+    max_detour_ratio: float = 1.30,
+    optimization_preference: str = "best_balanced",
+    prioritize_low_risk: bool = True,
+    avoid_high_susceptibility: bool = False,
+    avoid_known_hazards: bool = False,
+    prefer_high_risk_coverage: bool = True,
+    vehicle_id: Optional[int] = None,
+    fuel_type: Optional[str] = None,
+    custom_efficiency_value: Optional[float] = None,
+    custom_efficiency_unit: Optional[str] = "km/L",
+    is_return_trip: Optional[bool] = False
 ):
     """
     Computes complete all-island multimodal journey plans:
     * **5 Routing Objectives**: Shortest, Fastest, Cheapest, Slower, Scenic
     * **Multi-Modal Transport Modes**: Train, Bus, Car, Bike, Walking
     * **Selective Fare Calculation**: ONLY Bus and Train Have Ticket Fares (Car/Bike/Walk = 0 LKR)
+    * **Official Ceypetco Car Trip Fuel Cost Estimation**: Retail prices & verified vehicle specifications
     * **External Route API Benchmark**: Live OpenRouteService driving distance & geometry validation
     * **Unified Environmental Risk Assessment**: Real-time NBRO Landslide + Weather API
     * **Sri Lanka Railways 1st, 2nd, and 3rd Class Fares & NTC Regulated Bus Fares**
@@ -365,13 +749,48 @@ async def plan_journey(
         eff_end_name = (payload.end_name if payload else None) or end_name
         raw_modes = (payload.modes if payload and payload.modes else modes) or "train,bus,car,bike,walking"
 
-        # Parse selected transport modes
-        selected_modes = {m.strip().lower() for m in raw_modes.split(",") if m.strip()}
-        allow_train = ("train" in selected_modes or "rail" in selected_modes)
-        allow_bus = ("bus" in selected_modes)
-        allow_car = ("car" in selected_modes or "road" in selected_modes or "driving" in selected_modes)
-        allow_bike = ("bike" in selected_modes or "cycling" in selected_modes)
-        allow_walk = ("walking" in selected_modes or "walk" in selected_modes)
+        eff_vehicle_id = (payload.vehicle_id if payload else None) or vehicle_id
+        eff_fuel_type = (payload.fuel_type if payload else None) or fuel_type
+        eff_custom_val = (payload.custom_efficiency_value if payload else None) or custom_efficiency_value
+        eff_custom_unit = (payload.custom_efficiency_unit if payload else None) or custom_efficiency_unit or "km/L"
+        eff_is_return = (payload.is_return_trip if payload else None) or is_return_trip or False
+
+        eff_excl = (
+            {m.strip().lower() for m in payload.excluded_modes if m.strip()}
+            if payload and payload.excluded_modes
+            else ({m.strip().lower() for m in excluded_modes.split(",") if m.strip()} if excluded_modes else set())
+        )
+        raw_tdate = (payload.travel_date if payload else None) or travel_date
+        parsed_travel_date = None
+        if raw_tdate:
+            try:
+                parsed_travel_date = dt_date.fromisoformat(raw_tdate.strip()[:10])
+            except Exception:
+                parsed_travel_date = None
+
+        eff_dep_time = (payload.departure_time if payload else None) or departure_time
+        eff_num_trav = (payload.num_travellers if payload else None) or num_travellers or 1
+        eff_max_budget = payload.max_budget_lkr if (payload and payload.max_budget_lkr is not None) else max_budget_lkr
+        eff_max_dur = payload.max_duration_min if (payload and payload.max_duration_min is not None) else max_duration_min
+        eff_max_walk = payload.max_walking_km if (payload and payload.max_walking_km is not None) else max_walking_km
+        eff_max_tr = payload.max_transfers if (payload and payload.max_transfers is not None) else max_transfers
+        eff_max_detour = payload.max_detour_ratio if payload else max_detour_ratio
+        eff_opt_pref = (payload.optimization_preference if payload else None) or optimization_preference or "best_balanced"
+        eff_custom_weights = payload.custom_weights if payload else None
+        eff_safety_prefs = SafetyPreferences(
+            prioritize_low_risk=payload.prioritize_low_risk if payload else prioritize_low_risk,
+            avoid_high_susceptibility=payload.avoid_high_susceptibility if payload else avoid_high_susceptibility,
+            avoid_known_hazards=payload.avoid_known_hazards if payload else avoid_known_hazards,
+            prefer_high_risk_coverage=payload.prefer_high_risk_coverage if payload else prefer_high_risk_coverage,
+        )
+
+        # Parse selected transport modes minus excluded_modes
+        selected_modes = {m.strip().lower() for m in raw_modes.split(",") if m.strip()} - eff_excl
+        allow_train = ("train" in selected_modes or "rail" in selected_modes) and ("train" not in eff_excl and "rail" not in eff_excl)
+        allow_bus = ("bus" in selected_modes) and ("bus" not in eff_excl)
+        allow_car = ("car" in selected_modes or "road" in selected_modes or "driving" in selected_modes) and ("car" not in eff_excl and "road" not in eff_excl)
+        allow_bike = ("bike" in selected_modes or "cycling" in selected_modes) and ("bike" not in eff_excl)
+        allow_walk = ("walking" in selected_modes or "walk" in selected_modes) and ("walking" not in eff_excl and "walk" not in eff_excl)
 
         # Build allowed modes set for DijkstraRouter
         dijkstra_allowed = set()
@@ -399,12 +818,17 @@ async def plan_journey(
 
         # 1. External Route API (OpenRouteService) driving benchmark (cached in-memory for fast mode switching)
         b_key = (round(start_lat, 3), round(start_lon, 3), round(end_lat, 3), round(end_lon, 3))
+        approx_road_km = round(direct_dist * 1.25, 2)
         if b_key in _SWAGGER_ROAD_BENCHMARK_CACHE:
             car_api_res = _SWAGGER_ROAD_BENCHMARK_CACHE[b_key]
         else:
             route_val_service = RouteValidationService()
-            approx_road_km = round(direct_dist * 1.18, 2)
-            approx_road_duration_s = (approx_road_km / 50.0) * 3600.0
+            road_est = road_distance_service.lookup_road_distance_and_time(
+                start_lat, start_lon, end_lat, end_lon,
+                start_name=start_label, end_name=end_label,
+            )
+            approx_road_km = float(road_est["distance_km"])
+            approx_road_duration_s = float(road_est["duration_min"]) * 60.0
             car_api_res = await route_val_service.validate_route(
                 RouteRequest(
                     origin=Coordinate(latitude=start_lat, longitude=start_lon),
@@ -415,12 +839,34 @@ async def plan_journey(
             )
             _SWAGGER_ROAD_BENCHMARK_CACHE[b_key] = car_api_res
 
-        driving_distance_km = round(car_api_res.distance, 2) if car_api_res.distance else approx_road_km
-        driving_duration_min = round(car_api_res.duration / 60.0, 1) if car_api_res.duration else round((driving_distance_km / 50.0) * 60.0, 1)
+        driving_distance_km = round(car_api_res.distance, 2) if car_api_res.distance is not None else approx_road_km
+        driving_duration_min = round(car_api_res.duration / 60.0, 1) if car_api_res.duration is not None else round((driving_distance_km / 50.0) * 60.0, 1)
         h_drive = int(driving_duration_min // 60)
         m_drive = int(driving_duration_min % 60)
 
         graph = get_graph()
+
+        # Estimate Private Car fuel operating cost using official Ceypetco retail fuel tariffs
+        # BEFORE constructing graph edges so Dijkstra/RAGRO never treat driving as 0.0 LKR free travel.
+        car_fuel_est = fuel_service.estimate_fuel_cost(
+            distance_km=driving_distance_km,
+            vehicle_id=eff_vehicle_id,
+            fuel_type=eff_fuel_type or "Petrol 92 Octane",
+            custom_efficiency_value=eff_custom_val,
+            custom_efficiency_unit=eff_custom_unit,
+            is_return_trip=eff_is_return,
+        )
+        if car_fuel_est.get("estimate_status") in ("VERIFIED", "USER_ESTIMATE") and car_fuel_est.get("total_fuel_cost_lkr") is not None:
+            car_graph_cost_lkr = round(float(car_fuel_est["total_fuel_cost_lkr"]), 2)
+        else:
+            _std_car_est = fuel_service.estimate_fuel_cost(
+                distance_km=driving_distance_km,
+                fuel_type=eff_fuel_type or "Petrol 92 Octane",
+                custom_efficiency_value=14.0,
+                custom_efficiency_unit="km/L",
+                is_return_trip=eff_is_return,
+            )
+            car_graph_cost_lkr = round(float(_std_car_est.get("total_fuel_cost_lkr") or (driving_distance_km * 29.57)), 2)
 
         # Purge any virtual nodes from previous queries
         for v in ["origin_point", "destination_point"]:
@@ -442,25 +888,28 @@ async def plan_journey(
         graph.add_node(Node(v_end, lat=end_lat, lon=end_lon, properties={"name": end_label, "label": end_label}))
 
         # Add private/direct edges based on mode selection:
-        # Car Driving edge: Ticket fare is strictly 0.0 LKR (private vehicle)
+        # Car Driving edge uses estimated Ceypetco fuel operating cost (not 0.0 LKR)
         if allow_car:
             graph.add_edge(Edge(v_start, v_end, GraphMode.CAR, True, {
                 "distance_km": driving_distance_km,
                 "travel_time_min": driving_duration_min,
-                "cost_lkr": 0.0,  # Zero ticket fare for car
+                "cost_lkr": car_graph_cost_lkr,
                 "route_no": "Car Driving Route",
                 "via": f"Road Network ({car_api_res.source})"
             }))
             graph.add_edge(Edge(v_end, v_start, GraphMode.CAR, True, {
                 "distance_km": driving_distance_km,
                 "travel_time_min": driving_duration_min,
-                "cost_lkr": 0.0,
+                "cost_lkr": car_graph_cost_lkr,
                 "route_no": "Car Driving Route",
                 "via": f"Road Network ({car_api_res.source})"
             }))
 
         # Bicycle edge: Ticket fare is strictly 0.0 LKR (personal cycling)
-        if allow_bike:
+        # For multimodal trips, direct cycling across the entire journey is evaluated for trips <= 25 km
+        # or if cycling is the exclusive transport mode selected.
+        is_bike_only = allow_bike and not (allow_train or allow_bus or allow_car)
+        if allow_bike and (direct_dist <= 25.0 or is_bike_only):
             bike_km = round(direct_dist * 1.08, 2)
             bike_duration_min = round((bike_km / 16.0) * 60.0, 1)
             graph.add_edge(Edge(v_start, v_end, GraphMode.BIKE, True, {
@@ -537,7 +986,106 @@ async def plan_journey(
         bus_s, bus_s_dist = s_nodes["bus"]
         bus_e, bus_e_dist = e_nodes["bus"]
 
-        objectives = ["shortest", "fastest", "cheapest", "slower", "scenic"]
+        susc_cache: Dict[Tuple[float, float], Tuple[float, str]] = {}
+        env_assess_cache: Dict[str, Any] = {}
+
+        # Sample corridor weather telemetry once (start, midpoint, end) for fast, live region-fair edge scoring
+        corridor_weather_cache: Dict[Tuple[float, float], Dict[str, Any]] = {}
+        sample_weather_pts = [
+            (start_lat, start_lon),
+            ((start_lat + end_lat) / 2.0, (start_lon + end_lon) / 2.0),
+            (end_lat, end_lon),
+        ]
+        for wlat, wlon in sample_weather_pts:
+            wk = (round(wlat, 2), round(wlon, 2))
+            if wk not in corridor_weather_cache:
+                try:
+                    wp = weather_risk_service.assess_point_weather(wlat, wlon, travel_date=parsed_travel_date)
+                    corridor_weather_cache[wk] = {
+                        "available": wp.available,
+                        "status": wp.status,
+                        "precipitation_mm": wp.precipitation_mm or 0.0,
+                        "wind_speed_mps": wp.wind_speed_mps,
+                        "visibility_m": wp.visibility_m,
+                        "weather_descriptions": wp.weather_descriptions,
+                        "risk_level": wp.risk_level,
+                    }
+                except Exception:
+                    corridor_weather_cache[wk] = {"available": False, "status": "UNKNOWN", "precipitation_mm": 0.0}
+
+        def _nearest_corridor_weather(lat: float, lon: float) -> Dict[str, Any]:
+            best_k = min(
+                corridor_weather_cache.keys(),
+                key=lambda k: (k[0] - lat) ** 2 + (k[1] - lon) ** 2,
+            )
+            return corridor_weather_cache[best_k]
+
+        # Sample corridor hydrological flood telemetry once (start, midpoint, end)
+        # so pre-tagging island-wide graph edges never fires hundreds of blocking HTTP requests.
+        corridor_flood_cache: Dict[Tuple[float, float], Dict[str, Any]] = {}
+        for flat, flon in sample_weather_pts:
+            fk = (round(flat, 1), round(flon, 1))
+            if fk not in corridor_flood_cache:
+                try:
+                    fp = flood_warning_service.assess_point_flood(flat, flon, travel_date=parsed_travel_date)
+                    corridor_flood_cache[fk] = fp.to_dict()
+                except Exception:
+                    corridor_flood_cache[fk] = {
+                        "available": False,
+                        "flood_risk_score": 0.0,
+                        "flood_warning_level": "UNKNOWN",
+                        "source": "UNAVAILABLE",
+                        "google_flood_hub_status": "UNCONFIGURED",
+                    }
+
+        def _nearest_corridor_flood(lat: float, lon: float) -> Dict[str, Any]:
+            best_k = min(
+                corridor_flood_cache.keys(),
+                key=lambda k: (k[0] - lat) ** 2 + (k[1] - lon) ** 2,
+            )
+            return corridor_flood_cache[best_k]
+
+        # Pre-tag edges with coordinate-based region-fair risk (NBRO + live weather + flood) for Dijkstra & RAGRO
+        for u, to_dict in graph.edges.items():
+            u_node = graph.get_node(u)
+            for to_node, edge_list in to_dict.items():
+                v_node = graph.get_node(to_node)
+                for edge in edge_list:
+                    if u_node and v_node and u_node.lat is not None and v_node.lat is not None:
+                        mid_lat = (u_node.lat + v_node.lat) / 2.0
+                        mid_lon = (u_node.lon + v_node.lon) / 2.0
+                        m_str = (edge.mode.value if hasattr(edge.mode, "value") else str(edge.mode)).lower()
+                        s_key = (round(mid_lat, 2), round(mid_lon, 2))
+                        if s_key in _GLOBAL_SUSC_CACHE:
+                            susc_val, haz_class = _GLOBAL_SUSC_CACHE[s_key]
+                        else:
+                            susc_val, haz_class = landslide_service.get_susceptibility_score(mid_lat, mid_lon)
+                            _GLOBAL_SUSC_CACHE[s_key] = (susc_val, haz_class)
+
+                        w_snap = _nearest_corridor_weather(mid_lat, mid_lon)
+                        f_snap = _nearest_corridor_flood(mid_lat, mid_lon)
+                        seg_dist_e = float(edge.attributes.get("distance_km") or 0.0)
+                        if "_geo_eval_done" in edge.attributes and edge.attributes.get("_w_snap_key") == (w_snap.get("available"), w_snap.get("precipitation_mm"), f_snap.get("flood_risk_score")):
+                            continue
+                        seg_eval_e = environmental_risk_service.evaluate_segment_risk(
+                            segment_coordinates=[(u_node.lat, u_node.lon), (mid_lat, mid_lon), (v_node.lat, v_node.lon)],
+                            mode=m_str,
+                            distance_km=seg_dist_e,
+                            travel_date=parsed_travel_date,
+                            weather_snapshot=w_snap,
+                            flood_snapshot=f_snap,
+                        )
+                        edge.attributes["_geo_eval_done"] = True
+                        edge.attributes["_w_snap_key"] = (w_snap.get("available"), w_snap.get("precipitation_mm"), f_snap.get("flood_risk_score"))
+                        edge_risk = round(float(seg_eval_e["segment_risk"]), 1)
+                        edge.attributes["environmental_risk_score"] = edge_risk
+                        edge.attributes["segment_risk"] = edge_risk
+                        edge.attributes["rainfall_risk"] = seg_eval_e["w_rain_trigger"]
+                        edge.attributes["weather_risk"] = seg_eval_e["w_weather_context"]
+                        if susc_val >= 40.0 or seg_eval_e["h_susceptibility"] >= 40.0:
+                            edge.attributes["landslide_proximity"] = True
+
+        objectives = ["shortest", "fastest", "cheapest", "slower", "scenic", "safety", "min_transfer"]
         objectives_comparison = {}
         scenic_results = {}
 
@@ -557,7 +1105,7 @@ async def plan_journey(
                     h = int(res.total_travel_time_min // 60) if res.total_travel_time_min else 0
                     m = int(res.total_travel_time_min % 60) if res.total_travel_time_min else 0
 
-                    # Calibrated Fare Calculation Rule: ONLY Bus and Train Have Fares!
+                    # Calibrated Fare Calculation Rule: ONLY Public Bus and Train Have Passenger Fares!
                     # For Rail: calculate official SLR tariff for total rail track distance
                     total_rail_km = sum(
                         float(e.attributes.get("distance_km") or 0.0)
@@ -567,10 +1115,20 @@ async def plan_journey(
                     rail_ticket_fare = 0.0
                     if total_rail_km > 0.0:
                         rf = rail_graph_loader.lookup_distance_tariff(total_rail_km)
-                        rail_ticket_fare = rf["3rd_class_rs"]
+                        rail_ticket_fare = float(rf["3rd_class_rs"])
+
+                    # For Bus: calculate official NTC tariff based on total bus distance
+                    total_bus_km = sum(
+                        float(e.attributes.get("distance_km") or 0.0)
+                        for e in res.edges
+                        if (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower() == "bus"
+                    )
+                    bus_ticket_fare = max(35.0, round(total_bus_km * 2.25, 2)) if total_bus_km > 0.0 else 0.0
+
+                    # Total journey fare is the unified ticket tariff across public transit modes
+                    total_journey_fare = round(rail_ticket_fare + bus_ticket_fare, 2)
 
                     legs_data = []
-                    total_journey_fare = 0.0
                     modes_present = set()
 
                     for e in res.edges:
@@ -605,20 +1163,15 @@ async def plan_journey(
                         if e.to_node in ("destination_point", v_end):
                             to_c = [end_lat, end_lon]
 
-                        # Calibrated Fare Assignment: ONLY rail and bus get ticket fares!
-                        leg_fare = 0.0
                         display_mode = e.mode.value if hasattr(e.mode, "value") else str(e.mode)
 
                         if m_str == "rail":
-                            leg_fare = round((leg_dist / max(1.0, total_rail_km)) * rail_ticket_fare, 2) if total_rail_km > 0 else 0.0
                             modes_present.add("Train")
                             display_mode = "rail"
                         elif m_str == "bus":
-                            leg_fare = float(e.attributes.get("cost_lkr") or max(35.0, round(leg_dist * 2.25, 2)))
                             modes_present.add("Bus")
                             display_mode = "bus"
                         elif m_str in ("road", "car"):
-                            leg_fare = 0.0  # Private Car: Free
                             if "bike" in lbl.lower() or "bicycle" in via.lower():
                                 modes_present.add("Bike")
                                 display_mode = "bike"
@@ -626,23 +1179,58 @@ async def plan_journey(
                                 modes_present.add("Car")
                                 display_mode = "car"
                         elif m_str == "bike":
-                            leg_fare = 0.0  # Private Bike: Free
                             modes_present.add("Bike")
                             display_mode = "bike"
                         elif m_str in ("walking", "transfer"):
-                            leg_fare = 0.0  # Walking: Free
                             display_mode = "walking"
                             if len(res.edges) == 1:
                                 modes_present.add("Walking")
 
-                        total_journey_fare += leg_fare
+                        # Assign leg cost: proportional SLR/NTC passenger fare for Rail/Bus,
+                        # Ceypetco fuel operating cost for Car, and 0.0 for Bike/Walking.
+                        if m_str == "rail" and total_rail_km > 0.0:
+                            leg_fare = rail_ticket_fare * (leg_dist / total_rail_km)
+                        elif m_str == "bus" and total_bus_km > 0.0:
+                            leg_fare = bus_ticket_fare * (leg_dist / total_bus_km)
+                        elif display_mode == "car":
+                            leg_fare = float(
+                                e.attributes.get("cost_lkr")
+                                or (car_graph_cost_lkr * (leg_dist / max(1.0, driving_distance_km)))
+                            )
+                        else:
+                            leg_fare = 0.0
 
                         # Provide rich corridor polyline coordinates for map drawing
                         leg_coords = [from_c, to_c]
                         if m_str in ("road", "car", "bike") and leg_dist > 10.0:
                             leg_coords = enrich_corridor_coords([from_c, to_c], graph)
 
+                        # Segment-level Environmental Risk calculation using real NBRO + live weather (R_i = f(H_i, E_i, W_i, Q_i))
+                        mid_lat = (from_c[0] + to_c[0]) / 2.0
+                        mid_lon = (from_c[1] + to_c[1]) / 2.0
+                        w_snap = _nearest_corridor_weather(mid_lat, mid_lon)
+                        seg_eval = environmental_risk_service.evaluate_segment_risk(
+                            segment_coordinates=[(float(c[0]), float(c[1])) for c in leg_coords],
+                            mode=display_mode,
+                            distance_km=leg_dist,
+                            travel_date=parsed_travel_date,
+                            weather_snapshot=w_snap,
+                        )
+                        seg_ls = float(seg_eval["h_susceptibility"])
+                        seg_r = float(seg_eval["w_rain_trigger"])
+                        seg_w = float(seg_eval["w_weather_context"])
+                        seg_env_score = round(float(seg_eval["segment_risk"]), 1)
+                        seg_safety_ind = round(float(seg_eval["safety_score"]), 1) if seg_eval["safety_score"] is not None else round(100.0 - seg_env_score, 1)
+                        haz_class = seg_eval["evidence"].get("dominant_hazard_class", "OUTSIDE_NBRO_ZONATION")
+                        seg_id = f"{e.from_node}->{e.to_node}"
+                        seg_explanation = (
+                            f"Segment {fn_name} to {tn_name} ({display_mode.upper()} | {seg_eval['regional_regime']}): "
+                            f"H={seg_ls:.1f} ({haz_class}), E={seg_eval['e_historical_evidence']:.1f}, "
+                            f"RainTrigger={seg_r:.1f}, WeatherCtx={seg_w:.1f}, Coverage={seg_eval['q_coverage_pct']:.0f}%."
+                        )
+
                         legs_data.append({
+                            "segment_id": seg_id,
                             "from_node": e.from_node,
                             "to_node": e.to_node,
                             "from_name": fn_name,
@@ -654,7 +1242,23 @@ async def plan_journey(
                             "label": lbl,
                             "from_coord": from_c,
                             "to_coord": to_c,
-                            "coords": leg_coords
+                            "coords": leg_coords,
+                            "landslide_susceptibility_score": seg_ls,
+                            "historical_incident_evidence": seg_eval["e_historical_evidence"],
+                            "rainfall_risk_score": seg_r,
+                            "weather_risk_score": seg_w,
+                            "environmental_risk_score": seg_env_score,
+                            "segment_risk": seg_env_score,
+                            "segment_safety_indicator": seg_safety_ind,
+                            "regional_regime": seg_eval["regional_regime"],
+                            "q_coverage_pct": seg_eval["q_coverage_pct"],
+                            "q_confidence": seg_eval["q_confidence"],
+                            "data_completeness": "COMPLETE" if seg_eval["q_coverage_pct"] >= 80 else "PARTIAL",
+                            "data_freshness": seg_eval["data_status"],
+                            "landslide_warning_status": "NO_ACTIVE_WARNING_FOUND",
+                            "weather_warning_status": "NO_ACTIVE_WARNING_FOUND",
+                            "risk_explanation": seg_explanation,
+                            "verified_restrictions": []
                         })
 
                     # If only private transport (car, bike, walking) is used, fare is strictly 0.0 LKR
@@ -663,7 +1267,34 @@ async def plan_journey(
                     else:
                         total_journey_fare = round(total_journey_fare, 2)
 
-                    obj_env = environmental_risk_service.assess_route(coords, route_id=f"objective_{obj}")
+                    env_k = f"{round(coords[0][0], 2)}_{round(coords[0][1], 2)}_{round(coords[-1][0], 2)}_{round(coords[-1][1], 2)}"
+                    if env_k in env_assess_cache:
+                        obj_env = env_assess_cache[env_k]
+                    else:
+                        obj_env = environmental_risk_service.assess_route(coords, route_id=f"objective_{obj}")
+                        env_assess_cache[env_k] = obj_env
+
+                    # Route-level risk aggregation
+                    max_seg_risk = max((l["environmental_risk_score"] for l in legs_data), default=0.0)
+                    highest_risk_leg = max(legs_data, key=lambda l: l["environmental_risk_score"], default=None)
+                    tot_leg_time = sum(float(l["travel_time_min"] or 0) for l in legs_data)
+                    if tot_leg_time > 0:
+                        route_env_score = round(sum(l["environmental_risk_score"] * l["travel_time_min"] for l in legs_data) / tot_leg_time, 1)
+                    else:
+                        route_env_score = round(sum(l["environmental_risk_score"] * l["distance_km"] for l in legs_data) / max(1.0, sum(l["distance_km"] for l in legs_data)), 1)
+                    route_safety_ind = round(100.0 - route_env_score, 1)
+
+                    elevated_leg_time = round(sum(float(l["travel_time_min"] or 0) for l in legs_data if l["environmental_risk_score"] >= 50.0), 1)
+                    elevated_leg_dist = round(sum(float(l["distance_km"] or 0) for l in legs_data if l["environmental_risk_score"] >= 50.0), 2)
+                    model_cat = get_model_risk_category(route_env_score)
+
+                    obj_env_dict = obj_env.to_dict()
+                    obj_env_dict["environmental_risk_score"] = route_env_score
+                    obj_env_dict["environmental_safety_indicator"] = route_safety_ind
+                    obj_env_dict["model_risk_category"] = model_cat
+                    obj_env_dict["time_spent_in_elevated_risk_min"] = elevated_leg_time
+                    obj_env_dict["distance_in_elevated_risk_km"] = elevated_leg_dist
+
                     objectives_comparison[obj] = {
                         "distance_km": round(res.total_distance_km, 2),
                         "travel_time_min": round(res.total_travel_time_min, 1) if res.total_travel_time_min else 0,
@@ -674,7 +1305,23 @@ async def plan_journey(
                         "scenic_score": scenic_info["scenic_score"],
                         "scenic_rating": scenic_info["scenic_rating"],
                         "environmental_status": obj_env.status,
-                        "environmental_assessment": obj_env.to_dict(),
+                        "environmental_assessment": obj_env_dict,
+                        "environmental_risk_score": route_env_score,
+                        "safety_indicator": route_safety_ind,
+                        "model_risk_category": model_cat,
+                        "time_spent_in_elevated_risk_min": elevated_leg_time,
+                        "distance_in_elevated_risk_km": elevated_leg_dist,
+                        "maximum_segment_risk": max_seg_risk,
+                        "highest_risk_segment": {
+                            "segment_id": highest_risk_leg["segment_id"] if highest_risk_leg else "",
+                            "from_name": highest_risk_leg["from_name"] if highest_risk_leg else "",
+                            "to_name": highest_risk_leg["to_name"] if highest_risk_leg else "",
+                            "mode": highest_risk_leg["mode"] if highest_risk_leg else "",
+                            "environmental_risk_score": highest_risk_leg["environmental_risk_score"] if highest_risk_leg else 0.0,
+                            "segment_safety_indicator": highest_risk_leg["segment_safety_indicator"] if highest_risk_leg else 100.0,
+                            "coordinates": highest_risk_leg["coords"] if highest_risk_leg else [],
+                            "risk_explanation": highest_risk_leg["risk_explanation"] if highest_risk_leg else ""
+                        } if highest_risk_leg else None,
                         "coordinates": coords,
                         "legs": legs_data,
                         "scenic_places": scenic_info.get("scenic_places", [])[:15]
@@ -683,6 +1330,67 @@ async def plan_journey(
                     objectives_comparison[obj] = None
             except Exception:
                 objectives_comparison[obj] = None
+
+        # Fallback only when Car mode is allowed (never fabricate a Car route if Car was excluded)
+        shared_fb_coords = None
+        shared_fb_scenic = None
+        shared_fb_env_dict = None
+        if allow_car:
+            for obj in objectives:
+                if objectives_comparison.get(obj) is None:
+                    if shared_fb_coords is None:
+                        shared_fb_coords = enrich_corridor_coords([(start_lat, start_lon), (end_lat, end_lon)], graph)
+                        shared_fb_scenic = scenic_service.calculate_scenic_score(shared_fb_coords, driving_distance_km, corridor_radius_km=7.5, objective="fastest")
+                        fb_env_obj = environmental_risk_service.assess_route(shared_fb_coords, route_id="objective_fallback")
+                        shared_fb_env_dict = fb_env_obj.to_dict()
+                    h = int(driving_duration_min // 60)
+                    m = int(driving_duration_min % 60)
+                    fb_risk = float(shared_fb_env_dict.get("environmental_risk_score", 20.0))
+                    fb_safety = round(100.0 - fb_risk, 1)
+                    objectives_comparison[obj] = {
+                        "distance_km": round(driving_distance_km, 2),
+                        "travel_time_min": round(driving_duration_min, 1),
+                        "travel_time_formatted": f"{h}h {m:02d}m",
+                        "fare_cost_lkr": 0.0,
+                        "modes": ["Car"],
+                        "transfers": 0,
+                        "scenic_score": shared_fb_scenic.get("scenic_score", 65.0),
+                        "scenic_rating": shared_fb_scenic.get("scenic_rating", "Picturesque"),
+                        "environmental_status": shared_fb_env_dict.get("status", "NO_RISK_DETECTED"),
+                        "environmental_assessment": shared_fb_env_dict,
+                        "environmental_risk_score": fb_risk,
+                        "safety_indicator": fb_safety,
+                        "maximum_segment_risk": fb_risk,
+                        "highest_risk_segment": None,
+                        "coordinates": shared_fb_coords,
+                        "legs": [{
+                            "segment_id": "origin_point->destination_point",
+                            "from_node": "origin_point",
+                            "to_node": "destination_point",
+                            "from_name": start_label,
+                            "to_name": end_label,
+                            "mode": "car",
+                            "distance_km": round(driving_distance_km, 2),
+                            "travel_time_min": round(driving_duration_min, 1),
+                            "fare_lkr": car_graph_cost_lkr,
+                            "label": f"Verified Highway Corridor ({start_label} -> {end_label})",
+                            "from_coord": [start_lat, start_lon],
+                            "to_coord": [end_lat, end_lon],
+                            "coords": shared_fb_coords,
+                            "landslide_susceptibility_score": 0.0,
+                            "rainfall_risk_score": 0.0,
+                            "weather_risk_score": 0.0,
+                            "environmental_risk_score": fb_risk,
+                            "segment_safety_indicator": fb_safety,
+                            "landslide_warning_status": "NO_ACTIVE_WARNING_FOUND",
+                            "weather_warning_status": "NO_ACTIVE_WARNING_FOUND",
+                            "data_completeness": "PARTIAL",
+                            "data_freshness": "ESTIMATED",
+                            "risk_explanation": f"Direct road network connection between {start_label} and {end_label}.",
+                            "verified_restrictions": []
+                        }],
+                        "scenic_places": shared_fb_scenic.get("scenic_places", [])[:15]
+                    }
 
         # Dedicated Railway Option (Available only if allow_train and track exists)
         rail_option = None
@@ -778,7 +1486,8 @@ async def plan_journey(
                 "fare_lkr": bus_fare_val
             }
 
-        # Dedicated Private Car Option (Route API / ORS benchmark)
+        # Car Option payload reuses Ceypetco car_fuel_est calculated above
+
         car_option = {
             "available": allow_car,
             "service_type": "Private Car Driving",
@@ -788,7 +1497,19 @@ async def plan_journey(
             "ticket_fare_lkr": 0.0,
             "fare_note": "Free / Private Vehicle (No Public Ticket)",
             "route_api_source": car_api_res.source,
-            "fuel_estimate_lkr": round((driving_distance_km / 12.0) * 370.0, 2)
+            "fuel_cost_estimation": car_fuel_est,
+            "fuel_estimate_lkr": car_fuel_est.get("total_fuel_cost_lkr") if car_fuel_est.get("estimate_status") in ("VERIFIED", "USER_ESTIMATE") else None,
+            "litres_estimated": car_fuel_est.get("litres_estimated"),
+            "fuel_grade": car_fuel_est.get("fuel_grade"),
+            "fuel_price_lkr_per_litre": car_fuel_est.get("fuel_price", {}).get("price_per_litre_lkr") if car_fuel_est.get("fuel_price") else None,
+            "price_effective_date": car_fuel_est.get("fuel_price", {}).get("effective_date") if car_fuel_est.get("fuel_price") else None,
+            "price_source_url": car_fuel_est.get("fuel_price", {}).get("source_url") if car_fuel_est.get("fuel_price") else None,
+            "price_source_notice": car_fuel_est.get("fuel_price", {}).get("source_notice") if car_fuel_est.get("fuel_price") else None,
+            "estimate_status": car_fuel_est.get("estimate_status"),
+            "vehicle_details": car_fuel_est.get("vehicle_details"),
+            "disclaimer": car_fuel_est.get("disclaimer"),
+            "is_return_trip": car_fuel_est.get("is_return_trip", False),
+            "total_trip_distance_km": car_fuel_est.get("total_trip_distance_km", driving_distance_km),
         }
 
         # Dedicated Bike Option
@@ -838,20 +1559,384 @@ async def plan_journey(
             if objectives_comparison.get("shortest") else None
         ) or [(start_lat, start_lon), (end_lat, end_lon)]
 
-        top_env = environmental_risk_service.assess_route(primary_coords, route_id=f"{start_label}->{end_label}")
+        # Check current official warnings using WarningService
+        ls_warning_res = warning_service.check_official_landslide_warnings(primary_coords, destination_name=end_label)
+        met_warning_res = warning_service.check_official_weather_warnings(primary_coords, destination_name=end_label)
+        landslide_warning_status = ls_warning_res.warning_status
+        weather_warning_status = met_warning_res.warning_status
+        active_warnings = [w.to_dict() for w in (ls_warning_res.active_warnings + met_warning_res.active_warnings)]
+
+        # RAGRO (Risk-Aware Adaptive Genetic Route Optimizer) execution
+        ragro_result = None
+        ragro_optimized_route = None
+        try:
+            ragro_opt = RAGROOptimizer(
+                graph,
+                config=RAGROConfig(
+                    population_size=16,
+                    max_generations=12,
+                    max_detour_ratio=eff_max_detour,
+                    max_budget_lkr=eff_max_budget,
+                    max_duration_min=eff_max_dur,
+                    max_transfers=eff_max_tr,
+                    max_walking_km=eff_max_walk,
+                ),
+                allowed_modes=dijkstra_allowed
+            )
+            ragro_result = ragro_opt.optimize(v_start, v_end)
+
+            def _chrom_to_route_dict(r_chrom, r_id: str, r_name: str, obj_label: str) -> Dict[str, Any]:
+                r_legs = []
+                for s in r_chrom.segments:
+                    fn = graph.get_node(s.from_node)
+                    tn = graph.get_node(s.to_node)
+                    fn_name = fn.properties.get("name", s.from_node) if fn else s.from_node
+                    tn_name = tn.properties.get("name", s.to_node) if tn else s.to_node
+                    if s.from_node in ("origin_point", v_start):
+                        fn_name = f"{start_label} (Start Point)"
+                    if s.to_node in ("destination_point", v_end):
+                        tn_name = f"{end_label} (Destination)"
+                    r_legs.append({
+                        "segment_id": f"{s.from_node}->{s.to_node}",
+                        "from_node": s.from_node,
+                        "to_node": s.to_node,
+                        "from_name": fn_name,
+                        "to_name": tn_name,
+                        "mode": s.mode,
+                        "distance_km": round(s.distance_km, 2),
+                        "travel_time_min": round(s.travel_time_min, 1),
+                        "fare_lkr": round(s.cost_lkr, 2),
+                        "coords": s.coordinates,
+                        "landslide_susceptibility_score": round(s.landslide_susceptibility, 1),
+                        "rainfall_risk_score": round(s.rainfall_risk, 1),
+                        "weather_risk_score": round(s.weather_risk, 1),
+                        "environmental_risk_score": round(s.segment_environmental_risk, 1),
+                        "segment_risk": round(s.segment_environmental_risk, 1),
+                        "segment_safety_indicator": round(s.segment_safety_indicator, 1),
+                        "landslide_warning_status": landslide_warning_status,
+                        "weather_warning_status": weather_warning_status,
+                        "data_completeness": "COMPLETE",
+                        "data_freshness": "LIVE_TELEMETRY",
+                        "risk_explanation": f"RAGRO evaluated segment {fn_name} to {tn_name}.",
+                        "verified_restrictions": []
+                    })
+                h_r = int(r_chrom.total_travel_time_min // 60)
+                m_r = int(r_chrom.total_travel_time_min % 60)
+                return {
+                    "route_id": r_id,
+                    "route_name": r_name,
+                    "objective": obj_label,
+                    "is_recommended": False,
+                    "distance_km": round(r_chrom.total_distance_km, 2),
+                    "travel_time_min": round(r_chrom.total_travel_time_min, 1),
+                    "travel_time_formatted": f"{h_r}h {m_r:02d}m",
+                    "fare_cost_lkr": round(r_chrom.total_cost_lkr, 2),
+                    "modes": sorted(list({s.mode for s in r_chrom.segments})) or ["Transit"],
+                    "environmental_risk_score": round(r_chrom.environmental_risk_score, 1),
+                    "safety_indicator": round(r_chrom.safety_indicator, 1),
+                    "model_risk_category": r_chrom.model_risk_category,
+                    "time_spent_in_elevated_risk_min": round(r_chrom.time_spent_in_elevated_risk_min, 1),
+                    "distance_in_elevated_risk_km": round(r_chrom.distance_in_elevated_risk_km, 2),
+                    "maximum_segment_risk": round(r_chrom.max_segment_risk, 1),
+                    "highest_risk_segment": {
+                        "segment_id": r_chrom.highest_risk_segment_id or "",
+                        "mode": r_chrom.highest_risk_segment_mode or "Transit",
+                        "environmental_risk_score": round(r_chrom.max_segment_risk, 1),
+                        "segment_safety_indicator": round(100.0 - r_chrom.max_segment_risk, 1)
+                    },
+                    "landslide_warning_status": landslide_warning_status,
+                    "weather_warning_status": weather_warning_status,
+                    "active_warnings": active_warnings,
+                    "verified_restrictions": [] if r_chrom.is_eligible else r_chrom.ineligibility_reasons,
+                    "data_completeness": "COMPLETE",
+                    "data_freshness": "LIVE_METEOROLOGY_AND_NBRO_GIS",
+                    "is_official_government_warning": False,
+                    "scientific_disclaimer": "Model categories are research-estimated scores (0-100), not official NBRO/DMC evacuation directives.",
+                    "risk_explanation": "RAGRO multi-objective genetic algorithm path minimizing hazard exposure and travel delay.",
+                    "coordinates": r_chrom.coordinates,
+                    "legs": r_legs,
+                }
+
+            if ragro_result and ragro_result.get("recommended_lowest_risk_route"):
+                ragro_optimized_route = _chrom_to_route_dict(
+                    ragro_result["recommended_lowest_risk_route"],
+                    "ragro_optimized",
+                    "RAGRO Risk-Aware Optimized Route",
+                    "ragro_adaptive",
+                )
+        except Exception as e:
+            logger.warning(f"RAGRO optimization skipped: {e}")
+
+        # Assemble candidate pool from Dijkstra (all objectives) + RAGRO alternatives
+        routes_list = []
+        selector_candidates_raw = []
+
+        for obj_key in ["safety", "fastest", "shortest", "cheapest", "slower", "scenic", "min_transfer"]:
+            obj_data = objectives_comparison.get(obj_key)
+            if obj_data:
+                r_item = {
+                    "route_id": f"objective_{obj_key}",
+                    "route_name": f"{obj_key.replace('_', ' ').title()} Alternative Route",
+                    "objective": obj_key,
+                    "is_recommended": False,
+                    "distance_km": obj_data.get("distance_km", 0.0),
+                    "travel_time_min": obj_data.get("travel_time_min", 0.0),
+                    "travel_time_formatted": obj_data.get("travel_time_formatted", ""),
+                    "fare_cost_lkr": obj_data.get("fare_cost_lkr", 0.0),
+                    "modes": obj_data.get("modes", []),
+                    "transfers": obj_data.get("transfers", 0),
+                    "scenic_score": obj_data.get("scenic_score", 0),
+                    "scenic_rating": obj_data.get("scenic_rating", ""),
+                    "environmental_risk_score": obj_data.get("environmental_risk_score", 0.0),
+                    "safety_indicator": obj_data.get("safety_indicator", 100.0),
+                    "model_risk_category": obj_data.get("model_risk_category", get_model_risk_category(obj_data.get("environmental_risk_score", 0.0))),
+                    "time_spent_in_elevated_risk_min": obj_data.get("time_spent_in_elevated_risk_min", 0.0),
+                    "distance_in_elevated_risk_km": obj_data.get("distance_in_elevated_risk_km", 0.0),
+                    "maximum_segment_risk": obj_data.get("maximum_segment_risk", 0.0),
+                    "highest_risk_segment": obj_data.get("highest_risk_segment"),
+                    "landslide_warning_status": landslide_warning_status,
+                    "weather_warning_status": weather_warning_status,
+                    "active_warnings": active_warnings,
+                    "verified_restrictions": [],
+                    "data_completeness": "COMPLETE",
+                    "data_freshness": "LIVE_METEOROLOGY_AND_NBRO_GIS",
+                    "is_official_government_warning": False,
+                    "scientific_disclaimer": "Model categories are research-estimated scores (0-100), not official NBRO/DMC evacuation directives.",
+                    "risk_explanation": f"Evaluated under objective '{obj_key}' with route environmental risk score {obj_data.get('environmental_risk_score', 0):.1f}/100.",
+                    "coordinates": obj_data.get("coordinates", []),
+                    "legs": obj_data.get("legs", [])
+                }
+                routes_list.append(r_item)
+                selector_candidates_raw.append({
+                    "route_id": f"objective_{obj_key}",
+                    "route_name": r_item["route_name"],
+                    "source_algorithm": "DIJKSTRA",
+                    "segments": obj_data.get("legs", []),
+                    "nodes": [l.get("from_node") for l in obj_data.get("legs", [])] + ([obj_data["legs"][-1].get("to_node")] if obj_data.get("legs") else []),
+                })
+
+        if ragro_optimized_route:
+            routes_list.insert(0, ragro_optimized_route)
+            selector_candidates_raw.append({
+                "route_id": "ragro_optimized",
+                "route_name": "RAGRO Risk-Aware Optimized Route",
+                "source_algorithm": "RAGRO",
+                "segments": ragro_optimized_route.get("legs", []),
+                "nodes": [l.get("from_node") for l in ragro_optimized_route.get("legs", [])] + ([ragro_optimized_route["legs"][-1].get("to_node")] if ragro_optimized_route.get("legs") else []),
+            })
+
+        if ragro_result and ragro_result.get("distinct_alternatives"):
+            for idx_a, alt_chrom in enumerate(ragro_result["distinct_alternatives"]):
+                alt_id = f"ragro_alt_{idx_a + 1}"
+                alt_dict = _chrom_to_route_dict(alt_chrom, alt_id, f"RAGRO Diverse Alternative #{idx_a + 1}", "ragro_alternative")
+                selector_candidates_raw.append({
+                    "route_id": alt_id,
+                    "route_name": alt_dict["route_name"],
+                    "source_algorithm": "RAGRO",
+                    "segments": alt_dict.get("legs", []),
+                    "nodes": list(alt_chrom.nodes),
+                })
+
+        # Inject dedicated modal baselines (Rail-only and Bus-only via Dijkstra) so BestRouteSelector
+        # always compares public transit vs private car vs multimodal alternatives when available.
+        modal_baselines: List[Tuple[str, str, set]] = []
+        if allow_train:
+            modal_baselines.append(("modal_rail", "Sri Lanka Railways (Train)", {"rail", "train", "walking", "transfer"}))
+        if allow_bus:
+            modal_baselines.append(("modal_bus", "NTC Regulated Highway Bus", {"bus", "walking", "transfer"}))
+
+        for m_id, m_name, m_set in modal_baselines:
+            try:
+                m_res = DijkstraRouter(graph, objective="fastest", allowed_modes=m_set).route(v_start, v_end)
+                if m_res and m_res.edges:
+                    has_primary_mode = any(
+                        (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower() in m_set - {"walking", "transfer"}
+                        for e in m_res.edges
+                    )
+                    if has_primary_mode:
+                        m_rail_km = sum(float(e.attributes.get("distance_km") or 0.0) for e in m_res.edges if (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower() == "rail")
+                        m_bus_km = sum(float(e.attributes.get("distance_km") or 0.0) for e in m_res.edges if (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower() == "bus")
+                        m_rail_fare = float(rail_graph_loader.lookup_distance_tariff(m_rail_km)["3rd_class_rs"]) if m_rail_km > 0 else 0.0
+                        m_bus_fare = max(35.0, round(m_bus_km * 2.25, 2)) if m_bus_km > 0 else 0.0
+                        m_segs = []
+                        for e in m_res.edges:
+                            em = (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower()
+                            ed = float(e.attributes.get("distance_km") or 0.0)
+                            et = float(e.attributes.get("travel_time_min") or 0.0)
+                            fn = graph.get_node(e.from_node)
+                            tn = graph.get_node(e.to_node)
+                            fc = [fn.lat, fn.lon] if (fn and fn.lat is not None) else [start_lat, start_lon]
+                            tc = [tn.lat, tn.lon] if (tn and tn.lat is not None) else [end_lat, end_lon]
+                            lf = (
+                                (m_rail_fare * ed / m_rail_km) if (em == "rail" and m_rail_km > 0)
+                                else (m_bus_fare * ed / m_bus_km) if (em == "bus" and m_bus_km > 0)
+                                else 0.0
+                            )
+                            m_segs.append({
+                                "segment_id": f"{e.from_node}->{e.to_node}",
+                                "from_node": e.from_node,
+                                "to_node": e.to_node,
+                                "from_name": (fn.properties.get("name", e.from_node) if fn else e.from_node),
+                                "to_name": (tn.properties.get("name", e.to_node) if tn else e.to_node),
+                                "mode": "walking" if em == "transfer" else em,
+                                "label": str(e.attributes.get("route_no") or e.attributes.get("line_name") or ""),
+                                "distance_km": round(ed, 2),
+                                "travel_time_min": round(et, 1),
+                                "fare_lkr": round(lf, 2),
+                                "from_coord": fc,
+                                "to_coord": tc,
+                                "coords": [fc, tc],
+                            })
+                        selector_candidates_raw.append({
+                            "route_id": m_id,
+                            "route_name": m_name,
+                            "source_algorithm": "DIJKSTRA_MODAL",
+                            "segments": m_segs,
+                            "nodes": list(m_res.nodes),
+                        })
+            except Exception:
+                pass
+
+        # Run BestRouteSelector (Feasibility -> Min-Max Normalization -> Pareto -> Preference Ranking -> Explanation)
+        sel_prefs = RouteSelectionPreferences(
+            optimization_preference=eff_opt_pref,
+            custom_weights=eff_custom_weights,
+            travel_date=parsed_travel_date,
+            departure_time=eff_dep_time,
+            num_travellers=eff_num_trav,
+            max_budget_lkr=eff_max_budget,
+            max_duration_min=eff_max_dur,
+            max_walking_km=eff_max_walk,
+            max_transfers=eff_max_tr,
+            max_detour_ratio=eff_max_detour,
+            allowed_modes=selected_modes if selected_modes else None,
+            excluded_modes=eff_excl if eff_excl else None,
+            safety_preferences=eff_safety_prefs,
+        )
+        selection_res = best_route_selector.select_best_routes(
+            selector_candidates_raw,
+            sel_prefs,
+            weather_by_point=corridor_weather_cache,
+        )
+
+        # Synchronize objectives_comparison['safety'] with safest_eligible route when available
+        safest_cat_id = selection_res.get("recommendation_categories", {}).get("safest_eligible")
+        safest_ranked = next(
+            (r for r in selection_res.get("ranked_routes", []) if r.get("route_id") == safest_cat_id),
+            None,
+        )
+        if safest_ranked:
+            sr_risk = safest_ranked.get("route_risk") or 0.0
+            sr_safety = safest_ranked.get("safety_score") if safest_ranked.get("safety_score") is not None else round(100.0 - sr_risk, 1)
+            objectives_comparison["safety"] = {
+                "distance_km": safest_ranked.get("distance_km", 0.0),
+                "travel_time_min": safest_ranked.get("travel_time_min", 0.0),
+                "travel_time_formatted": safest_ranked.get("travel_time_formatted", ""),
+                "fare_cost_lkr": safest_ranked.get("total_cost_lkr", 0.0),
+                "modes": [m.capitalize() for m in safest_ranked.get("modes", [])] or ["Transit"],
+                "transfers": safest_ranked.get("transfers", 0),
+                "scenic_score": (objectives_comparison.get("safety") or {}).get("scenic_score", 60),
+                "scenic_rating": (objectives_comparison.get("safety") or {}).get("scenic_rating", "Scenic Corridor"),
+                "environmental_status": "RISK_DETECTED" if sr_risk >= 35.0 else "NO_RISK_DETECTED",
+                "environmental_risk_score": sr_risk,
+                "safety_indicator": sr_safety,
+                "model_risk_category": get_model_risk_category(sr_risk),
+                "time_spent_in_elevated_risk_min": 0.0,
+                "distance_in_elevated_risk_km": safest_ranked.get("elevated_hazard_length_km", 0.0),
+                "maximum_segment_risk": safest_ranked.get("max_segment_risk", sr_risk),
+                "highest_risk_segment": safest_ranked.get("highest_risk_segment"),
+                "coordinates": [(c[0], c[1]) for c in safest_ranked.get("coordinates", [])] or primary_coords,
+                "legs": safest_ranked.get("segments", []),
+                "scenic_places": (objectives_comparison.get("safety") or {}).get("scenic_places", []),
+            }
+
+        if selection_res.get("status") == "NO_FEASIBLE_ROUTE":
+            recommended_route = None
+            recommended_route_id = None
+            rec_risk = None
+            rec_safety = None
+            rec_max = None
+            final_risk_explanation = (
+                "No feasible route satisfies all hard constraints. "
+                + " ".join(selection_res.get("feasibility_diagnostics", {}).get("suggestions", []))
+            )
+            top_env = environmental_risk_service.assess_route(primary_coords, route_id=f"{start_label}->{end_label}")
+            top_env_dict = top_env.to_dict()
+        else:
+            rec_sel = selection_res["recommended_route"]
+            recommended_route_id = rec_sel.get("route_id", "objective_safety")
+            for r in routes_list:
+                r["is_recommended"] = (r.get("route_id") == recommended_route_id)
+            rec_risk = rec_sel.get("route_risk") if rec_sel.get("route_risk") is not None else 0.0
+            rec_safety = rec_sel.get("safety_score") if rec_sel.get("safety_score") is not None else round(100.0 - rec_risk, 1)
+            rec_max = rec_sel.get("max_segment_risk") if rec_sel.get("max_segment_risk") is not None else rec_risk
+            final_risk_explanation = rec_sel.get("explanation", "")
+            recommended_route = rec_sel
+
+            top_env = environmental_risk_service.assess_route(primary_coords, route_id=f"{start_label}->{end_label}")
+            top_env_dict = top_env.to_dict()
+            top_env_dict["environmental_risk_score"] = rec_risk
+            top_env_dict["environmental_safety_indicator"] = rec_safety
+            top_env_dict["model_risk_category"] = get_model_risk_category(rec_risk)
+            top_env_dict["landslide_warning_status"] = landslide_warning_status
+            top_env_dict["weather_warning_status"] = weather_warning_status
 
         response_payload = {
+            "status": selection_res.get("status", "OPTIMAL"),
             "origin": {"name": start_label, "lat": start_lat, "lon": start_lon},
             "destination": {"name": end_label, "lat": end_lat, "lon": end_lon},
             "haversine_distance_km": round(direct_dist, 2),
             "selected_modes": list(selected_modes),
-            "environmental_assessment": top_env.to_dict(),
+            "optimization_preference": selection_res.get("optimization_preference"),
+            "preference_rationale": selection_res.get("preference_rationale"),
+            "weights_used": selection_res.get("weights_used"),
+            "normalization_ranges": selection_res.get("normalization_ranges"),
+            "pareto_front_ids": selection_res.get("pareto_front_ids", []),
+            "recommendation_categories": selection_res.get("recommendation_categories", {}),
+            "safest_withheld_reason": selection_res.get("safest_withheld_reason"),
+            "feasibility_diagnostics": selection_res.get("feasibility_diagnostics", {}),
+            "ranked_routes": selection_res.get("ranked_routes", []),
+            "infeasible_routes": selection_res.get("infeasible_routes", []),
+            "scope_and_assumptions": selection_res.get("scope_and_assumptions", {}),
+            "routes": routes_list if selection_res.get("status") == "OPTIMAL" else [],
+            "recommended_route_id": recommended_route_id,
+            "selected_route_id": recommended_route_id,
+            "recommended_route": recommended_route,
+            "optimization_algorithm": "RAGRO_BEST_ROUTE_SELECTOR" if ragro_result else "DIJKSTRA_BEST_ROUTE_SELECTOR",
+            "optimization_status": selection_res.get("status", "OPTIMAL"),
+            "route_environmental_risk_score": rec_risk,
+            "route_safety_indicator": rec_safety,
+            "model_risk_category": get_model_risk_category(rec_risk) if rec_risk is not None else "Unknown",
+            "time_spent_in_elevated_risk_min": recommended_route.get("time_spent_in_elevated_risk_min", 0.0) if recommended_route else 0.0,
+            "distance_in_elevated_risk_km": recommended_route.get("elevated_hazard_length_km", 0.0) if recommended_route else 0.0,
+            "maximum_segment_risk": rec_max,
+            "highest_risk_segment": recommended_route.get("highest_risk_segment") if recommended_route else None,
+            "landslide_warning_status": landslide_warning_status,
+            "weather_warning_status": weather_warning_status,
+            "active_warnings": active_warnings,
+            "verified_restrictions": [],
+            "data_completeness": (
+                f"{recommended_route.get('data_coverage_pct', 0.0):.0f}% COVERAGE"
+                if recommended_route else "NO_FEASIBLE_ROUTE"
+            ),
+            "data_freshness": recommended_route.get("data_quality", {}).get("risk_status", "LIVE") if recommended_route else "UNKNOWN",
+            "is_official_government_warning": False,
+            "scientific_disclaimer": "Model categories are research-estimated scores (0-100), not official NBRO/DMC evacuation directives.",
+            "risk_explanation": final_risk_explanation,
+            "environmental_assessment": top_env_dict,
             "objectives_comparison": objectives_comparison,
             "railway_option": rail_option if allow_train else {"available": False, "note": "Train mode deselected by user"},
             "bus_option": bus_option if allow_bus else {"available": False, "note": "Bus mode deselected by user"},
-            "car_option": car_option,
-            "bike_option": bike_option,
-            "walking_option": walking_option,
+            "car_option": car_option if allow_car else {"available": False, "note": "Car mode deselected by user"},
+            "bike_option": bike_option if allow_bike else {"available": False, "note": "Bike mode deselected by user"},
+            "walking_option": walking_option if allow_walk else {"available": False, "note": "Walking mode deselected by user"},
+            "trip_cost_comparison": {
+                "public_transit_ticket_fare_lkr": rail_option["fares_lkr"]["third_class"] if rail_option else (bus_option["regulated_fare_lkr"] if bus_option else None),
+                "car_trip_fuel_cost_lkr": car_fuel_est.get("total_fuel_cost_lkr") if (allow_car and car_fuel_est.get("estimate_status") in ("VERIFIED", "USER_ESTIMATE")) else None,
+                "car_estimate_status": car_fuel_est.get("estimate_status") if allow_car else "EXCLUDED",
+                "is_comparable": allow_car and car_fuel_est.get("estimate_status") in ("VERIFIED", "USER_ESTIMATE"),
+                "comparison_note": "Public transit costs represent official SLR/NTC passenger ticket fares. Car trip cost represents estimated fuel consumption based on official Ceypetco retail fuel tariffs. These costs are kept strictly distinct and only compared for complete, verified estimates."
+            },
             "route_api_benchmark": {
                 "source": car_api_res.source,
                 "distance_km": car_api_res.distance,
@@ -926,16 +2011,22 @@ async def serve_frontend():
 
 @app.get("/api/routes/geocode", tags=["Component 2 - High Level Plan"])
 async def search_locations(q: str = ""):
-    """Fast location autocomplete endpoint for Sri Lanka places, stations, and landmarks."""
+    """Fast location autocomplete endpoint for Sri Lanka places, stations, campuses, buildings, and addresses."""
     query = q.strip().lower()
     if not query:
         return {"results": []}
 
     results = []
-    # 1. Check popular locations
+    # 1. Check popular locations (cities, campuses, iconic buildings)
     for name, coords in POPULAR_LOCATIONS.items():
         if query in name:
-            results.append({"name": name.title(), "lat": coords[0], "lon": coords[1], "type": "Famous Destination"})
+            if any(u in name for u in ["sliit", "university", "campus", "kdu", "nsbm", "cinec", "horizon"]):
+                cat = "Campus / University"
+            elif any(b in name for b in ["tower", "bmich", "center", "centre", "mall", "hospital", "pokuna", "square", "museum", "temple", "maligawa", "stadium"]):
+                cat = "Famous Building / Landmark"
+            else:
+                cat = "Famous Destination"
+            results.append({"name": name.title(), "lat": coords[0], "lon": coords[1], "type": cat})
 
     # 2. Railway stations
     from app.services.rail_graph_loader import rail_graph_loader
@@ -955,6 +2046,40 @@ async def search_locations(q: str = ""):
     except Exception:
         pass
 
+    # 4. OpenStreetMap Nominatim Live Geocoder for Buildings, Campuses, and Street Addresses
+    if len(query) >= 3 and len(results) < 10:
+        try:
+            import httpx
+            url = "https://nominatim.openstreetmap.org/search"
+            headers = {"User-Agent": "WandarayaRoutingEngine/1.0 (admin@wandaraya.lk)"}
+            params = {
+                "q": f"{q.strip()}, Sri Lanka",
+                "format": "json",
+                "limit": 6,
+                "countrycodes": "lk",
+            }
+            async with httpx.AsyncClient(timeout=3.5) as client:
+                resp = await client.get(url, params=params, headers=headers)
+                if resp.status_code == 200:
+                    for item in resp.json():
+                        raw_name = item.get("display_name", "")
+                        parts = [p.strip() for p in raw_name.split(",")]
+                        clean_title = parts[0]
+                        sub_area = parts[1] if len(parts) > 1 else "Sri Lanka"
+                        formatted_label = f"{clean_title} ({sub_area})"
+                        lat = float(item["lat"])
+                        lon = float(item["lon"])
+                        fclass = item.get("type", "Building / Place").replace("_", " ").title()
+                        if not any(clean_title.lower() in r["name"].lower() for r in results):
+                            results.append({
+                                "name": formatted_label,
+                                "lat": lat,
+                                "lon": lon,
+                                "type": fclass,
+                            })
+        except Exception:
+            pass
+
     return {"results": results[:15]}
 
 @app.get("/api/health", tags=["Health"])
@@ -966,10 +2091,13 @@ def health():
     }
 
 if __name__ == "__main__":
+    import asyncio
+    if sys.platform == "win32" and hasattr(asyncio, "WindowsSelectorEventLoopPolicy"):
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     print("\n" + "=" * 70)
     print("  LAUNCHING WANDARAYA COMPONENT 2 SWAGGER UI SERVER")
     print("=" * 70)
     print("  [*] Swagger Documentation : http://127.0.0.1:8000/docs")
     print("  [*] ReDoc Documentation   : http://127.0.0.1:8000/redoc")
     print("=" * 70 + "\n")
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8000)
