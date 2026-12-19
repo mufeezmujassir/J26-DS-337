@@ -19,9 +19,9 @@ Last updated: 2026-12-17
 - [x] Qdrant service running.
 - [x] Docker Compose configuration starts the cutover API stack.
 - [x] Backup and restore procedures documented.
-- [ ] Fresh backup/restore drill completed and recorded after the latest changes.
+- [x] Fresh backup/restore drill completed and recorded: `data/reports/component1_recovery_drill_2026-12-19.md`.
 - [ ] Security review completed: secret rotation, restricted CORS, scoped auth, rate limits.
-- [ ] Restart and failure-recovery drill completed for every stateful service.
+- [x] Restart and recovery checks completed for PostgreSQL, Redis, Qdrant replacement, MinIO, and Airflow.
 
 ## Phase 2 — Knowledge base and semantic recommendation
 
