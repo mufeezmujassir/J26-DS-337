@@ -1,0 +1,574 @@
+{
+  "status": "draft, needs expert review",
+  "data_version": "from_export",
+  "areas": [
+    {
+      "area_id": "ella",
+      "name": "Ella",
+      "region": "hill_country",
+      "districts": [
+        "Badulla"
+      ],
+      "cities": [
+        "Ella"
+      ],
+      "centre_latitude": 6.856073,
+      "centre_longitude": 81.062687,
+      "radius_km": 25.0,
+      "notes": "draft, needs expert review; centre from 15 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "kandy",
+      "name": "Kandy",
+      "region": "cultural_triangle",
+      "districts": [
+        "Kandy"
+      ],
+      "cities": [
+        "Kandy"
+      ],
+      "centre_latitude": 7.294373,
+      "centre_longitude": 80.641486,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; centre from 15 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "mirissa",
+      "name": "Mirissa",
+      "region": "south_coast",
+      "districts": [
+        "Matara"
+      ],
+      "cities": [
+        "Mirissa"
+      ],
+      "centre_latitude": 5.940329,
+      "centre_longitude": 80.465245,
+      "radius_km": 12.0,
+      "notes": "draft, needs expert review; centre from 2 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "galle",
+      "name": "Galle",
+      "region": "south_coast",
+      "districts": [
+        "Galle"
+      ],
+      "cities": [
+        "Galle"
+      ],
+      "centre_latitude": 6.026695,
+      "centre_longitude": 80.217772,
+      "radius_km": 15.0,
+      "notes": "draft, needs expert review; centre from 18 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "sigiriya",
+      "name": "Sigiriya",
+      "region": "cultural_triangle",
+      "districts": [
+        "Matale"
+      ],
+      "cities": [
+        "Sigiriya"
+      ],
+      "centre_latitude": 7.973278,
+      "centre_longitude": 80.768551,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; centre from 1 attractions via city_alias; radius is tentative | radius updated to 20.0 (config snapshot; final small round)."
+    },
+    {
+      "area_id": "arugam_bay",
+      "name": "Arugam Bay",
+      "region": "east_coast",
+      "districts": [
+        "Ampara"
+      ],
+      "cities": [
+        "Pottuvil"
+      ],
+      "centre_latitude": 6.838816,
+      "centre_longitude": 81.82617,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; centre from 2 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "nuwara_eliya",
+      "name": "Nuwara Eliya",
+      "region": "hill_country",
+      "districts": [
+        "Nuwara Eliya"
+      ],
+      "cities": [
+        "Nuwara Eliya"
+      ],
+      "centre_latitude": 6.957785,
+      "centre_longitude": 80.77358,
+      "radius_km": 25.0,
+      "notes": "draft, needs expert review; centre from 43 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "unawatuna",
+      "name": "Unawatuna",
+      "region": "south_coast",
+      "districts": [
+        "Galle"
+      ],
+      "cities": [
+        "Unawatuna"
+      ],
+      "centre_latitude": 6.016035,
+      "centre_longitude": 80.26114,
+      "radius_km": 10.0,
+      "notes": "draft, needs expert review; centre from 3 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "trincomalee",
+      "name": "Trincomalee",
+      "region": "east_coast",
+      "districts": [
+        "Trincomalee"
+      ],
+      "cities": [
+        "Trincomalee"
+      ],
+      "centre_latitude": 8.585079,
+      "centre_longitude": 81.204543,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; centre from 39 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "anuradhapura",
+      "name": "Anuradhapura",
+      "region": "cultural_triangle",
+      "districts": [
+        "Anuradhapura"
+      ],
+      "cities": [
+        "Anuradhapura"
+      ],
+      "centre_latitude": 8.351747,
+      "centre_longitude": 80.397176,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; centre from 30 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "polonnaruwa",
+      "name": "Polonnaruwa",
+      "region": "cultural_triangle",
+      "districts": [
+        "Polonnaruwa"
+      ],
+      "cities": [
+        "Polonnaruwa"
+      ],
+      "centre_latitude": 7.947739,
+      "centre_longitude": 81.001311,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; centre from 24 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "yala",
+      "name": "Yala",
+      "region": "wildlife_belt",
+      "districts": [
+        "Hambantota"
+      ],
+      "cities": [
+        "Yala"
+      ],
+      "centre_latitude": 6.463961,
+      "centre_longitude": 81.471885,
+      "radius_km": 30.0,
+      "notes": "draft, needs expert review; centre from 1 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "negombo",
+      "name": "Negombo",
+      "region": "west_coast",
+      "districts": [
+        "Gampaha"
+      ],
+      "cities": [
+        "Negombo"
+      ],
+      "centre_latitude": 7.206362,
+      "centre_longitude": 79.836073,
+      "radius_km": 15.0,
+      "notes": "draft, needs expert review; centre from 6 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "bentota",
+      "name": "Bentota",
+      "region": "west_coast",
+      "districts": [
+        "Galle"
+      ],
+      "cities": [
+        "Bentota"
+      ],
+      "centre_latitude": 6.419649,
+      "centre_longitude": 80.010616,
+      "radius_km": 15.0,
+      "notes": "draft, needs expert review; centre from 2 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "hikkaduwa",
+      "name": "Hikkaduwa",
+      "region": "south_coast",
+      "districts": [
+        "Galle"
+      ],
+      "cities": [
+        "Hikkaduwa"
+      ],
+      "centre_latitude": 6.137276,
+      "centre_longitude": 80.102879,
+      "radius_km": 12.0,
+      "notes": "draft, needs expert review; centre from 2 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "weligama",
+      "name": "Weligama",
+      "region": "south_coast",
+      "districts": [
+        "Matara"
+      ],
+      "cities": [
+        "Weligama"
+      ],
+      "centre_latitude": 5.970275,
+      "centre_longitude": 80.423428,
+      "radius_km": 12.0,
+      "notes": "draft, needs expert review; centre from 2 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "tangalle",
+      "name": "Tangalle",
+      "region": "south_coast",
+      "districts": [
+        "Hambantota"
+      ],
+      "cities": [
+        "Tangalle"
+      ],
+      "centre_latitude": 6.007519,
+      "centre_longitude": 80.778822,
+      "radius_km": 15.0,
+      "notes": "draft, needs expert review; centre from 8 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "pasikudah",
+      "name": "Pasikudah",
+      "region": "east_coast",
+      "districts": [
+        "Batticaloa"
+      ],
+      "cities": [
+        "Pasikuda"
+      ],
+      "centre_latitude": 7.936252,
+      "centre_longitude": 81.557986,
+      "radius_km": 12.0,
+      "notes": "draft, needs expert review; centre from 2 attractions via city_alias; radius is tentative"
+    },
+    {
+      "area_id": "sinharaja",
+      "name": "Sinharaja",
+      "region": "wildlife_belt",
+      "districts": [
+        "Ratnapura"
+      ],
+      "cities": [
+        "Ayagama",
+        "Balangoda",
+        "Belihuloya",
+        "Eheliyagoda",
+        "Embilipitiya",
+        "Godakawela",
+        "Kalthota",
+        "Kuruwita",
+        "Pallebedda",
+        "Panamure",
+        "Pelmadulla",
+        "Rakwana",
+        "Ratnapura",
+        "Udawalawe",
+        "Wewalwatta"
+      ],
+      "centre_latitude": 6.654697,
+      "centre_longitude": 80.550791,
+      "radius_km": 25.0,
+      "notes": "draft, needs expert review; centre from 73 attractions via district_fallback; radius is tentative"
+    },
+    {
+      "area_id": "jaffna",
+      "name": "Jaffna",
+      "region": "north",
+      "districts": [
+        "Jaffna"
+      ],
+      "cities": [
+        "Jaffna"
+      ],
+      "centre_latitude": 9.668105,
+      "centre_longitude": 79.925079,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; centre from 35 attractions via city_alias; radius is tentative"
+    }
+  ],
+  "proposed_new_areas": [
+    {
+      "area_id": "colombo",
+      "name": "Colombo",
+      "region": "proposed",
+      "districts": [
+        "Colombo"
+      ],
+      "cities": [
+        "Avissawella",
+        "Boralesgamuwa",
+        "Colombo",
+        "Dehiwala",
+        "Hanwella",
+        "Kaduwela",
+        "Kolonnawa",
+        "Kotte",
+        "Labugama",
+        "Nugegoda",
+        "Padukka",
+        "Ratmalana",
+        "Talawatugoda"
+      ],
+      "centre_latitude": 6.908352,
+      "centre_longitude": 79.87136,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 66 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "kegalle",
+      "name": "Kegalle",
+      "region": "proposed",
+      "districts": [
+        "Kegalle"
+      ],
+      "cities": [
+        "Dehiowita",
+        "Deraniyagala",
+        "Kegalle",
+        "Kitulgala",
+        "Mawanella",
+        "Rambukkana",
+        "Ruwanwella",
+        "Warakapola",
+        "Yatiyantota"
+      ],
+      "centre_latitude": 7.098109,
+      "centre_longitude": 80.385524,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 52 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "kurunegala",
+      "name": "Kurunegala",
+      "region": "proposed",
+      "districts": [
+        "Kurunegala"
+      ],
+      "cities": [
+        "Alawwa",
+        "Dambadeniya",
+        "Hettipola",
+        "Ibbagamuwa",
+        "Kumbukwewa",
+        "Kurunegala",
+        "Mawathagama",
+        "Polpithigama",
+        "Saliyagama",
+        "Wadakada",
+        "Wariyapola"
+      ],
+      "centre_latitude": 7.512165,
+      "centre_longitude": 80.36689,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 38 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "haputale",
+      "name": "Haputale",
+      "region": "proposed",
+      "districts": [
+        "Badulla"
+      ],
+      "cities": [
+        "Haputale"
+      ],
+      "centre_latitude": 6.773807,
+      "centre_longitude": 80.846121,
+      "radius_km": 18.0,
+      "notes": "draft, needs expert review; proposed from 20 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "hatton",
+      "name": "Hatton",
+      "region": "proposed",
+      "districts": [
+        "Nuwara Eliya"
+      ],
+      "cities": [
+        "Hatton"
+      ],
+      "centre_latitude": 6.819349,
+      "centre_longitude": 80.540955,
+      "radius_km": 18.0,
+      "notes": "draft, needs expert review; proposed from 16 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "ratnapura",
+      "name": "Ratnapura",
+      "region": "proposed",
+      "districts": [
+        "Ratnapura"
+      ],
+      "cities": [
+        "Ayagama",
+        "Balangoda",
+        "Belihuloya",
+        "Eheliyagoda",
+        "Embilipitiya",
+        "Godakawela",
+        "Kalthota",
+        "Kuruwita",
+        "Pallebedda",
+        "Panamure",
+        "Pelmadulla",
+        "Rakwana",
+        "Ratnapura",
+        "Udawalawe",
+        "Wewalwatta"
+      ],
+      "centre_latitude": 6.654697,
+      "centre_longitude": 80.550791,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 73 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "vavuniya",
+      "name": "Vavuniya",
+      "region": "proposed",
+      "districts": [
+        "Vavuniya"
+      ],
+      "cities": [
+        "Vavuniya"
+      ],
+      "centre_latitude": 8.757176,
+      "centre_longitude": 80.510991,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 14 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "kilinochchi",
+      "name": "Kilinochchi",
+      "region": "proposed",
+      "districts": [
+        "Kilinochchi"
+      ],
+      "cities": [
+        "Kilinochchi"
+      ],
+      "centre_latitude": 9.382858,
+      "centre_longitude": 80.408834,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 7 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "mannar",
+      "name": "Mannar",
+      "region": "proposed",
+      "districts": [
+        "Mannar"
+      ],
+      "cities": [
+        "Mannar"
+      ],
+      "centre_latitude": 8.975856,
+      "centre_longitude": 79.920163,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 15 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "mullaitivu",
+      "name": "Mullaitivu",
+      "region": "proposed",
+      "districts": [
+        "Mullaitivu"
+      ],
+      "cities": [
+        "Mullativu"
+      ],
+      "centre_latitude": 9.138965,
+      "centre_longitude": 80.791759,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 18 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "moneragala",
+      "name": "Moneragala",
+      "region": "proposed",
+      "districts": [
+        "Moneragala"
+      ],
+      "cities": [
+        "Bibile",
+        "Buttala",
+        "Kataragama",
+        "Moneragala",
+        "Wellawaya"
+      ],
+      "centre_latitude": 6.805289,
+      "centre_longitude": 81.335228,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 30 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "kalutara",
+      "name": "Kalutara",
+      "region": "proposed",
+      "districts": [
+        "Kalutara"
+      ],
+      "cities": [
+        "Alutgama",
+        "Beruwala",
+        "Horana",
+        "Ingiriya",
+        "Kalutara",
+        "Matugama",
+        "Wadduwa",
+        "Welipenna"
+      ],
+      "centre_latitude": 6.550229,
+      "centre_longitude": 80.105099,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 28 attractions; not used by mapper yet"
+    },
+    {
+      "area_id": "puttalam",
+      "name": "Puttalam",
+      "region": "proposed",
+      "districts": [
+        "Puttalam"
+      ],
+      "cities": [
+        "Chilaw",
+        "Kalpitiya",
+        "Puttalam"
+      ],
+      "centre_latitude": 8.111985,
+      "centre_longitude": 79.793817,
+      "radius_km": 20.0,
+      "notes": "draft, needs expert review; proposed from 22 attractions; not used by mapper yet"
+    }
+  ]
+}

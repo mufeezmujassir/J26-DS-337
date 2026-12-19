@@ -15,7 +15,22 @@ from app.routers.weather_forecasts import router as weather_forecast_router
 from app.routers.weather_context import (
     router as weather_context_router,
 )
+
 from app.routers.fuel import router as fuel_router
+
+from app.routers.weather_suitability import (
+    router as weather_suitability_router,
+)
+from app.routers.weather_attractions import (
+    router as weather_attractions_router,
+)
+from app.routers.weather_kb import router as weather_kb_router
+from app.routers.knowledge_base import router as knowledge_base_router
+from app.routers.context_enrichment import router as context_enrichment_router
+from app.routers.content_recommendations import router as content_recommendations_router
+from app.routers.time_aware_recommendations import router as time_aware_recommendations_router
+from app.routers.holiday_events import router as holiday_events_router
+from app.routers.unified_context_research import router as unified_context_research_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -81,6 +96,8 @@ async def refresh_knowledge_base(
             "successful": result.successful,
             "skipped": result.skipped,
             "failed": result.failed,
+            "wikipedia_enrichment_failures": result.wikipedia_enrichment_failures,
+            "wikivoyage_enrichment_failures": result.wikivoyage_enrichment_failures,
             "refreshed_attraction_ids": result.refreshed_attraction_ids,
             "errors": result.errors,
             "started_at": result.started_at.isoformat(),
@@ -124,6 +141,15 @@ async def discover_knowledge_base(
             )
 
         ingestion = result.ingestion
+        ingestion_results = ingestion.results if ingestion else []
+        wikipedia_enrichment_failures = sum(
+            any(warning.startswith("Wikipedia enrichment failed:") for warning in item.warnings)
+            for item in ingestion_results
+        )
+        wikivoyage_enrichment_failures = sum(
+            any(warning.startswith("Wikivoyage enrichment failed:") for warning in item.warnings)
+            for item in ingestion_results
+        )
         return {
             "discovered": result.discovered_count,
             "already_known": len(result.existing_place_ids),
@@ -131,6 +157,8 @@ async def discover_knowledge_base(
             "ingested_successfully": ingestion.success if ingestion else 0,
             "ingested_skipped": ingestion.skipped if ingestion else 0,
             "ingested_failed": ingestion.failed if ingestion else 0,
+            "wikipedia_enrichment_failures": wikipedia_enrichment_failures,
+            "wikivoyage_enrichment_failures": wikivoyage_enrichment_failures,
             "errors": result.errors,
         }
     finally:
@@ -143,6 +171,19 @@ from app.routers import routes
 app.include_router(route_validation.router, prefix="/api")
 app.include_router(routes.router)
 app.include_router(weather_context_router)
+# The fixed batch route must be registered before the dynamic district route.
+app.include_router(weather_attractions_router)
+app.include_router(weather_suitability_router)
+app.include_router(weather_kb_router)
+app.include_router(knowledge_base_router)
+app.include_router(context_enrichment_router)
+# Stage 12.1: independent semantic-and-metadata baseline; not the context re-ranker.
+app.include_router(content_recommendations_router)
+app.include_router(time_aware_recommendations_router)
+app.include_router(holiday_events_router)
+# Stage 12.5 internal research endpoint. The route remains inert unless all
+# independent feature flags and token authentication are configured.
+app.include_router(unified_context_research_router)
 # You can include your routers here later:
 # from app.routers import recommend
 # app.include_router(recommend.router, prefix="/api")

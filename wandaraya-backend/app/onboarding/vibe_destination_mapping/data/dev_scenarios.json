@@ -1,0 +1,150 @@
+{
+  "metadata": {
+    "name": "Vibe-to-Destination Mapping development scenarios",
+    "status": "DEVELOPMENT_ONLY",
+    "warning": "These scenarios were written by the developer for development/debugging only. They are NOT expert ground truth and MUST NOT be reported as final evaluation evidence.",
+    "created_for": "Component 4 - Vibe-to-Destination Mapping Module (Wandaraya)"
+  },
+  "scenarios": [
+    {
+      "id": "S01_honeymoon_relaxed_luxury",
+      "description": "Honeymoon couple, relaxed luxury beach/wellness trip in January",
+      "profile": {"trip_type":"honeymoon","vibe":"relaxed","budget_per_person_per_day":150,"budget_currency":"USD","budget_tier":"luxury","start_date":"2026-01-12","end_date":"2026-01-17","duration_days":6,"group_size":2,"departure_point":"Colombo","field_confidence":{"trip_type":0.9,"vibe":0.9,"budget_per_person_per_day":0.8,"start_date":0.9,"duration_days":0.9}},
+      "acceptable_areas": ["bentota","tangalle","mirissa","galle","unawatuna","nuwara_eliya","pasikudah"],
+      "unacceptable_areas": ["anuradhapura","polonnaruwa","arugam_bay","trincomalee"]
+    },
+    {
+      "id": "S02_friends_mixed_mid",
+      "description": "Friends group, mixed vibe, mid budget, August",
+      "profile": {"trip_type":"friends","vibe":"mixed","budget_per_person_per_day":50,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-08-05","end_date":"2026-08-11","duration_days":7,"group_size":4,"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.8,"budget_per_person_per_day":0.7,"start_date":0.8}},
+      "acceptable_areas": ["ella","kandy","sigiriya","arugam_bay","mirissa","trincomalee"],
+      "unacceptable_areas": ["anuradhapura","polonnaruwa"]
+    },
+    {
+      "id": "S03_family_relaxed_children",
+      "description": "Family with children, relaxed, short trip",
+      "profile": {"trip_type":"family","vibe":"relaxed","budget_per_person_per_day":60,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-01-08","end_date":"2026-01-11","duration_days":4,"group_size":4,"has_children":true,"departure_point":"Colombo","field_confidence":{"trip_type":0.9,"vibe":0.8,"group_size":1.0}},
+      "acceptable_areas": ["bentota","galle","negombo","kandy","nuwara_eliya","mirissa","unawatuna"],
+      "unacceptable_areas": ["arugam_bay","sinharaja","trincomalee"]
+    },
+    {
+      "id": "S04_solo_adventurous",
+      "description": "Solo adventurous traveller, August east/south options",
+      "profile": {"trip_type":"solo","vibe":"adventurous","budget_per_person_per_day":35,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-08-10","end_date":"2026-08-16","duration_days":7,"group_size":1,"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.9}},
+      "acceptable_areas": ["ella","arugam_bay","sigiriya","trincomalee","sinharaja","yala","weligama"],
+      "unacceptable_areas": ["negombo","anuradhapura"]
+    },
+    {
+      "id": "S05_cultural_trip",
+      "description": "Cultural interest trip",
+      "profile": {"trip_type":"cultural","vibe":"cultural","budget_per_person_per_day":40,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-02-10","end_date":"2026-02-15","duration_days":6,"group_size":2,"departure_point":"Colombo","field_confidence":{"trip_type":0.9,"vibe":0.9}},
+      "acceptable_areas": ["kandy","sigiriya","anuradhapura","polonnaruwa","galle","jaffna"],
+      "unacceptable_areas": ["arugam_bay","hikkaduwa","weligama"]
+    },
+    {
+      "id": "S06_pilgrimage_relaxed",
+      "description": "Pilgrimage-focused relaxed trip",
+      "profile": {"trip_type":"pilgrimage","vibe":"relaxed","budget_per_person_per_day":25,"budget_currency":"USD","budget_tier":"budget","start_date":"2026-03-01","end_date":"2026-03-04","duration_days":4,"group_size":3,"departure_point":"Colombo","field_confidence":{"trip_type":0.9,"vibe":0.8}},
+      "acceptable_areas": ["anuradhapura","kandy","polonnaruwa","jaffna","sigiriya"],
+      "unacceptable_areas": ["arugam_bay","hikkaduwa","unawatuna"]
+    },
+    {
+      "id": "S07_low_budget_solo",
+      "description": "Low budget solo traveller",
+      "profile": {"trip_type":"solo","vibe":"mixed","budget_per_person_per_day":20,"budget_currency":"USD","budget_tier":"budget","start_date":"2026-07-01","end_date":"2026-07-06","duration_days":6,"group_size":1,"departure_point":"Colombo","field_confidence":{"trip_type":0.7,"vibe":0.7,"budget_per_person_per_day":0.9}},
+      "acceptable_areas": ["ella","arugam_bay","anuradhapura","polonnaruwa","sigiriya","weligama","jaffna"],
+      "unacceptable_areas": ["bentota","tangalle","pasikudah","yala","galle"]
+    },
+    {
+      "id": "S08_luxury_honeymoon",
+      "description": "Luxury honeymoon, high budget",
+      "profile": {"trip_type":"honeymoon","vibe":"relaxed","budget_per_person_per_day":250,"budget_currency":"USD","budget_tier":"luxury","start_date":"2026-02-14","end_date":"2026-02-20","duration_days":7,"group_size":2,"departure_point":"Colombo","field_confidence":{"trip_type":1.0,"vibe":1.0,"budget_per_person_per_day":1.0}},
+      "acceptable_areas": ["bentota","tangalle","galle","nuwara_eliya","pasikudah","yala"],
+      "unacceptable_areas": ["arugam_bay","anuradhapura","polonnaruwa"]
+    },
+    {
+      "id": "S09_short_2_day_trip",
+      "description": "Very short 2-day trip from Colombo",
+      "profile": {"trip_type":"friends","vibe":"mixed","budget_per_person_per_day":60,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-01-10","end_date":"2026-01-11","duration_days":2,"group_size":3,"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.8}},
+      "acceptable_areas": ["negombo","bentota","galle","hikkaduwa","kandy"],
+      "unacceptable_areas": ["jaffna","arugam_bay","trincomalee","pasikudah"]
+    },
+    {
+      "id": "S10_long_10_day_trip",
+      "description": "Long 10-day mixed trip",
+      "profile": {"trip_type":"friends","vibe":"mixed","budget_per_person_per_day":70,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-01-05","end_date":"2026-01-14","duration_days":10,"group_size":4,"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.8}},
+      "acceptable_areas": ["ella","kandy","sigiriya","mirissa","galle","yala","nuwara_eliya","bentota"],
+      "unacceptable_areas": []
+    },
+    {
+      "id": "S11_avoid_hiking",
+      "description": "Traveller avoids hiking",
+      "profile": {"trip_type":"solo","vibe":"relaxed","budget_per_person_per_day":50,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-01-20","end_date":"2026-01-25","duration_days":6,"group_size":1,"avoid_tags":["hiking"],"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.9}},
+      "acceptable_areas": ["mirissa","galle","bentota","unawatuna","tangalle","negombo","trincomalee"],
+      "unacceptable_areas": ["ella","sinharaja"]
+    },
+    {
+      "id": "S12_elderly_travellers",
+      "description": "Family trip with elderly travellers, accessibility matters",
+      "profile": {"trip_type":"family","vibe":"relaxed","budget_per_person_per_day":80,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-02-01","end_date":"2026-02-05","duration_days":5,"group_size":4,"has_elderly":true,"departure_point":"Colombo","field_confidence":{"trip_type":0.9,"vibe":0.8}},
+      "acceptable_areas": ["negombo","kandy","nuwara_eliya","galle","bentota","anuradhapura"],
+      "unacceptable_areas": ["sinharaja","arugam_bay"]
+    },
+    {
+      "id": "S13_missing_dates",
+      "description": "Missing dates (season should be neutral)",
+      "profile": {"trip_type":"friends","vibe":"mixed","budget_per_person_per_day":50,"budget_currency":"USD","budget_tier":"mid","duration_days":5,"group_size":3,"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.7}},
+      "acceptable_areas": ["ella","kandy","sigiriya","mirissa","galle","arugam_bay"],
+      "unacceptable_areas": []
+    },
+    {
+      "id": "S14_missing_budget",
+      "description": "Missing budget (budget fit should be neutral)",
+      "profile": {"trip_type":"solo","vibe":"cultural","start_date":"2026-03-10","end_date":"2026-03-14","duration_days":5,"group_size":1,"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.8}},
+      "acceptable_areas": ["kandy","anuradhapura","sigiriya","polonnaruwa","jaffna","galle"],
+      "unacceptable_areas": []
+    },
+    {
+      "id": "S15_conflicting_tags",
+      "description": "Conflicting preferences: wants relaxed but also adventurous vibe with avoid nightlife",
+      "profile": {"trip_type":"friends","vibe":"adventurous","budget_per_person_per_day":45,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-08-15","end_date":"2026-08-20","duration_days":6,"group_size":3,"avoid_tags":["nightlife"],"departure_point":"Colombo","field_confidence":{"trip_type":0.7,"vibe":0.6}},
+      "acceptable_areas": ["ella","arugam_bay","sigiriya","yala","sinharaja","trincomalee"],
+      "unacceptable_areas": []
+    },
+    {
+      "id": "S16_must_include_area",
+      "description": "Must include Jaffna on a cultural trip",
+      "profile": {"trip_type":"cultural","vibe":"cultural","budget_per_person_per_day":45,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-04-01","end_date":"2026-04-07","duration_days":7,"group_size":2,"departure_point":"Colombo","must_include_areas":["jaffna"],"field_confidence":{"trip_type":0.9,"vibe":0.9}},
+      "acceptable_areas": ["jaffna","anuradhapura","kandy","sigiriya","polonnaruwa"],
+      "unacceptable_areas": ["arugam_bay","hikkaduwa"]
+    },
+    {
+      "id": "S17_family_beach_january",
+      "description": "Family beach holiday in January",
+      "profile": {"trip_type":"family","vibe":"relaxed","budget_per_person_per_day":70,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-01-03","end_date":"2026-01-09","duration_days":7,"group_size":4,"has_children":true,"departure_point":"Colombo","field_confidence":{"trip_type":0.9,"vibe":0.9}},
+      "acceptable_areas": ["bentota","mirissa","galle","unawatuna","hikkaduwa","tangalle","trincomalee","pasikudah"],
+      "unacceptable_areas": ["arugam_bay"]
+    },
+    {
+      "id": "S18_surf_trip_east_coast_season",
+      "description": "Surf-focused friends trip in east coast season",
+      "profile": {"trip_type":"friends","vibe":"active","budget_per_person_per_day":35,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-07-20","end_date":"2026-07-27","duration_days":8,"group_size":3,"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.9}},
+      "acceptable_areas": ["arugam_bay","weligama","hikkaduwa","trincomalee","mirissa"],
+      "unacceptable_areas": ["nuwara_eliya","anuradhapura"]
+    },
+    {
+      "id": "S19_wellness_relaxed_luxury",
+      "description": "Luxury wellness/relaxed trip",
+      "profile": {"trip_type":"solo","vibe":"relaxed","budget_per_person_per_day":180,"budget_currency":"USD","budget_tier":"luxury","start_date":"2026-12-10","end_date":"2026-12-16","duration_days":7,"group_size":1,"departure_point":"Colombo","field_confidence":{"trip_type":0.8,"vibe":0.9,"budget_per_person_per_day":0.9}},
+      "acceptable_areas": ["bentota","tangalle","nuwara_eliya","galle","mirissa"],
+      "unacceptable_areas": ["anuradhapura","polonnaruwa","jaffna"]
+    },
+    {
+      "id": "S20_wildlife_family",
+      "description": "Family wildlife trip",
+      "profile": {"trip_type":"family","vibe":"active","budget_per_person_per_day":90,"budget_currency":"USD","budget_tier":"mid","start_date":"2026-02-05","end_date":"2026-02-09","duration_days":5,"group_size":4,"has_children":true,"departure_point":"Colombo","field_confidence":{"trip_type":0.9,"vibe":0.8}},
+      "acceptable_areas": ["yala","sinharaja","sigiriya","mirissa","kandy","trincomalee"],
+      "unacceptable_areas": ["jaffna","negombo"]
+    }
+  ]
+}

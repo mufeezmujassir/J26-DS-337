@@ -1,0 +1,186 @@
+
+seed: 42
+
+emotion_baseline:
+  dataset:
+    hf_path: google-research-datasets/go_emotions
+    hf_fallback_path: go_emotions
+    config_name: simplified
+    num_classes: 28
+
+  vectorizer:
+    ngram_range: [1, 2]
+    max_features: 50000
+    sublinear_tf: true
+
+  classifier:
+    solver: lbfgs
+    max_iter: 1000
+    class_weight: balanced
+    n_jobs: -1
+
+  threshold_tuning:
+    min_threshold: 0.05
+    max_threshold: 0.95
+    step: 0.02
+
+  paths:
+    results_json: data/group_decision/reports/baseline_emotion_results.json
+    f1_figure: data/group_decision/reports/figures/baseline_emotion_f1.png
+
+
+roberta_emotion:
+  model_name_or_path: "roberta-base"
+  dataset:
+    hf_path: "google-research-datasets/go_emotions"
+    hf_fallback_path: "go_emotions"
+    config_name: "simplified"
+    num_classes: 28
+  training:
+    learning_rate: 2.0e-5
+    weight_decay: 0.01
+    batch_size: 32
+    max_length: 64
+    warmup_ratio: 0.1
+    max_epochs: 5
+    fp16: true
+    early_stopping_patience: 2
+    early_stopping_metric: "val_macro_f1"
+    pos_weight_max_clip: 10.0
+  threshold_tuning:
+    min_threshold: 0.1
+    max_threshold: 0.9
+    step: 0.02
+  paths:
+    model_dir: "models/roberta_emotion"
+    checkpoint_dir: "models/roberta_emotion/checkpoints"
+    thresholds_json: "models/roberta_emotion/thresholds.json"
+    results_json: "reports/roberta_emotion_results.json"
+    baseline_results_json: "reports/baseline_emotion_results.json"
+    figures_dir: "reports/figures"
+
+#  Emotion Expression Intensity Estimator
+intensity_estimator:
+  weights:
+    model: 0.5
+    lexical: 0.3
+    punctuation: 0.2
+  lexicon_path: "configs/intensity_lexicon.yaml"
+  neutral_max_intensity: 0.1
+  valence_map:
+    positive:
+      - admiration
+      - amusement
+      - approval
+      - caring
+      - desire
+      - excitement
+      - gratitude
+      - joy
+      - love
+      - optimism
+      - pride
+      - relief
+    negative:
+      - anger
+      - annoyance
+      - disappointment
+      - disapproval
+      - disgust
+      - embarrassment
+      - fear
+      - grief
+      - nervousness
+      - remorse
+      - sadness
+    ambiguous:
+      - confusion
+      - curiosity
+      - realization
+      - surprise
+    neutral:
+      - neutral
+  caps:
+    exclamation_cap: 3
+    exclamation_weight: 0.40
+    caps_weight: 0.30
+    elongation_weight: 0.20
+    question_weight: 0.10
+  lexical_scoring:
+    intensifier_boost: 0.25
+    strong_word_boost: 0.35
+    downtoner_penalty: 0.20
+    negation_window: 3
+  paths:
+    validation_results_json: "reports/intensity_validation.json"
+    scatter_plot_figure: "reports/figures/intensity_scatter.png"
+    rating_sheet_csv: "data/processed/intensity_rating_sheet.csv"
+
+#  Decision Engine Baselines (Majority Voting & Preference-Only)
+decision:
+  categories:
+    - "Destination"
+    - "Activity"
+  majority_policy: "split"        
+  tie_break: "alphabetical"      
+  negative_veto: false           
+  stance_weights:
+    positive: 1.0
+    neutral: 0.0
+    negative: -1.0
+  weighted:
+    alpha: 1.0                     
+    w_min: 1.0                    
+    w_max: 2.0                     
+    intensity_mode: "continuous"    
+    use_emotion: true              
+    aggregation_policy: "max"       
+  paths:
+    demo_groups_json: "data/processed/decision_demo_groups.json"
+    results_json: "reports/decision_baselines_results.json"
+    comparison_figure: "reports/figures/decision_baselines_comparison.png"
+    weighted_results_json: "reports/weighted_voting_results.json"
+    weighted_sensitivity_figure: "reports/figures/weighted_sensitivity.png"
+    weighted_comparison_figure: "reports/figures/weighted_comparison.png"
+
+    minority_results_json: "reports/minority_protection_results.json"
+    minority_comparison_figure: "reports/figures/minority_comparison.png"
+    minority_sensitivity_figure: "reports/figures/minority_sensitivity.png"
+    consensus_results_json: "reports/consensus_results.json"
+    consensus_by_method_figure: "reports/figures/consensus_by_method.png"
+    consensus_sensitivity_figure: "reports/figures/consensus_sensitivity.png"
+    consensus_distribution_figure: "reports/figures/consensus_distribution.png"
+  minority:
+    enabled: true
+    base_method: "weighted"          
+    min_strength: 1.0                 
+    slots:
+      Destination:
+        - "stop_1"
+        - "stop_2"
+        - "stop_3"
+      Activity:
+        - "morning"
+        - "afternoon"
+        - "evening"
+    max_protection_items: null        
+    solver: "greedy"                  
+    allow_repeats: false
+    forbid_rejected_items: true       
+    hints_path: "configs/compromise_hints.yaml"
+
+  consensus:
+    lambda: 0.5                     
+    weight_by_vote_weight: false    
+    high_threshold: 0.75            
+    medium_threshold: 0.50          
+    reach_threshold: 0.75           
+    min_acceptance_threshold: 0.50  
+    participants_only: false       
+    conflict_penalty: 0.0           
+    max_conflict_penalty: 0.30      
+    paths:
+      results_json: "reports/consensus_results.json"
+      by_method_figure: "reports/figures/consensus_by_method.png"
+      sensitivity_figure: "reports/figures/consensus_sensitivity.png"
+      distribution_figure: "reports/figures/consensus_distribution.png"
