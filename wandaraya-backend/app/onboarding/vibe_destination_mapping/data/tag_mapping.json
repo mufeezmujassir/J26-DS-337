@@ -1,0 +1,115 @@
+{
+  "status": "draft, needs expert review",
+  "category_to_tags": {
+    "Heritage": [
+      {
+        "tag": "culture_heritage",
+        "weight": 1.0
+      }
+    ],
+    "Scenic": [
+      {
+        "tag": "scenic",
+        "weight": 1.0
+      }
+    ],
+    "Thrills": [
+      {
+        "tag": "hiking",
+        "weight": 1.0
+      },
+      {
+        "tag": "adventure_sports",
+        "weight": 1.0
+      }
+    ],
+    "Wild": [
+      {
+        "tag": "wildlife",
+        "weight": 1.0
+      }
+    ],
+    "Bliss": [
+      {
+        "tag": "wellness",
+        "weight": 1.0
+      }
+    ],
+    "Pristine": [
+      {
+        "tag": "scenic",
+        "weight": 0.3
+      }
+    ],
+    "Essence": []
+  },
+  "activity_to_tags": {
+    "Photography": [
+      {
+        "tag": "scenic",
+        "weight": 0.4
+      }
+    ],
+    "Cultural sightseeing": [
+      {
+        "tag": "culture_heritage",
+        "weight": 0.6
+      }
+    ],
+    "Historical exploration": [
+      {
+        "tag": "culture_heritage",
+        "weight": 0.8
+      }
+    ],
+    "Scenic sightseeing": [
+      {
+        "tag": "scenic",
+        "weight": 0.6
+      }
+    ],
+    "Nature sightseeing": [
+      {
+        "tag": "scenic",
+        "weight": 0.3
+      }
+    ],
+    "Hiking": [
+      {
+        "tag": "hiking",
+        "weight": 1.0
+      }
+    ],
+    "Outdoor adventure": [
+      {
+        "tag": "adventure_sports",
+        "weight": 1.0
+      }
+    ],
+    "Wildlife observation": [
+      {
+        "tag": "wildlife",
+        "weight": 1.0
+      }
+    ],
+    "Local experience": [
+      {
+        "tag": "food",
+        "weight": 0.2
+      }
+    ],
+    "Relaxation": [
+      {
+        "tag": "wellness",
+        "weight": 0.6
+      }
+    ],
+    "Wellness": [
+      {
+        "tag": "wellness",
+        "weight": 1.0
+      }
+    ]
+  },
+  "keyword_rules_file": "data/tag_keywords.json"
+}

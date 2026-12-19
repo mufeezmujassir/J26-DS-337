@@ -1,0 +1,412 @@
+{
+  "version": "v1",
+  "all_v2_features_off": true,
+  "profiles": [
+    {
+      "name": "honeymoon_relaxed_luxury",
+      "profile": {
+        "trip_type": "honeymoon",
+        "vibe": "relaxed",
+        "budget_per_person_per_day": 150.0,
+        "budget_currency": "USD",
+        "budget_tier": "luxury",
+        "start_date": "2026-01-15",
+        "end_date": "2026-01-20",
+        "duration_days": 6,
+        "group_size": 2,
+        "has_children": false,
+        "has_elderly": false,
+        "departure_point": "Colombo",
+        "avoid_tags": [],
+        "must_include_areas": [],
+        "exclude_areas": [],
+        "interest_vector": null,
+        "member_top_interests": null,
+        "field_confidence": {
+          "trip_type": 0.9,
+          "vibe": 0.9,
+          "budget_per_person_per_day": 0.8,
+          "start_date": 0.9,
+          "duration_days": 0.9
+        },
+        "vibe_phrases": []
+      },
+      "result": {
+        "area_ids": [
+          "bentota",
+          "tangalle",
+          "nuwara_eliya",
+          "galle",
+          "weligama"
+        ],
+        "ranks": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "totals": [
+          0.7758,
+          0.6905,
+          0.5077,
+          0.5666,
+          0.5252
+        ],
+        "confidence": 0.1685,
+        "member_coverage": {}
+      }
+    },
+    {
+      "name": "friends_adventurous_mid",
+      "profile": {
+        "trip_type": "friends",
+        "vibe": "adventurous",
+        "budget_per_person_per_day": 40.0,
+        "budget_currency": "USD",
+        "budget_tier": "mid",
+        "start_date": "2026-08-10",
+        "end_date": "2026-08-16",
+        "duration_days": 7,
+        "group_size": 4,
+        "has_children": false,
+        "has_elderly": false,
+        "departure_point": "Colombo",
+        "avoid_tags": [
+          "nightlife"
+        ],
+        "must_include_areas": [],
+        "exclude_areas": [],
+        "interest_vector": null,
+        "member_top_interests": null,
+        "field_confidence": {
+          "trip_type": 0.8,
+          "vibe": 0.8,
+          "budget_per_person_per_day": 0.7
+        },
+        "vibe_phrases": []
+      },
+      "result": {
+        "area_ids": [
+          "weligama",
+          "ella",
+          "sigiriya",
+          "bentota",
+          "arugam_bay"
+        ],
+        "ranks": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "totals": [
+          0.5118,
+          0.4826,
+          0.4749,
+          0.4726,
+          0.4891
+        ],
+        "confidence": 0.0383,
+        "member_coverage": {}
+      }
+    },
+    {
+      "name": "family_relaxed_short",
+      "profile": {
+        "trip_type": "family",
+        "vibe": "relaxed",
+        "budget_per_person_per_day": null,
+        "budget_currency": "USD",
+        "budget_tier": "mid",
+        "start_date": null,
+        "end_date": null,
+        "duration_days": 3,
+        "group_size": 4,
+        "has_children": true,
+        "has_elderly": true,
+        "departure_point": "Colombo",
+        "avoid_tags": [],
+        "must_include_areas": [],
+        "exclude_areas": [],
+        "interest_vector": null,
+        "member_top_interests": null,
+        "field_confidence": {
+          "trip_type": 0.8,
+          "vibe": 0.7,
+          "group_size": 1.0
+        },
+        "vibe_phrases": []
+      },
+      "result": {
+        "area_ids": [
+          "bentota",
+          "weligama",
+          "tangalle"
+        ],
+        "ranks": [
+          1,
+          2,
+          3
+        ],
+        "totals": [
+          0.593,
+          0.5239,
+          0.533
+        ],
+        "confidence": 0.0734,
+        "member_coverage": {}
+      }
+    },
+    {
+      "name": "solo_cultural_budget",
+      "profile": {
+        "trip_type": "solo",
+        "vibe": "cultural",
+        "budget_per_person_per_day": 25.0,
+        "budget_currency": "USD",
+        "budget_tier": "budget",
+        "start_date": null,
+        "end_date": null,
+        "duration_days": 5,
+        "group_size": 1,
+        "has_children": false,
+        "has_elderly": false,
+        "departure_point": "Colombo",
+        "avoid_tags": [],
+        "must_include_areas": [],
+        "exclude_areas": [],
+        "interest_vector": null,
+        "member_top_interests": null,
+        "field_confidence": {
+          "trip_type": 0.9,
+          "vibe": 0.9,
+          "budget_tier": 0.8
+        },
+        "vibe_phrases": []
+      },
+      "result": {
+        "area_ids": [
+          "kandy",
+          "weligama",
+          "anuradhapura",
+          "sinharaja",
+          "jaffna"
+        ],
+        "ranks": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "totals": [
+          0.5794,
+          0.4734,
+          0.5295,
+          0.4373,
+          0.477
+        ],
+        "confidence": 0.0608,
+        "member_coverage": {}
+      }
+    },
+    {
+      "name": "pilgrimage_mixed_must_include",
+      "profile": {
+        "trip_type": "pilgrimage",
+        "vibe": "mixed",
+        "budget_per_person_per_day": null,
+        "budget_currency": "USD",
+        "budget_tier": "mid",
+        "start_date": "2026-03-01",
+        "end_date": "2026-03-06",
+        "duration_days": 6,
+        "group_size": 3,
+        "has_children": false,
+        "has_elderly": false,
+        "departure_point": "Colombo",
+        "avoid_tags": [],
+        "must_include_areas": [
+          "anuradhapura"
+        ],
+        "exclude_areas": [],
+        "interest_vector": null,
+        "member_top_interests": null,
+        "field_confidence": {
+          "trip_type": 0.8,
+          "vibe": 0.7
+        },
+        "vibe_phrases": []
+      },
+      "result": {
+        "area_ids": [
+          "anuradhapura",
+          "kandy",
+          "jaffna",
+          "galle",
+          "polonnaruwa"
+        ],
+        "ranks": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "totals": [
+          0.695,
+          0.73,
+          0.565,
+          0.535,
+          0.6262
+        ],
+        "confidence": 0.0569,
+        "member_coverage": {}
+      }
+    },
+    {
+      "name": "friends_group_interest_conflict",
+      "profile": {
+        "trip_type": "friends",
+        "vibe": "mixed",
+        "budget_per_person_per_day": null,
+        "budget_currency": "USD",
+        "budget_tier": "mid",
+        "start_date": null,
+        "end_date": null,
+        "duration_days": 5,
+        "group_size": 4,
+        "has_children": false,
+        "has_elderly": false,
+        "departure_point": "Colombo",
+        "avoid_tags": [],
+        "must_include_areas": [],
+        "exclude_areas": [],
+        "interest_vector": {
+          "beach": 0.9,
+          "hiking": 0.6,
+          "scenic": 0.5
+        },
+        "member_top_interests": {
+          "m1": [
+            "beach",
+            "surf"
+          ],
+          "m2": [
+            "beach",
+            "scenic"
+          ],
+          "m3": [
+            "beach",
+            "wildlife"
+          ],
+          "m4": [
+            "hiking",
+            "scenic"
+          ]
+        },
+        "field_confidence": {
+          "trip_type": 0.8,
+          "vibe": 0.7,
+          "interest_vector": 0.8
+        },
+        "vibe_phrases": []
+      },
+      "result": {
+        "area_ids": [
+          "mirissa",
+          "ella",
+          "unawatuna",
+          "hikkaduwa",
+          "negombo"
+        ],
+        "ranks": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "totals": [
+          0.5595,
+          0.4554,
+          0.5536,
+          0.5359,
+          0.5183
+        ],
+        "confidence": 0.0067,
+        "member_coverage": {
+          "m1": "beach:covered",
+          "m2": "beach:covered",
+          "m3": "beach:covered",
+          "m4": "hiking:covered"
+        }
+      }
+    },
+    {
+      "name": "family_short_excludes_force_relaxation",
+      "profile": {
+        "trip_type": "family",
+        "vibe": "relaxed",
+        "budget_per_person_per_day": null,
+        "budget_currency": "USD",
+        "budget_tier": "mid",
+        "start_date": null,
+        "end_date": null,
+        "duration_days": 3,
+        "group_size": 4,
+        "has_children": true,
+        "has_elderly": false,
+        "departure_point": "Colombo",
+        "avoid_tags": [],
+        "must_include_areas": [],
+        "exclude_areas": [
+          "ella",
+          "kandy",
+          "mirissa",
+          "galle",
+          "sigiriya",
+          "nuwara_eliya",
+          "unawatuna",
+          "anuradhapura",
+          "polonnaruwa",
+          "yala",
+          "negombo",
+          "bentota",
+          "hikkaduwa",
+          "weligama",
+          "tangalle",
+          "sinharaja"
+        ],
+        "interest_vector": null,
+        "member_top_interests": null,
+        "field_confidence": {
+          "trip_type": 0.8,
+          "vibe": 0.7
+        },
+        "vibe_phrases": []
+      },
+      "result": {
+        "area_ids": [
+          "trincomalee",
+          "pasikudah",
+          "jaffna"
+        ],
+        "ranks": [
+          1,
+          2,
+          3
+        ],
+        "totals": [
+          0.5183,
+          0.4788,
+          0.4003
+        ],
+        "confidence": 0.0326,
+        "member_coverage": {}
+      }
+    }
+  ]
+}
