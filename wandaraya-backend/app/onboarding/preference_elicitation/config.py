@@ -124,6 +124,9 @@ def load_config(path: Path | None = None) -> Dict[str, Any]:
     purge_evidence = session.get("purge_evidence_on_complete", True)
     if not isinstance(purge_evidence, bool):
         raise PPEConfigError("session.purge_evidence_on_complete must be a boolean")
+    redis_url_env_name = session.get("redis_url_env_name", "PPE_REDIS_URL")
+    if not isinstance(redis_url_env_name, str) or not redis_url_env_name.strip():
+        raise PPEConfigError("session.redis_url_env_name must be a non-empty string")
 
     areas = data.get("areas")
     if not isinstance(areas, list) or not areas:

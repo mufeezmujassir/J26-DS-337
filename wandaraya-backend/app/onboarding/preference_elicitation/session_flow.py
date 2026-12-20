@@ -296,6 +296,17 @@ class SessionFlow:
         # Phrasing counters only: calls, fallback reasons, and durations.
         self.adaptive_counters = AdaptiveCounters()
 
+    @property
+    def llm_active(self) -> bool:
+        """True when an LLM client is configured and an LLM feature is enabled."""
+        if self.llm_client is None:
+            return False
+        extraction_cfg = self.config.get("extraction", {}) if isinstance(self.config, dict) else {}
+        questions_cfg = self.config.get("questions", {}) if isinstance(self.config, dict) else {}
+        return bool(extraction_cfg.get("llm_enabled", False)) or bool(
+            questions_cfg.get("adaptive_phrasing", False)
+        )
+
     def _mode(self) -> str:
         return str((self.config.get("session", {}) or {}).get("extraction_mode", "passive"))
 

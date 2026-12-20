@@ -118,6 +118,7 @@ session:
   store: memory
   session_ttl_seconds: 86400
   redis_key_prefix: 'ppe:session:'
+  redis_url_env_name: PPE_REDIS_URL
   stop_when_profile_good_enough: true
   extraction_mode: passive  # passive | on_trigger
   purge_messages_on_complete: true
