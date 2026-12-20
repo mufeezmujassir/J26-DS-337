@@ -121,6 +121,12 @@ class BestRouteSelectionRequest(BaseModel):
     custom_efficiency_value: Optional[float] = None
     custom_efficiency_unit: str = "km/L"
     is_return_trip: bool = False
+    stopovers: Optional[List[Union[str, LocationRefSchema]]] = Field(
+        default=None,
+        description="Optional intermediate stopover places or 'lat,lon'",
+    )
+    include_scenic_stopovers: bool = Field(default=True)
+    scenic_corridor_radius_km: float = Field(default=7.5, ge=0.5, le=25.0)
 
     @model_validator(mode="before")
     @classmethod
@@ -166,6 +172,9 @@ class BestRouteSelectionResponse(BaseModel):
     safest_withheld_reason: Optional[str] = None
     feasibility_diagnostics: Dict[str, Any] = Field(default_factory=dict)
     scope_and_assumptions: Dict[str, Any] = Field(default_factory=dict)
+    stopovers: List[Dict[str, Any]] = Field(default_factory=list)
+    scenic_places: List[Dict[str, Any]] = Field(default_factory=list)
+    telemetry_and_coverage_status: Dict[str, Any] = Field(default_factory=dict)
 
 
 class RouteChatRequest(BaseModel):

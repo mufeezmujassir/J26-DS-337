@@ -273,65 +273,102 @@ async def select_best_multimodal_route(
     excluded = set(m.lower().strip() for m in payload.excluded_modes) if payload.excluded_modes else None
     eff_modes = (allowed - excluded) if (allowed and excluded) else allowed
 
+    # Resolve optional intermediate stopover waypoints
+    stopover_meta: List[Dict[str, Any]] = []
+    waypoint_nodes: List[str] = [origin_node]
+    for idx_s, st in enumerate(payload.stopovers or []):
+        st_name = st.name if hasattr(st, "name") else str(st)
+        st_lat = getattr(st, "latitude", None) if hasattr(st, "latitude") else None
+        st_lon = getattr(st, "longitude", None) if hasattr(st, "longitude") else None
+        if st_lat is None or st_lon is None:
+            st_lat, st_lon, resolved_lbl = geocoder.resolve(st_name, allow_network=True)
+            st_name = resolved_lbl or st_name
+        if st_lat is None or st_lon is None:
+            raise HTTPException(status_code=422, detail=f"Could not resolve stopover '{st_name}'.")
+        st_node, _ = find_nearest_routable_node(graph, lat=st_lat, lon=st_lon, direction="outgoing", max_radius_km=35.0)
+        if st_node is None:
+            raise HTTPException(status_code=422, detail=f"Stopover '{st_name}' is outside graph coverage area (35 km).")
+        waypoint_nodes.append(st_node)
+        stopover_meta.append({"order": idx_s + 1, "name": st_name, "lat": st_lat, "lon": st_lon, "node_id": st_node})
+    waypoint_nodes.append(dest_node)
+
+    def _edge_to_seg(e: Any) -> Dict[str, Any]:
+        fn = graph.get_node(e.from_node)
+        tn = graph.get_node(e.to_node)
+        return {
+            "from_node": e.from_node,
+            "to_node": e.to_node,
+            "from_name": (fn.properties.get("name") if fn else None) or e.from_node,
+            "to_name": (tn.properties.get("name") if tn else None) or e.to_node,
+            "mode": e.mode.value if hasattr(e.mode, "value") else str(e.mode),
+            "distance_km": e.attributes.get("distance_km"),
+            "travel_time_min": e.attributes.get("travel_time_min"),
+            "fare_lkr": e.attributes.get("cost_lkr"),
+            "coords": [[fn.lat, fn.lon], [tn.lat, tn.lon]] if (fn and tn and fn.lat and tn.lat) else [],
+            "is_estimated": e.attributes.get("is_estimated", False),
+        }
+
     candidates_raw: List[Dict[str, Any]] = []
     for obj in ("shortest", "fastest", "cheapest", "slower", "scenic", "safety", "min_transfer"):
         try:
-            res = DijkstraRouter(graph, objective=obj, allowed_modes=eff_modes).route(origin_node, dest_node)
-            segs = []
-            for e in res.edges:
-                fn = graph.get_node(e.from_node)
-                tn = graph.get_node(e.to_node)
-                segs.append({
-                    "from_node": e.from_node,
-                    "to_node": e.to_node,
-                    "from_name": (fn.properties.get("name") if fn else None) or e.from_node,
-                    "to_name": (tn.properties.get("name") if tn else None) or e.to_node,
-                    "mode": e.mode.value if hasattr(e.mode, "value") else str(e.mode),
-                    "distance_km": e.attributes.get("distance_km"),
-                    "travel_time_min": e.attributes.get("travel_time_min"),
-                    "fare_lkr": e.attributes.get("cost_lkr"),
-                    "coords": [[fn.lat, fn.lon], [tn.lat, tn.lon]] if (fn and tn and fn.lat and tn.lat) else [],
-                    "is_estimated": e.attributes.get("is_estimated", False),
+            d_router = DijkstraRouter(graph, objective=obj, allowed_modes=eff_modes)
+            all_nodes: List[str] = []
+            segs: List[Dict[str, Any]] = []
+            leg_ok = True
+            for leg_i in range(len(waypoint_nodes) - 1):
+                u_n, v_n = waypoint_nodes[leg_i], waypoint_nodes[leg_i + 1]
+                if u_n == v_n:
+                    continue
+                res = d_router.route(u_n, v_n)
+                if not all_nodes:
+                    all_nodes.extend(res.nodes)
+                else:
+                    all_nodes.extend(res.nodes[1:])
+                segs.extend(_edge_to_seg(e) for e in res.edges)
+            if not segs:
+                leg_ok = False
+            if leg_ok:
+                candidates_raw.append({
+                    "route_id": f"dijkstra_{obj}",
+                    "route_name": f"{obj.replace('_', ' ').title()} Dijkstra Baseline",
+                    "source_algorithm": "DIJKSTRA",
+                    "nodes": all_nodes,
+                    "segments": segs,
                 })
-            candidates_raw.append({
-                "route_id": f"dijkstra_{obj}",
-                "route_name": f"{obj.replace('_', ' ').title()} Dijkstra Baseline",
-                "source_algorithm": "DIJKSTRA",
-                "nodes": res.nodes,
-                "segments": segs,
-            })
         except Exception:
             continue
 
-    try:
-        ragro_res = RAGROOptimizer(
-            graph,
-            config=RAGROConfig(population_size=16, max_generations=12, max_detour_ratio=payload.max_detour_ratio),
-            allowed_modes=eff_modes,
-        ).optimize(origin_node, dest_node)
-        for idx_c, chrom in enumerate(ragro_res.get("distinct_alternatives", [])):
-            segs = []
-            for s in chrom.segments:
-                segs.append({
-                    "from_node": s.from_node,
-                    "to_node": s.to_node,
-                    "from_name": s.from_node,
-                    "to_name": s.to_node,
-                    "mode": s.mode,
-                    "distance_km": s.distance_km,
-                    "travel_time_min": s.travel_time_min,
-                    "fare_lkr": s.cost_lkr,
-                    "coords": [[pt[0], pt[1]] for pt in s.coordinates],
+    if not stopover_meta:
+        try:
+            ragro_res = RAGROOptimizer(
+                graph,
+                config=RAGROConfig(population_size=16, max_generations=12, max_detour_ratio=payload.max_detour_ratio),
+                allowed_modes=eff_modes,
+            ).optimize(origin_node, dest_node)
+            for idx_c, chrom in enumerate(ragro_res.get("distinct_alternatives", [])):
+                segs = [
+                    {
+                        "from_node": s.from_node,
+                        "to_node": s.to_node,
+                        "from_name": s.from_node,
+                        "to_name": s.to_node,
+                        "mode": s.mode,
+                        "distance_km": s.distance_km,
+                        "travel_time_min": s.travel_time_min,
+                        "fare_lkr": s.cost_lkr,
+                        "coords": [[pt[0], pt[1]] for pt in s.coordinates],
+                    }
+                    for s in chrom.segments
+                ]
+                candidates_raw.append({
+                    "route_id": f"ragro_alt_{idx_c + 1}",
+                    "route_name": f"RAGRO Optimized Route #{idx_c + 1}",
+                    "source_algorithm": "RAGRO",
+                    "nodes": chrom.nodes,
+                    "segments": segs,
                 })
-            candidates_raw.append({
-                "route_id": f"ragro_alt_{idx_c + 1}",
-                "route_name": f"RAGRO Optimized Route #{idx_c + 1}",
-                "source_algorithm": "RAGRO",
-                "nodes": chrom.nodes,
-                "segments": segs,
-            })
-    except Exception:
-        pass
+        except Exception:
+            pass
 
     t_date = None
     if payload.travel_date:
@@ -361,6 +398,47 @@ async def select_best_multimodal_route(
         ),
     )
     sel = best_route_selector.select_best_routes(candidates_raw, prefs)
+
+    scenic_places: List[Dict[str, Any]] = []
+    if payload.include_scenic_stopovers:
+        try:
+            from app.services.scenic_service import scenic_service
+            rec_route = sel.get("recommended_route") or (sel["ranked_routes"][0] if sel.get("ranked_routes") else None)
+            route_pts: List[tuple] = []
+            if rec_route:
+                for seg in rec_route.get("segments", []):
+                    for pt in seg.get("coords", []):
+                        if len(pt) >= 2:
+                            route_pts.append((float(pt[0]), float(pt[1])))
+            if not route_pts:
+                route_pts = [(s_lat, s_lon), (e_lat, e_lon)]
+            raw_scenic = scenic_service.find_scenic_places_along_nodes(
+                route_pts,
+                corridor_radius_km=payload.scenic_corridor_radius_km,
+            )
+            for sp in raw_scenic[:10]:
+                detour_km = round(float(sp.get("distance_km", 0.0)) * 2.0, 2)
+                extra_travel_min = round((detour_km / 30.0) * 60.0, 1)
+                cat = str(sp.get("category", "")).lower()
+                visit_min = 45 if ("waterfall" in cat or "reserve" in cat or "peak" in cat) else 30
+                scenic_places.append({
+                    **sp,
+                    "detour_distance_km": detour_km,
+                    "estimated_extra_travel_min": extra_travel_min,
+                    "recommended_visit_duration_min": visit_min,
+                })
+        except Exception as e:
+            logger.warning(f"Scenic stopover enrichment skipped: {e}")
+
+    telemetry_status = {
+        "weather_telemetry": "OpenWeatherMap + Station Climatology Fallback",
+        "flood_telemetry": "GloFAS Live / GDACS Alerts (Google Flood Hub when configured)",
+        "official_warnings": "DMC / NBRO / Met Bulletins (WarningService)",
+        "dmc_cap_flood_feed": "NOT_INTEGRATED",
+        "live_traffic_feed": "NOT_INTEGRATED",
+        "road_condition_and_accidents": "NOT_INTEGRATED",
+    }
+
     return {
         "status": sel["status"],
         "origin": {"name": s_lbl or payload.origin, "lat": s_lat, "lon": s_lon},
@@ -376,6 +454,9 @@ async def select_best_multimodal_route(
         "safest_withheld_reason": sel["safest_withheld_reason"],
         "feasibility_diagnostics": sel["feasibility_diagnostics"],
         "scope_and_assumptions": sel["scope_and_assumptions"],
+        "stopovers": stopover_meta,
+        "scenic_places": scenic_places,
+        "telemetry_and_coverage_status": telemetry_status,
     }
 
 
