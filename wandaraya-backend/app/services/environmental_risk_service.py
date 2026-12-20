@@ -465,6 +465,117 @@ class EnvironmentalRiskService:
         }
 
     @staticmethod
+    def get_methodology_and_justification() -> Dict[str, Any]:
+        """
+        Priority 2 Scientific Documentation:
+        Documents each risk factor, 0-100 normalization methodology, weight justification,
+        freshness/confidence policy, and non-guarantee status semantics.
+        """
+        return {
+            "segment_formula": "R_i = f(H_i, L_i, W_i, F_i, Q_i) scaled to [0, 100]",
+            "route_aggregation": "R_route = sum(d_i * R_i) / sum(d_i), with max_segment_risk retained separately",
+            "factors": {
+                "H_i": {
+                    "name": "NBRO Hazard Susceptibility (h_susceptibility)",
+                    "sources": ["NBRO 1:50,000 LHZM grid", "NBRO Dithawa HR1/HR2/HR3 inspections"],
+                    "scale": "0-100",
+                    "description": "Static geological slope susceptibility; max(h_lhzm, 0.90 * h_insp) + 5.0 confirmation boost when both >= thresholds.",
+                },
+                "L_i": {
+                    "name": "Historical Landslide Evidence (e_historical_evidence)",
+                    "sources": ["NBRO Historical Incidents (2011-2026)", "NBRO Hazard Footprint Polygons"],
+                    "scale": "0-100",
+                    "description": "Recency-decayed incident proximity/density (0-75) combined with polygon intersection/buffer severity (up to 85).",
+                },
+                "W_i": {
+                    "name": "Weather / Rainfall Trigger (w_weather_trigger)",
+                    "sources": ["OpenWeatherMap 5-day forecast / live telemetry", "Station monthly climatology fallback"],
+                    "scale": "0-100",
+                    "description": "0.65 * w_rain_trigger (normalized against 100mm threshold) + 0.35 * w_weather_context (wind, visibility, severe alerts).",
+                },
+                "F_i": {
+                    "name": "Flood Evidence (f_flood_risk)",
+                    "sources": ["GloFAS / GDACS river discharge & flood alerts", "Google Flood Hub interface"],
+                    "scale": "0-100",
+                    "description": "Blended into R_i via dominant-hazard coupling when flood watch/warning is active or in lowland plains.",
+                },
+                "Q_i": {
+                    "name": "Data Quality, Freshness & Coverage (q_coverage_pct, q_confidence)",
+                    "scale": "0-100% coverage",
+                    "description": "Tracks source availability (100% live geo+weather, 80% stale, 75% plain live weather, 55% geo-only, 20% neither) and applies +15.0 missing / +6.0 stale uncertainty penalty.",
+                },
+            },
+            "normalization_methodology": (
+                "All sub-indicators are bounded to [0.0, 100.0] using domain thresholds "
+                "(e.g., 100 mm rainfall = 100.0 w_rain; NBRO LHZM classes mapped to 0-90; "
+                "Dithawa HR1/HR2/HR3 mapped to 90/70/50). Missing data is never treated as 0 risk; "
+                "safety_score = 100 - R_route is withheld (None) whenever data coverage < 50%."
+            ),
+            "weight_justification": {
+                "geotechnical_regime": (
+                    "geo_base = 0.62 * H_i + 0.38 * L_i prioritizes mapped NBRO zonation over sparse point history; "
+                    "rain_amp = 0.38 + 0.42 * min(1, w_rain / 75) anchors rainfall amplification to NBRO's 75mm/24h watch threshold; "
+                    "0.68 * dyn_geo + 0.32 * w_ctx weights slope-rainfall coupling above wind/visibility."
+                ),
+                "hydro_meteorological_plain_regime": (
+                    "0.65 * w_rain + 0.35 * w_ctx (+10 storm boost when rain>=50 & ctx>=25) scores lowland corridors "
+                    "on the full 0-100 scale without requiring hill-country landslide polygons; active flood warnings blend at 0.55 weight."
+                ),
+                "mode_exposure_factors": "rail=0.70 (dedicated grade/ballast), road/car=0.88, bus/walking=1.00.",
+            },
+            "status_semantics": {
+                "RISK_DETECTED": "Active weather/flood alert or corridor proximity to documented NBRO hazard zones.",
+                "NO_RISK_DETECTED": "No risk was detected by the available assessment; does NOT imply the area is guaranteed safe.",
+                "RISK_ASSESSMENT_PARTIAL": "Partial data source availability or incomplete segment telemetry.",
+                "RISK_DATA_UNAVAILABLE": "Neither landslide nor meteorological telemetry could be obtained.",
+                "DATA_STALE": "Meteorological data exceeded the configured freshness threshold.",
+            },
+        }
+
+    def run_rainfall_sensitivity_analysis(
+        self,
+        segment_coordinates: List[Tuple[float, float]],
+        rainfall_levels_mm: Optional[List[float]] = None,
+        mode: str = "road",
+        distance_km: float = 10.0,
+        travel_date: Optional[date] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Sensitivity test: varies forecast/observed rainfall (mm) while holding all static
+        geographical characteristics (H_i, L_i) and flood state fixed.
+        """
+        levels = rainfall_levels_mm or [0.0, 25.0, 50.0, 75.0, 100.0, 125.0]
+        results: List[Dict[str, Any]] = []
+        for rain_mm in levels:
+            w_snap = {
+                "available": True,
+                "status": "LIVE",
+                "precipitation_mm": float(rain_mm),
+                "wind_speed_mps": 3.0,
+                "visibility_m": 10000.0,
+                "weather_descriptions": ["rain" if rain_mm > 0 else "clear sky"],
+                "risk_level": "HIGH" if rain_mm >= 75.0 else ("MODERATE" if rain_mm >= 40.0 else "NONE"),
+            }
+            f_snap = {"available": True, "flood_risk_score": 0.0, "flood_warning_level": "NONE"}
+            res = self.evaluate_segment_risk(
+                segment_coordinates=segment_coordinates,
+                mode=mode,
+                distance_km=distance_km,
+                travel_date=travel_date,
+                weather_snapshot=w_snap,
+                flood_snapshot=f_snap,
+            )
+            results.append({
+                "rainfall_mm": float(rain_mm),
+                "h_susceptibility": res["h_susceptibility"],
+                "e_historical_evidence": res["e_historical_evidence"],
+                "w_rain_trigger": res["w_rain_trigger"],
+                "segment_risk": res["segment_risk"],
+                "regional_regime": res["regional_regime"],
+            })
+        return results
+
+    @staticmethod
     def conduct_sensitivity_analysis(
         dynamic_landslide_score: float,
         weather_score: float,
@@ -1035,7 +1146,8 @@ class EnvironmentalRiskService:
             pct = round(ratio * 100.0, 1)
 
             # Model Early Warning Level Assessment
-            if loc_rain_mm >= trigger_mm or loc_rain_mm >= 150.0:
+            loc_rain_1h = float(w_res.get("max_precipitation_1h_mm", 0.0) or 0.0)
+            if loc_rain_mm >= trigger_mm or loc_rain_mm >= 150.0 or loc_rain_1h >= 75.0:
                 w_level = "LEVEL_3_EVACUATION"
                 w_title = "Research Model: High Trigger Rainfall Condition"
                 w_status = "ACTIVE_LANDSLIDE_WARNING"
@@ -1235,10 +1347,10 @@ class EnvironmentalRiskService:
         current_landslide_warning = {
             "is_warning_active": is_warn,
             "warning_level": highest_warning_level,
-            "warning_title": (
+                    "warning_title": (
                 "Research Model: High Trigger Rainfall Condition" if highest_warning_level == "LEVEL_3_EVACUATION" else (
                     "Research Model: Amber Alert Condition" if highest_warning_level == "LEVEL_2_ALERT" else (
-                        "Research Model: Yellow Watch Condition" if highest_warning_level == "LEVEL_1_WATCH" else "Normal Slope Stability"
+                        "Research Model: Yellow Watch Condition" if highest_warning_level == "LEVEL_1_WATCH" else "No Active Model Trigger (Available Assessment)"
                     )
                 )
             ),
@@ -1261,7 +1373,7 @@ class EnvironmentalRiskService:
                         f"MODEL WATCH: Forecast rainfall ({max_corridor_rain:.1f} mm) exceeds NBRO 75mm baseline. Be vigilant for rockfalls."
                         if highest_warning_level == "LEVEL_1_WATCH" else (
                             f"NO ACTIVE MODEL TRIGGER: Real-time rainfall along this route ({max_corridor_rain:.1f} mm) is below the NBRO 75mm baseline threshold."
-                            if ls_status == "RISK_DETECTED" else "NO LANDSLIDE RISK: Route traverses low-lying terrain with no documented slope instability hazards."
+                            if ls_status == "RISK_DETECTED" else "NO RISK DETECTED BY AVAILABLE ASSESSMENT: Route traverses terrain with no documented slope instability hazards in integrated NBRO datasets (does not guarantee absolute safety)."
                         )
                     )
                 )
@@ -1332,10 +1444,16 @@ class EnvironmentalRiskService:
             else ("DATA_STALE" if unified_status == "DATA_STALE" else "PARTIAL_CONFIDENCE")
         )
 
+        freshness_sec = float(w_res.get("data_age_seconds", w_res.get("freshness_seconds", 0.0)) or 0.0)
         fairness_ctx = {
             "regional_regime": regional_regime,
             "nbro_lhzm_covered": lhzm_covered_route or has_landslide_exposure,
             "weather_telemetry_available": bool(w_res.get("available", False)),
+            "status_interpretation": (
+                "No risk was detected by the available assessment; this does NOT imply the area is guaranteed safe."
+                if unified_status == "NO_RISK_DETECTED"
+                else f"Status {unified_status} reflects integrated NBRO, meteorological, and flood evidence."
+            ),
             "note": (
                 "Evaluated with NBRO geological susceptibility + rainfall triggers + weather severity."
                 if (has_landslide_exposure or lhzm_covered_route)
@@ -1349,6 +1467,7 @@ class EnvironmentalRiskService:
             environmental_risk_score=total_risk_score,
             risk_rating=risk_rating,
             assessed_at_utc=assessed_at,
+            data_freshness_seconds=freshness_sec,
             detected_risks=detected_risks,
             landslide_summary=ls_res,
             weather_summary=w_res,
