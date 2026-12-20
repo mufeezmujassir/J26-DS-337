@@ -64,7 +64,7 @@ HTTP_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/pdf,*/*;q=0.8",
 }
 
-# 10 Landslide-prone Hill Country Districts designated by NBRO Sri Lanka (preserved for compatibility)
+# 13 Landslide-prone / NBRO-monitored Districts across Sri Lanka
 NBRO_VULNERABLE_DISTRICTS: Dict[str, Dict[str, float]] = {
     "badulla": {"lat_min": 6.65, "lat_max": 7.35, "lon_min": 80.90, "lon_max": 81.35},
     "kandy": {"lat_min": 7.10, "lat_max": 7.55, "lon_min": 80.45, "lon_max": 80.95},
@@ -76,6 +76,9 @@ NBRO_VULNERABLE_DISTRICTS: Dict[str, Dict[str, float]] = {
     "galle": {"lat_min": 5.95, "lat_max": 6.45, "lon_min": 80.05, "lon_max": 80.45},
     "matara": {"lat_min": 5.85, "lat_max": 6.40, "lon_min": 80.40, "lon_max": 80.75},
     "hambantota": {"lat_min": 6.05, "lat_max": 6.50, "lon_min": 80.65, "lon_max": 81.65},
+    "kurunegala": {"lat_min": 7.28, "lat_max": 8.05, "lon_min": 79.95, "lon_max": 80.55},
+    "monaragala": {"lat_min": 6.30, "lat_max": 7.22, "lon_min": 80.95, "lon_max": 81.48},
+    "colombo": {"lat_min": 6.75, "lat_max": 7.03, "lon_min": 79.82, "lon_max": 80.22},
 }
 
 # All 25 Administrative Districts of Sri Lanka for island-wide landslide, flood, and weather matching
