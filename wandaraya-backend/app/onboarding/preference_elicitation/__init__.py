@@ -1,6 +1,13 @@
 """Progressive Preference Elicitation (PPE) module.
 """
 
+from .adaptive_question import (
+    AdaptiveCounters,
+    AdaptiveQuestionResult,
+    adapt_question_text,
+    build_adaptive_prompt,
+    fixed_template_text,
+)
 from .config import PPEConfigError, load_config
 from .gap_analysis import (
     GapAnalysisResult,
@@ -47,6 +54,11 @@ from .session_flow import SessionFlow, StepResult, build_result
 from .rule_extractor import RuleExtractionResult, extract_rules
 
 __all__ = [
+    "AdaptiveCounters",
+    "AdaptiveQuestionResult",
+    "adapt_question_text",
+    "build_adaptive_prompt",
+    "fixed_template_text",
     "PPEConfigError",
     "load_config",
     "GapAnalysisResult",

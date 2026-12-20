@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from app.onboarding.vibe_destination_mapping.models import PPEProfile
 from app.onboarding.vibe_destination_mapping.ppe_adapter import PPEAdapter
 
+from .adaptive_question import AdaptiveCounters, adapt_question_text
 from .answer_handler import apply_answer
 from .gap_analysis import analyze_gaps
 from .llm_client import LLMClient
@@ -292,6 +293,8 @@ class SessionFlow:
         self.config = config
         self.store = store
         self.llm_client = llm_client
+        # Phrasing counters only: calls, fallback reasons, and durations.
+        self.adaptive_counters = AdaptiveCounters()
 
     def _mode(self) -> str:
         return str((self.config.get("session", {}) or {}).get("extraction_mode", "passive"))
@@ -529,14 +532,28 @@ class SessionFlow:
             return StepResult(session=session, question=None, result=result, complete=True)
 
         if gap.next_question is not None:
+            selection = gap.next_question
+            language = choose_language(session.messages, self.config)
             q = render_question(
-                field_name=gap.next_question.field_name,
-                reason=gap.next_question.reason,
-                language=choose_language(session.messages, self.config),
-                confirm_value=gap.next_question.confirm_value,
+                field_name=selection.field_name,
+                reason=selection.reason,
+                language=language,
+                confirm_value=selection.confirm_value,
                 question_number=session.question_count + 1,
                 session_id=session.session_id,
             )
+            # Adaptive phrasing may only replace the text of this already-chosen
+            # ask question. Field, template, id, order, and count are untouched.
+            adapted = adapt_question_text(
+                question=q,
+                session=session,
+                config=self.config,
+                client=self.llm_client,
+                counters=self.adaptive_counters,
+                reason=selection.reason,
+            )
+            q.text = adapted.text
+            q.is_paraphrased = adapted.used
             session.pending_question = q
             session.question_count += 1
             if q.field_name not in session.asked_fields:
@@ -610,6 +627,12 @@ class SessionFlow:
             session.messages.append(reply)
         self._ensure_member_ids(session, [reply])
 
-        apply_answer(session, reply, self.config, reference_date=reference_date)
+        apply_answer(
+            session,
+            reply,
+            self.config,
+            reference_date=reference_date,
+            llm_client=self.llm_client,
+        )
         self._save(session)
         return self._next_step(session)

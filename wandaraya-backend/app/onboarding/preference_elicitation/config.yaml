@@ -108,6 +108,12 @@ questions:
   never_reask_answered: true
   answer_confidence: 0.9
   max_clarification_attempts: 1
+  # Adaptive phrasing rewrites only the text of an already-selected "ask"
+  # question. OFF by default; rules still decide field, order, and count.
+  adaptive_phrasing: false
+  adaptive_timeout_seconds: 3
+  adaptive_max_chars: 160
+  adaptive_kinds: [ask]  # ask only; confirm/conflict always use fixed templates
 session:
   store: memory
   session_ttl_seconds: 86400

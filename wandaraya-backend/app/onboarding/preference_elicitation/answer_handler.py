@@ -9,6 +9,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.onboarding.vibe_destination_mapping.tags import ALLOWED_TAG_SET
 
+from .adaptive_question import adaptive_enabled
+from .llm_client import LLMClient
+from .llm_extractor import LLMExtractionResult, LLM_OUTPUT_FIELDS, extract_llm_fields
 from .models import ChatMessage, ExtractedField, FieldState, Question, SessionState
 from .rule_extractor import extract_rules
 
@@ -278,6 +281,49 @@ def _apply_rule_fields_to_session(
     return updated
 
 
+def _apply_guarded_llm_reply_fields(
+    session: SessionState,
+    result: LLMExtractionResult,
+    *,
+    target_field: str,
+    reply: ChatMessage,
+    config: Dict[str, Any],
+) -> List[str]:
+    """Apply already-guarded LLM fields from the reply only (P6b fallback).
+    """
+    updated: List[str] = []
+    for field in result.fields:
+        if field.field_name not in LLM_OUTPUT_FIELDS:
+            continue
+        existing = session.field_states.get(field.field_name)
+        if existing is not None and (
+            existing.extractor == "answer" or "answer" in existing.source_extractors
+        ):
+            continue
+        if (
+            existing is not None
+            and existing.value not in (None, "", [], {})
+            and existing.extractor == "rule"
+            and existing.confidence >= float(field.confidence)
+        ):
+            continue
+        _set_field_state(
+            session,
+            field_name=field.field_name,
+            value=field.value,
+            confidence=float(field.confidence),
+            source_message_id=field.source_message_id or reply.message_id,
+            evidence_snippet=field.evidence_snippet,
+            evidence_source=field.evidence_source,
+            extractor="llm",
+            member_id=reply.member_id,
+            note="guarded by reply evidence; confidence capped",
+        )
+        _mark_status(session, field.field_name, "answered")
+        updated.append(field.field_name)
+    return updated
+
+
 def _clarification_question(pending: Question) -> Question:
     return Question(
         question_id=f"{pending.question_id}:clarify",
@@ -295,6 +341,7 @@ def apply_answer(
     config: Dict[str, Any],
     *,
     reference_date: date,
+    llm_client: Optional[LLMClient] = None,
 ) -> AnswerResult:
     """Apply a reply to the pending question and update session state."""
     pending = session.pending_question
@@ -404,6 +451,30 @@ def apply_answer(
         )
         _mark_status(session, field_name, "answered")
         updated.append(field_name)
+
+    # Optional guarded answer fallback: only when rules failed and the
+    # adaptive switch is on. The extractor sees this reply only, never the
+    # whole session, and keeps the same evidence guard and confidence cap.
+    # This runs before the "other fields answered" clarification branch so a
+    # rule-extracted family/member tag cannot suppress a valid LLM answer.
+    if llm_client is not None and adaptive_enabled(config) and field_name in LLM_OUTPUT_FIELDS:
+        try:
+            guarded = extract_llm_fields([reply], config, llm_client)
+        except Exception:  # noqa: BLE001 - clarification remains the safe default
+            guarded = None
+        if guarded is not None:
+            updated_llm = _apply_guarded_llm_reply_fields(
+                session,
+                guarded,
+                target_field=field_name,
+                reply=reply,
+                config=config,
+            )
+            if field_name in updated_llm:
+                _clear_pending(session)
+                if pending.question_id and pending.question_id not in session.answered_question_ids:
+                    session.answered_question_ids.append(pending.question_id)
+                return AnswerResult(session=session, handled=True, action="answered")
 
     if updated:
         # if target field not updated but others were, treat as handled but keep pending? No - better mark target as dont_know? 

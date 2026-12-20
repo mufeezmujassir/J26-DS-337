@@ -32,6 +32,30 @@ class PPEConfigError(ValueError):
     """Raised when PPE config is missing required structure."""
 
 
+def _validate_adaptive_question_config(questions: Dict[str, Any]) -> None:
+    """Validate the P6b adaptive-phrasing switch and guard rails."""
+    enabled = questions.get("adaptive_phrasing", False)
+    if not isinstance(enabled, bool):
+        raise PPEConfigError("questions.adaptive_phrasing must be a boolean")
+
+    timeout = questions.get("adaptive_timeout_seconds", 3)
+    if (
+        not isinstance(timeout, (int, float))
+        or isinstance(timeout, bool)
+        or not 0 < float(timeout) <= 300
+    ):
+        raise PPEConfigError("questions.adaptive_timeout_seconds must be a positive number <= 300")
+
+    max_chars = questions.get("adaptive_max_chars", 160)
+    if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 8:
+        raise PPEConfigError("questions.adaptive_max_chars must be an integer >= 8")
+
+    kinds = questions.get("adaptive_kinds", ["ask"])
+    if not isinstance(kinds, list) or any(not isinstance(k, str) or k != "ask" for k in kinds):
+        # Confirm/conflict are hard-excluded; only open "ask" wording is adaptive.
+        raise PPEConfigError("questions.adaptive_kinds may contain only 'ask'")
+
+
 def load_config(path: Path | None = None) -> Dict[str, Any]:
     """Load and minimally validate PPE YAML config.
     """
@@ -86,6 +110,7 @@ def load_config(path: Path | None = None) -> Dict[str, Any]:
         raise PPEConfigError("questions must be a mapping")
     if not isinstance(questions.get("supported_languages"), list):
         raise PPEConfigError("questions.supported_languages must be a list")
+    _validate_adaptive_question_config(questions)
 
     session = data.get("session")
     if not isinstance(session, dict):
