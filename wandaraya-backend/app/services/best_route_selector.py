@@ -99,6 +99,8 @@ class RouteSelectionPreferences:
     max_walking_km: Optional[float] = None
     max_transfers: Optional[int] = None
     max_detour_ratio: float = 1.30
+    max_acceptable_risk: Optional[float] = None
+    max_acceptable_segment_risk: Optional[float] = None
     allowed_modes: Optional[Set[str]] = None
     excluded_modes: Optional[Set[str]] = None
     safety_preferences: SafetyPreferences = field(default_factory=SafetyPreferences)
@@ -518,6 +520,46 @@ class BestRouteSelector:
             warning_svc=self.warning_service,
         )
 
+        # Timetable-based transfer & departure waiting time (when rail schedule exists in PostgreSQL)
+        timetable_info: Dict[str, Any] = {
+            "is_timetable_exact": False,
+            "waiting_time_source": "ESTIMATED_HEADWAY_10MIN" if any(m in ("bus", "rail") for m in modes_used) else "NONE",
+        }
+        if "rail" in modes_used and len(stops) >= 2:
+            try:
+                from app.services.train_timetable_service import train_timetable_service
+                dep_hhmm = prefs.departure_time or "05:00"
+                rail_segs = [s for s in evaluated_segments if s.get("mode") == "rail"]
+                r_orig = str(rail_segs[0].get("from_name") or stops[0]) if rail_segs else str(stops[0])
+                r_dest = str(rail_segs[-1].get("to_name") or stops[-1]) if rail_segs else str(stops[-1])
+                match = train_timetable_service.compute_waiting_minutes(r_orig, r_dest, dep_hhmm)
+                if match:
+                    timetable_info = {
+                        "is_timetable_exact": True,
+                        "waiting_time_source": "POSTGRES_TRAIN_TIMETABLE",
+                        "requested_time": dep_hhmm,
+                        **match,
+                    }
+            except Exception:
+                pass
+        if (not timetable_info.get("is_timetable_exact")) and "bus" in modes_used and len(stops) >= 2:
+            try:
+                from app.services.metro_bus_service import metro_bus_service
+                dep_hhmm = prefs.departure_time or "06:00"
+                bus_segs = [s for s in evaluated_segments if s.get("mode") == "bus"]
+                b_orig = str(bus_segs[0].get("from_name") or stops[0]) if bus_segs else str(stops[0])
+                b_dest = str(bus_segs[-1].get("to_name") or stops[-1]) if bus_segs else str(stops[-1])
+                b_match = metro_bus_service.compute_waiting_minutes(b_orig, b_dest, dep_hhmm)
+                if b_match:
+                    timetable_info = {
+                        "is_timetable_exact": True,
+                        "waiting_time_source": "POSTGRES_METRO_BUS_TIMETABLE",
+                        "requested_time": dep_hhmm,
+                        **b_match,
+                    }
+            except Exception:
+                pass
+
         return {
             "route_id": route_id,
             "route_name": route_name,
@@ -539,7 +581,15 @@ class BestRouteSelector:
             "transfers": transfers,
             "route_risk": agg["route_risk_score"],
             "safety_score": agg["safety_score"],
+            "peak_aware_risk_score": agg.get("peak_aware_risk_score"),
+            "peak_aware_safety_score": agg.get("peak_aware_safety_score"),
             "max_segment_risk": agg["max_segment_risk"],
+            "safety_warning": (
+                f"HIGH_RISK_TRADE_OFF_WARNING: Route carries elevated environmental risk "
+                f"(route={agg['route_risk_score']:.1f}/100, peak_segment={agg['max_segment_risk']:.1f}/100)."
+                if ((agg.get("route_risk_score") or 0.0) >= 45.0 or (agg.get("max_segment_risk") or 0.0) >= 60.0)
+                else None
+            ),
             "highest_risk_segment": agg["highest_risk_segment"],
             "elevated_hazard_length_km": agg["elevated_hazard_length_km"],
             "elevated_hazard_length_pct": agg["elevated_hazard_length_pct"],
@@ -550,6 +600,7 @@ class BestRouteSelector:
             "max_flood_risk": round(max(flood_scores), 2) if flood_scores else 0.0,
             "flood_warning_level": highest_flood_lvl,
             "flood_sources": flood_srcs,
+            "timetable_info": timetable_info,
             "route_risk_profile": route_risk_profile,
             "is_connected": is_connected and len(evaluated_segments) > 0,
             "all_segments_valid": all(s["is_valid_segment"] for s in evaluated_segments) and len(evaluated_segments) > 0,
@@ -950,6 +1001,26 @@ class BestRouteSelector:
                     failed_keys.append("max_transfers")
 
             # Safety preferences
+            if prefs.max_acceptable_risk is not None:
+                rr = c.get("route_risk")
+                if rr is None:
+                    reasons.append("Route risk unavailable; cannot verify strict max_acceptable_risk constraint.")
+                    failed_keys.append("max_acceptable_risk")
+                elif rr > prefs.max_acceptable_risk:
+                    reasons.append(f"Route risk ({rr:.1f}/100) exceeds max_acceptable_risk ({prefs.max_acceptable_risk:.1f}/100).")
+                    failed_keys.append("max_acceptable_risk")
+
+            if prefs.max_acceptable_segment_risk is not None:
+                bad_risk_segs = [
+                    s for s in c.get("segments", [])
+                    if (s.get("segment_risk") if s.get("segment_risk") is not None else 100.0) > prefs.max_acceptable_segment_risk
+                ]
+                if bad_risk_segs:
+                    reasons.append(
+                        f"{len(bad_risk_segs)} segment(s) exceed max_acceptable_segment_risk ({prefs.max_acceptable_segment_risk:.1f}/100)."
+                    )
+                    failed_keys.append("max_acceptable_segment_risk")
+
             sp = prefs.safety_preferences
             if sp.avoid_high_susceptibility:
                 high_susc_segs = [s for s in c.get("segments", []) if (s.get("h_susceptibility") or 0.0) >= HIGH_SUSCEPTIBILITY_THRESHOLD]
@@ -1238,7 +1309,11 @@ class BestRouteSelector:
         if safest_pool:
             safest_elig = _pick_by(
                 lambda c: (
-                    float(c["route_risk"]),
+                    float(
+                        c["peak_aware_risk_score"]
+                        if c.get("peak_aware_risk_score") is not None
+                        else c["route_risk"]
+                    ),
                     float(c["max_segment_risk"] if c.get("max_segment_risk") is not None else 100.0),
                     float(c["travel_time_min"] if c.get("travel_time_min") is not None else 99999.0),
                 ),

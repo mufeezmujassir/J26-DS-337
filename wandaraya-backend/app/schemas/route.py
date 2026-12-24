@@ -68,6 +68,8 @@ class DijkstraRouteResponse(BaseModel):
     edges: List[RouteEdgeResponse]
     environmental_assessment: Optional[dict] = None
     source: str = "local_dijkstra"
+    graph_source: str = "CUSTOM"
+    graph_metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
 class SafetyPreferencesSchema(BaseModel):
@@ -107,6 +109,8 @@ class BestRouteSelectionRequest(BaseModel):
     max_walking_km: Optional[float] = Field(default=None, ge=0.0)
     max_transfers: Optional[int] = Field(default=None, ge=0)
     max_detour_ratio: float = Field(default=1.30, ge=1.0, le=3.0)
+    max_acceptable_risk: Optional[float] = Field(default=None, ge=0.0, le=100.0, description="Optional route risk ceiling (0-100); None means no hard risk cap, warnings still shown")
+    max_acceptable_segment_risk: Optional[float] = Field(default=None, ge=0.0, le=100.0, description="Optional per-segment risk ceiling (0-100)")
     allowed_modes: Optional[List[str]] = Field(default=None, description="Allowed modes: bus, train, car, bike, walking")
     transport_modes: Optional[List[str]] = Field(default=None, description="Alias for orchestrator contract")
     excluded_modes: Optional[List[str]] = Field(default=None, description="Modes explicitly excluded by traveller")
@@ -175,6 +179,8 @@ class BestRouteSelectionResponse(BaseModel):
     stopovers: List[Dict[str, Any]] = Field(default_factory=list)
     scenic_places: List[Dict[str, Any]] = Field(default_factory=list)
     telemetry_and_coverage_status: Dict[str, Any] = Field(default_factory=dict)
+    graph_source: str = "CUSTOM"
+    graph_metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
 class RouteChatRequest(BaseModel):

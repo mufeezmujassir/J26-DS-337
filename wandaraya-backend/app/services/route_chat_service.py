@@ -149,7 +149,7 @@ class RouteChatbotService:
         else:
             session = self.get_or_create_session(session_id)
 
-        user_text = (message or "").strip()
+        user_text = self._normalize_multilingual_text((message or "").strip())
         low = user_text.lower()
 
         if not user_text or low in ("__init__", "start", "hi", "hello", "ayubowan") and session["step"] == STEP_ASK_ORIGIN and not session.get("origin"):
@@ -626,16 +626,17 @@ class RouteChatbotService:
         }
 
     def _prompt_origin(self, session: Dict[str, Any], greeting: bool = False, prefix: str = "") -> Dict[str, Any]:
-        head = "Ayubowan! Welcome to **WANDARAYA Component 2 Route Assistant**.\n\n" if greeting else (f"{prefix}\n\n" if prefix else "")
+        head = "Ayubowan! Welcome to **WANDARAYA Route Assistant**.\n\n" if greeting else (f"{prefix}\n\n" if prefix else "")
         msg = (
-            f"{head}**Question 1 of 5 — Starting Location:**\n"
-            "Where are you starting your journey from? *(Or type a full trip like `'Colombo to Kandy'` or `'Weligama to Nuwara Eliya'`)*"
+            f"{head}Tell me your **travel route (origin → destination) and preferences** "
+            "(transport mode, safest/fastest/cheapest, budget, or date) in **any language** (English, Sinhala, or Tamil). "
+            "If anything is missing, I will ask only for the missing details before optimizing."
         )
         return self._response(
             session,
             msg,
             STEP_ASK_ORIGIN,
-            ["Colombo", "Kandy", "Weligama", "Galle", "Weligama to Nuwara Eliya", "Colombo to Kandy"],
+            ["Colombo to Kandy by train safest", "Weligama to Ella", "Kandy to Nuwara Eliya", "Colombo to Galle cheapest"],
         )
 
     def _prompt_destination(self, session: Dict[str, Any]) -> Dict[str, Any]:
@@ -710,16 +711,29 @@ class RouteChatbotService:
         )
 
     def _prompt_next_step(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        missing = []
+        if not session.get("origin"):
+            missing.append("origin")
+        if not session.get("destination"):
+            missing.append("destination")
+        if not session.get("allowed_modes"):
+            missing.append("transport modes")
+        missing_note = f"Missing details: {', '.join(missing)}. " if missing else ""
+
         step = session["step"]
         if step == STEP_ASK_DESTINATION:
-            return self._prompt_destination(session)
-        if step == STEP_ASK_MODES:
-            return self._prompt_modes(session)
-        if step == STEP_ASK_PREFERENCE:
-            return self._prompt_preference(session)
-        if step == STEP_ASK_CONSTRAINTS:
-            return self._prompt_constraints(session)
-        return self._ready_response(session)
+            res = self._prompt_destination(session)
+        elif step == STEP_ASK_MODES:
+            res = self._prompt_modes(session)
+        elif step == STEP_ASK_PREFERENCE:
+            res = self._prompt_preference(session)
+        elif step == STEP_ASK_CONSTRAINTS:
+            res = self._prompt_constraints(session)
+        else:
+            return self._ready_response(session)
+        if missing_note and "bot_message" in res:
+            res["bot_message"] = f"{missing_note}{res['bot_message']}"
+        return res
 
     def _ready_response(self, session: Dict[str, Any], refined: bool = False) -> Dict[str, Any]:
         msg = (
@@ -733,11 +747,67 @@ class RouteChatbotService:
     # Slot Parsers
     # ------------------------------------------------------------------
     @staticmethod
+    def _normalize_multilingual_text(text: str) -> str:
+        """
+        Normalizes Sinhala, Tamil, and Romanized travel phrases into canonical English tokens
+        so travellers can enter route details in any language.
+        """
+        if not text:
+            return text
+        replacements = [
+            # Connectors (Sinhala / Tamil / Romanized)
+            ("සිට", " from "), ("දක්වා", " to "), ("ට", " to "),
+            ("இருந்து", " from "), ("முதல்", " from "), ("வரை", " to "), ("க்கு", " to "),
+            # Major Cities (Sinhala & Tamil)
+            ("කොළඹ", "Colombo"), ("මහනුවර", "Kandy"), ("නුවරඑළිය", "Nuwara Eliya"),
+            ("ගාල්ල", "Galle"), ("මාතර", "Matara"), ("යාපනය", "Jaffna"),
+            ("බදුල්ල", "Badulla"), ("ඇල්ල", "Ella"), ("අනුරාධපුරය", "Anuradhapura"),
+            ("පොළොන්නරුව", "Polonnaruwa"), ("මඩකලපුව", "Batticaloa"), ("ත්‍රිකුණාමලය", "Trincomalee"),
+            ("රත්නපුර", "Ratnapura"), ("කෑගල්ල", "Kegalle"), ("කුරුණෑගල", "Kurunegala"),
+            ("கொழும்பு", "Colombo"), ("கண்டி", "Kandy"), ("நுவரெலியா", "Nuwara Eliya"),
+            ("காலி", "Galle"), ("மாத்தறை", "Matara"), ("யாழ்ப்பாணம்", "Jaffna"),
+            ("பதுளை", "Badulla"), ("எல்ல", "Ella"), ("அனுராதபுரம்", "Anuradhapura"),
+            ("பொலன்னறுவை", "Polonnaruwa"), ("மட்டக்களப்பு", "Batticaloa"), ("திருகோணமலை", "Trincomalee"),
+            ("இரத்தினபுரி", "Ratnapura"), ("கேகாலை", "Kegalle"), ("குருநாகல்", "Kurunegala"),
+            # Transport Modes (Sinhala / Tamil / Romanized)
+            ("දුම්රිය", " train "), ("කෝච්චිය", " train "), ("ரயில்", " train "),
+            ("බස්", " bus "), ("பஸ்", " bus "), ("பேருந்து", " bus "),
+            ("කාර්", " car "), ("கார்", " car "),
+            ("පයින්", " walking "), ("நடந்து", " walking "),
+            ("dumriya", " train "), ("kochchi", " train "),
+            # Preferences (Sinhala / Tamil / Romanized)
+            ("ආරක්ෂිතම", " safest "), ("ආරක්ෂිත", " safest "), ("பாதுகாப்பான", " safest "), ("surakshitha", " safest "),
+            ("වේගවත්ම", " fastest "), ("ඉක්මන්", " fastest "), ("வேகமான", " fastest "), ("ikman", " fastest "),
+            ("ලාභම", " cheapest "), ("අඩුම මිල", " cheapest "), ("மலிவான", " cheapest "), ("laabama", " cheapest "),
+            ("කෙටිම", " shortest "), ("குறுகிய", " shortest "),
+            ("සමතුලිත", " balanced "), ("சமநிலையான", " balanced "),
+        ]
+        out = text
+        for src, dst in replacements:
+            if src in out:
+                out = out.replace(src, dst)
+        # Clean up "X from Y [rest]" (Sinhala/Tamil postpositional order) -> "from X to Y [rest]"
+        # Only rewrite when the text does NOT already contain an English "from ... to ..." clause
+        if not re.search(r"\bfrom\s+.+?\s+(?:to|->|→)\s+", out, flags=re.I):
+            m_post = re.match(r"^\s*([A-Za-z][A-Za-z\s]*?)\s+from\s+([A-Za-z]+(?:\s+Eliya|\s+Pedro|\s+Fort)?)\b(.*)$", out, flags=re.I)
+            if m_post:
+                out = f"from {m_post.group(1).strip()} to {m_post.group(2).strip()}{m_post.group(3)}"
+        return re.sub(r"\s+", " ", out).strip()
+
+    @staticmethod
     def _parse_location_pair(text: str) -> Tuple[Optional[str], Optional[str]]:
         stripped = text.strip()
+        # First check explicit "from <origin> to <destination>" before splitting on trailing clauses/punctuation
+        m_explicit = re.search(
+            r"\bfrom\s+([A-Za-z0-9\s\-']+?)\s+(?:to|->|→)\s+([A-Za-z0-9\s\-']+?)(?=\s*(?:\.|,|;|\n|$|\b(?:my preferences|preferences|transport|priority|budget|travel date|departure|avoid|by|via|using|for|with|under|within|on\s+20\d{2}|safest|cheapest|fastest|shortest|balanced)\b))",
+            stripped,
+            flags=re.IGNORECASE,
+        )
+        if m_explicit:
+            return m_explicit.group(1).strip(), m_explicit.group(2).strip()
         # Strip trailing mode/budget/date/preference clauses before matching endpoints
         clean_locs = re.split(
-            r"\s*(?:,|\s+(?:by|via|using|for|with|under|within|on\s+20\d{2}|safest|cheapest|fastest|shortest|balanced|budget)\b)",
+            r"\s*(?:\.|,|;|\n|\s+(?:my preferences|by|via|using|for|with|under|within|on\s+20\d{2}|safest|cheapest|fastest|shortest|balanced|budget)\b)",
             stripped,
             maxsplit=1,
             flags=re.IGNORECASE,

@@ -39,10 +39,23 @@ async def get_multimodal_graph(session: AsyncSession = Depends(get_db_session)) 
     if g.nodes:
         return g
     if _LOCAL_FALLBACK_GRAPH is None or not _LOCAL_FALLBACK_GRAPH.nodes:
+        import os
+        from datetime import datetime, timezone
         from app.services.rail_graph_loader import rail_graph_loader
         from app.services.bus_graph_loader import bus_graph_loader
         from app.services.transfer_loader import build_transfers
-        fb = MultimodalGraph()
+
+        ds_ts: Dict[str, str] = {}
+        for lbl, loader_obj in (("rail_csv", rail_graph_loader), ("bus_csv", bus_graph_loader)):
+            p = getattr(loader_obj, "csv_path", None) or getattr(loader_obj, "fares_path", None)
+            if p and os.path.exists(p):
+                ds_ts[lbl] = datetime.fromtimestamp(os.path.getmtime(p), tz=timezone.utc).isoformat()
+
+        fb = MultimodalGraph(
+            graph_source="LOCAL_CSV_FALLBACK",
+            data_version="local-csv-v1",
+            dataset_timestamps=ds_ts,
+        )
         rail_graph_loader.load_into_graph(fb)
         bus_graph_loader.load_into_graph(fb)
         build_transfers(fb)
@@ -223,7 +236,9 @@ async def calculate_dijkstra_route(
             for e in result.edges
         ],
         environmental_assessment=env_assessment,
-        source="local_dijkstra"
+        source="local_dijkstra",
+        graph_source=getattr(graph, "graph_source", "CUSTOM"),
+        graph_metadata=graph.get_metadata() if hasattr(graph, "get_metadata") else {},
     )
 
 
@@ -308,10 +323,23 @@ async def select_best_multimodal_route(
             "is_estimated": e.attributes.get("is_estimated", False),
         }
 
+    t_date = None
+    if payload.travel_date:
+        try:
+            t_date = dt_date.fromisoformat(payload.travel_date[:10])
+        except Exception:
+            t_date = None
+
     candidates_raw: List[Dict[str, Any]] = []
     for obj in ("shortest", "fastest", "cheapest", "slower", "scenic", "safety", "min_transfer"):
         try:
-            d_router = DijkstraRouter(graph, objective=obj, allowed_modes=eff_modes)
+            d_router = DijkstraRouter(
+                graph,
+                objective=obj,
+                allowed_modes=eff_modes,
+                departure_time=payload.departure_time,
+                travel_date=t_date,
+            )
             all_nodes: List[str] = []
             segs: List[Dict[str, Any]] = []
             leg_ok = True
@@ -342,7 +370,13 @@ async def select_best_multimodal_route(
         try:
             ragro_res = RAGROOptimizer(
                 graph,
-                config=RAGROConfig(population_size=16, max_generations=12, max_detour_ratio=payload.max_detour_ratio),
+                config=RAGROConfig(
+                    population_size=16,
+                    max_generations=12,
+                    max_detour_ratio=payload.max_detour_ratio,
+                    max_acceptable_risk=payload.max_acceptable_risk,
+                    max_acceptable_segment_risk=payload.max_acceptable_segment_risk,
+                ),
                 allowed_modes=eff_modes,
             ).optimize(origin_node, dest_node)
             for idx_c, chrom in enumerate(ragro_res.get("distinct_alternatives", [])):
@@ -370,13 +404,6 @@ async def select_best_multimodal_route(
         except Exception:
             pass
 
-    t_date = None
-    if payload.travel_date:
-        try:
-            t_date = dt_date.fromisoformat(payload.travel_date[:10])
-        except Exception:
-            t_date = None
-
     prefs = RouteSelectionPreferences(
         optimization_preference=payload.optimization_preference,
         custom_weights=payload.custom_weights.model_dump() if payload.custom_weights else None,
@@ -388,6 +415,8 @@ async def select_best_multimodal_route(
         max_walking_km=payload.max_walking_km,
         max_transfers=payload.max_transfers,
         max_detour_ratio=payload.max_detour_ratio,
+        max_acceptable_risk=payload.max_acceptable_risk,
+        max_acceptable_segment_risk=payload.max_acceptable_segment_risk,
         allowed_modes=allowed,
         excluded_modes=excluded,
         safety_preferences=SafetyPreferences(
@@ -457,6 +486,8 @@ async def select_best_multimodal_route(
         "stopovers": stopover_meta,
         "scenic_places": scenic_places,
         "telemetry_and_coverage_status": telemetry_status,
+        "graph_source": getattr(graph, "graph_source", "CUSTOM"),
+        "graph_metadata": graph.get_metadata() if hasattr(graph, "get_metadata") else {},
     }
 
 

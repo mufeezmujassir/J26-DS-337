@@ -1,8 +1,10 @@
 import logging
-from typing import Dict, Any, Optional
+import math
+from typing import Dict, Any, List, Optional, Set
 
 from app.schemas.route import RouteRequest, RouteResult
 from app.services.route_api_client import RouteAPIClient
+from app.services.island_geocoder import IslandGeocoder
 
 logger = logging.getLogger(__name__)
 
@@ -71,3 +73,120 @@ class RouteValidationService:
                 logger.error("Fallback: Local distance data unavailable. Returning error state.")
         
         return api_result
+
+    @staticmethod
+    def validate_route_structure(
+        graph: Any,
+        nodes: List[str],
+        edges: List[Any],
+        allowed_modes: Optional[Set[str]] = None,
+        max_budget_lkr: Optional[float] = None,
+        max_duration_min: Optional[float] = None,
+        max_transfers: Optional[int] = None,
+        max_detour_ratio: Optional[float] = None,
+        baseline_distance_km: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        Validates route connectivity, geometry/coordinates, edge existence, mode compatibility,
+        distance/time/cost sanity, transfer feasibility, and hard user constraints.
+        """
+        errors: List[str] = []
+        warnings: List[str] = []
+
+        if not nodes:
+            return {"is_valid": False, "is_feasible": False, "errors": ["Empty node sequence"], "warnings": []}
+
+        # 1. Node existence & coordinate validity
+        for nid in nodes:
+            node = graph.get_node(nid) if hasattr(graph, "get_node") else None
+            if node is None:
+                errors.append(f"Missing node '{nid}' in graph")
+                continue
+            ok, reason = IslandGeocoder.validate_coordinates(node.lat, node.lon)
+            if not ok:
+                errors.append(f"Invalid geometry at node '{nid}': {reason}")
+
+        # 2. Connectivity, edge existence, mode compatibility, and metric sanity
+        if len(nodes) > 1 and len(edges) != len(nodes) - 1:
+            errors.append(f"Disconnected path: {len(nodes)} nodes require {len(nodes) - 1} edges, got {len(edges)}")
+
+        total_dist = 0.0
+        total_time = 0.0
+        total_cost = 0.0
+        transfers = 0
+        prev_mode = None
+
+        norm_allowed = {m.lower().strip() for m in allowed_modes} if allowed_modes else None
+
+        for idx, edge in enumerate(edges):
+            u = getattr(edge, "from_node", None)
+            v = getattr(edge, "to_node", None)
+            if idx < len(nodes) - 1 and (u != nodes[idx] or v != nodes[idx + 1]):
+                errors.append(f"Disconnected edge at step {idx}: expected {nodes[idx]}->{nodes[idx + 1]}, got {u}->{v}")
+
+            if hasattr(graph, "get_edges") and u and v:
+                existing = graph.get_edges(u, v)
+                if not existing:
+                    errors.append(f"Edge {u}->{v} does not exist in graph")
+
+            mode_val = edge.mode.value if hasattr(edge.mode, "value") else str(edge.mode)
+            if norm_allowed is not None and mode_val.lower() not in norm_allowed and mode_val.lower() not in ("walking", "transfer"):
+                errors.append(f"Incompatible mode '{mode_val}' on edge {u}->{v}")
+
+            attrs = getattr(edge, "attributes", {}) or {}
+            if attrs.get("is_closed") is True:
+                errors.append(f"Edge {u}->{v} is authoritatively closed")
+
+            d = attrs.get("distance_km")
+            t = attrs.get("travel_time_min")
+            c = attrs.get("cost_lkr")
+            if d is not None:
+                if not math.isfinite(float(d)) or float(d) < 0:
+                    errors.append(f"Invalid distance on {u}->{v}: {d}")
+                else:
+                    total_dist += float(d)
+                    if mode_val.lower() in ("walking", "transfer") and float(d) > 3.0:
+                        errors.append(f"Impossible walking transfer distance ({d} km) on {u}->{v}")
+            if t is not None:
+                if not math.isfinite(float(t)) or float(t) < 0:
+                    errors.append(f"Invalid travel time on {u}->{v}: {t}")
+                else:
+                    total_time += float(t)
+            if c is not None:
+                if not math.isfinite(float(c)) or float(c) < 0:
+                    errors.append(f"Invalid cost on {u}->{v}: {c}")
+                else:
+                    total_cost += float(c)
+
+            if prev_mode is not None and mode_val != prev_mode and mode_val.lower() not in ("walking", "transfer"):
+                transfers += 1
+            if mode_val.lower() not in ("walking", "transfer"):
+                prev_mode = mode_val
+
+        # 3. Hard constraint & detour checks
+        constraint_violations: List[str] = []
+        if max_budget_lkr is not None and total_cost > max_budget_lkr:
+            constraint_violations.append(f"Cost LKR {total_cost:.2f} exceeds budget LKR {max_budget_lkr:.2f}")
+        if max_duration_min is not None and total_time > max_duration_min:
+            constraint_violations.append(f"Duration {total_time:.1f} min exceeds limit {max_duration_min:.1f} min")
+        if max_transfers is not None and transfers > max_transfers:
+            constraint_violations.append(f"Transfers {transfers} exceeds max {max_transfers}")
+        if max_detour_ratio is not None and baseline_distance_km and baseline_distance_km > 0:
+            if (total_dist / baseline_distance_km) > max_detour_ratio:
+                constraint_violations.append(f"Detour ratio {total_dist / baseline_distance_km:.2f} exceeds {max_detour_ratio:.2f}")
+
+        is_valid = len(errors) == 0
+        is_feasible = is_valid and len(constraint_violations) == 0
+        return {
+            "is_valid": is_valid,
+            "is_feasible": is_feasible,
+            "errors": errors,
+            "constraint_violations": constraint_violations,
+            "warnings": warnings,
+            "summary": {
+                "total_distance_km": round(total_dist, 3),
+                "total_travel_time_min": round(total_time, 2),
+                "total_cost_lkr": round(total_cost, 2),
+                "transfers": transfers,
+            },
+        }

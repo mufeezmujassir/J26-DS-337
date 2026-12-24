@@ -169,6 +169,67 @@ class IslandGeocoder:
             except Exception as e:
                 logger.warning(f"Error loading {places_csv}: {e}")
 
+    @staticmethod
+    def validate_coordinates(lat: Any, lon: Any) -> Tuple[bool, Optional[str]]:
+        """Validates finite latitude/longitude within Sri Lanka geographical bounds."""
+        import math
+        try:
+            lat_f = float(lat)
+            lon_f = float(lon)
+        except (TypeError, ValueError):
+            return False, "Non-numeric coordinates"
+        if not (math.isfinite(lat_f) and math.isfinite(lon_f)):
+            return False, "Non-finite coordinates"
+        if not (5.0 <= lat_f <= 10.5 and 79.0 <= lon_f <= 82.5):
+            return False, f"Coordinates ({lat_f}, {lon_f}) are outside Sri Lanka bounds"
+        return True, None
+
+    def find_ambiguous_matches(self, query: str, limit: int = 5) -> list:
+        """Returns matching gazetteer entries for ambiguous or partial place names."""
+        if not query or not query.strip():
+            return []
+        q = query.strip().lower()
+        matches = []
+        seen = set()
+        for k, (lat, lon, label, fclass) in IslandGeocoder._gazetteer.items():
+            if q in k:
+                uid = (label.lower(), round(lat, 3), round(lon, 3))
+                if uid not in seen:
+                    seen.add(uid)
+                    matches.append({
+                        "key": k,
+                        "name": label,
+                        "latitude": lat,
+                        "longitude": lon,
+                        "category": fclass,
+                        "exact": (k == q),
+                    })
+        matches.sort(key=lambda m: (not m["exact"], len(m["name"])))
+        return matches[:limit]
+
+    def reverse_geocode(self, lat: float, lon: float, max_radius_km: float = 15.0) -> Optional[Dict[str, Any]]:
+        """Finds the nearest Sri Lankan place in the local gazetteer to (lat, lon)."""
+        ok, _ = self.validate_coordinates(lat, lon)
+        if not ok or not IslandGeocoder._gazetteer:
+            return None
+        from app.services.spatial import haversine_km
+        best = None
+        best_dist = float("inf")
+        for _, (p_lat, p_lon, label, fclass) in IslandGeocoder._gazetteer.items():
+            d = haversine_km(float(lat), float(lon), p_lat, p_lon)
+            if d < best_dist:
+                best_dist = d
+                best = {
+                    "name": label,
+                    "latitude": p_lat,
+                    "longitude": p_lon,
+                    "category": fclass,
+                    "distance_km": round(d, 3),
+                }
+        if best and best["distance_km"] <= max_radius_km:
+            return best
+        return None
+
     def resolve(self, query: str, allow_network: bool = True, fuzzy: bool = True) -> Tuple[Optional[float], Optional[float], Optional[str]]:
         """
         Resolves any Sri Lanka query to (latitude, longitude, formatted_label).
