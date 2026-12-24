@@ -168,6 +168,8 @@ async def discover_knowledge_base(
 
 from app.routers import route_validation
 from app.routers import routes
+from app.routers import transit
+app.include_router(transit.router)
 app.include_router(route_validation.router, prefix="/api")
 app.include_router(routes.router)
 app.include_router(weather_context_router)

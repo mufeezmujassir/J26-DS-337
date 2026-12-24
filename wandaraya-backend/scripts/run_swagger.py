@@ -37,6 +37,7 @@ if backend_dir not in sys.path:
 
 from app.routers import route_validation
 from app.routers import routes
+from app.routers import transit
 
 # Multimodal Core Services
 from datetime import date as dt_date
@@ -99,6 +100,7 @@ app.add_middleware(
 # Include existing Component 2 non-shadowing routers (routes.router included after /api/routes/best-select)
 app.include_router(route_validation.router, prefix="/api")
 app.include_router(fuel.router)
+app.include_router(transit.router)
 
 # Mount static assets (Local Leaflet CSS/JS, icons) for zero-latency offline loading
 static_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")

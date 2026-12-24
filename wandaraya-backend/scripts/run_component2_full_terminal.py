@@ -285,7 +285,7 @@ def run_pipeline(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
     if fuel_est:
         print("\n--- PRIVATE CAR FUEL COST ESTIMATE ---")
-        print(f"  Fuel Cost              : LKR {fuel_est.get('estimated_fuel_cost_lkr')} | Litres: {fuel_est.get('estimated_fuel_litres')}")
+        print(f"  Fuel Cost              : LKR {fuel_est.get('total_fuel_cost_lkr')} | Litres: {fuel_est.get('litres_estimated')}")
 
     print("\n--- RANKED CANDIDATE SUMMARY ---")
     for idx_r, r in enumerate(sel.get("ranked_routes", []), start=1):
