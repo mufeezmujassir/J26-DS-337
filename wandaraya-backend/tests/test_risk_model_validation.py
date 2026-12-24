@@ -128,3 +128,72 @@ def test_no_risk_detected_does_not_imply_guaranteed_safe_and_freshness_reported(
     assert "does not guarantee" in res.evidence_and_limitations.lower()
     assert "does not guarantee" in res.current_landslide_warning["warning_message"].lower()
     assert "does not imply" in res.fairness_context["status_interpretation"].lower()
+
+
+def test_three_stage_landslide_pipeline_and_ed_curve():
+    """
+    Verify Stage 1 (NBRO 75/100/150mm & 75mm/1h), Stage 2 (E = alpha * D^gamma prolonged rain),
+    and Stage 3 (24h forecast lead time + honest non-integrated downscaling disclosure)
+    coupled with NBRO spatial shapes.
+    """
+    # Prolonged moderate rain (80mm over 48h, 24h=35mm < 75mm) should trigger Stage 2 E-D curve
+    hill_coords = [(7.2906, 80.6337), (7.0200, 80.7200), (6.9497, 80.7891)]
+    out = environmental_risk_service.evaluate_three_stage_landslide_pipeline(
+        hill_coords,
+        rain_1h_mm=5.0,
+        rain_24h_mm=35.0,
+        cum_event_rain_mm=95.0,
+        event_duration_hours=48.0,
+        forecast_24h_mm=110.0,
+        region_key="CENTRAL_HIGHLANDS",
+    )
+    assert out["spatial_shape_exposure"]["has_slope_exposure"] is True
+    assert out["spatial_shape_exposure"]["polygon_count"] >= 1
+    assert out["stage_1_operational_nbro"]["level"] == "NONE"
+    assert out["stage_2_probabilistic_ed_curve"]["triggered"] is True
+    assert out["stage_3_predictive_24h"]["predicted_level"] == "LEVEL_2_ALERT_FORECAST"
+    assert out["stage_3_predictive_24h"]["orographic_cnn_500m_dem_downscaling"] == "NOT_INTEGRATED"
+
+    # 75mm/1h spike triggers Stage 1 Level 3 Evacuation
+    out_spike = environmental_risk_service.evaluate_three_stage_landslide_pipeline(
+        hill_coords, rain_1h_mm=78.0, rain_24h_mm=80.0, forecast_24h_mm=20.0
+    )
+    assert out_spike["stage_1_operational_nbro"]["level"] == "LEVEL_3_EVACUATION"
+
+
+def test_srtm_dem_elevation_and_slope_integration(monkeypatch):
+    """Verify SRTM/Copernicus DEM slope calculation and all-island steep-slope risk boost."""
+    from app.services.elevation_service import ElevationService, TerrainAssessment, elevation_service
+
+    # 1. Exact slope math check: 100m rise over 200m horizontal = ~26.57 deg (STEEP_MOUNTAIN_SLOPE)
+    slope_deg = ElevationService.compute_slope_from_stencil(z_n=600.0, z_s=500.0, z_e=550.0, z_w=550.0, lat=7.0)
+    assert slope_deg >= 25.0
+    t_cls, is_mtn = ElevationService.classify_terrain(600.0, slope_deg)
+    assert t_cls == "STEEP_MOUNTAIN_SLOPE" and is_mtn is True
+
+    # 2. Integration into evaluate_segment_risk outside NBRO coverage (steep isolated hill + rain)
+    monkeypatch.setattr(
+        elevation_service,
+        "assess_point_terrain",
+        lambda lat, lon: TerrainAssessment(
+            latitude=lat, longitude=lon, available=True,
+            elevation_m=720.0, slope_degrees=32.0,
+            terrain_class="STEEP_MOUNTAIN_SLOPE", is_mountain_terrain=True,
+            dem_source="COPERNICUS_SRTM_90M",
+        ),
+    )
+    rain_w = {
+        "available": True, "status": "LIVE", "precipitation_mm": 60.0,
+        "wind_speed_mps": 8.0, "visibility_m": 5000.0,
+        "weather_descriptions": ["moderate rain"], "risk_level": "MODERATE",
+    }
+    seg = environmental_risk_service.evaluate_segment_risk(
+        [(8.2500, 80.6500), (8.2600, 80.6600)],  # Isolated hill outside NBRO LHZM
+        weather_snapshot=rain_w,
+        flood_snapshot={"available": True, "flood_risk_score": 0.0, "flood_warning_level": "NONE"},
+    )
+    assert seg["dem_elevation_m"] == 720.0
+    assert seg["dem_slope_degrees"] == 32.0
+    assert seg["dem_terrain_class"] == "STEEP_MOUNTAIN_SLOPE"
+    assert seg["is_mountain_terrain"] is True
+    assert seg["dem_source"] == "COPERNICUS_SRTM_90M"

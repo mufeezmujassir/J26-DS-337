@@ -33,6 +33,7 @@ from scipy.spatial import cKDTree
 from app.services.landslide_service import LandslideService, landslide_service, haversine_distance_m
 from app.services.weather_risk_service import WeatherRiskService, weather_risk_service
 from app.services.flood_warning_service import FloodWarningService, flood_warning_service
+from app.services.elevation_service import ElevationService, elevation_service
 from app.services.warning_service import (
     OfficialWarningService,
     warning_service,
@@ -532,6 +533,135 @@ class EnvironmentalRiskService:
             },
         }
 
+    # Stage 2: Region-Specific E-D Power-Law Thresholds E = alpha * D^gamma
+    REGIONAL_ED_PARAMETERS: Dict[str, Dict[str, Any]] = {
+        "CENTRAL_HIGHLANDS": {"alpha": 16.5, "gamma": 0.42, "exceedance_pct": 5, "districts": ["kandy", "nuwara eliya", "matale"]},
+        "SABARAGAMUWA_WET_ZONE": {"alpha": 18.0, "gamma": 0.40, "exceedance_pct": 5, "districts": ["ratnapura", "kegalle", "kalutara"]},
+        "UVA_AND_SOUTHERN_HILLS": {"alpha": 15.0, "gamma": 0.44, "exceedance_pct": 5, "districts": ["badulla", "monaragala", "galle", "matara", "hambantota"]},
+        "GENERAL_SLOPE": {"alpha": 16.0, "gamma": 0.42, "exceedance_pct": 10, "districts": []},
+    }
+
+    @classmethod
+    def evaluate_ed_threshold(
+        cls,
+        cum_rainfall_mm: float,
+        duration_hours: float,
+        region_key: str = "GENERAL_SLOPE",
+    ) -> Dict[str, Any]:
+        """
+        Stage 2 (CTRL-T / E-D Curve): Evaluates cumulated event rainfall E (mm)
+        against duration D (hours) using power-law E_thresh = alpha * (D ** gamma).
+        Detects prolonged-rain slope saturation even before a single-day 75mm spike.
+        """
+        params = cls.REGIONAL_ED_PARAMETERS.get(region_key, cls.REGIONAL_ED_PARAMETERS["GENERAL_SLOPE"])
+        d_hrs = max(1.0, float(duration_hours))
+        e_mm = max(0.0, float(cum_rainfall_mm))
+        alpha = float(params["alpha"])
+        gamma = float(params["gamma"])
+        e_thresh = round(alpha * (d_hrs ** gamma), 2)
+        ratio = round(e_mm / e_thresh, 3) if e_thresh > 0 else 0.0
+        exceeded = e_mm >= e_thresh
+        return {
+            "region": region_key,
+            "formula": "E = alpha * D^gamma",
+            "alpha": alpha,
+            "gamma": gamma,
+            "exceedance_probability_pct": params["exceedance_pct"],
+            "duration_hours": round(d_hrs, 1),
+            "cumulated_rainfall_mm": round(e_mm, 2),
+            "ed_threshold_mm": e_thresh,
+            "exceedance_ratio": ratio,
+            "ed_threshold_exceeded": exceeded,
+        }
+
+    def evaluate_three_stage_landslide_pipeline(
+        self,
+        segment_coordinates: List[Tuple[float, float]],
+        rain_1h_mm: float = 0.0,
+        rain_24h_mm: float = 0.0,
+        cum_event_rain_mm: Optional[float] = None,
+        event_duration_hours: float = 72.0,
+        forecast_24h_mm: Optional[float] = None,
+        region_key: str = "GENERAL_SLOPE",
+    ) -> Dict[str, Any]:
+        """
+        Three-stage landslide pipeline coupled with NBRO spatial shapes (LHZM & polygons):
+          Stage 1: Real-Time Operational Trigger (NBRO 75/100/150mm 24h & 75mm 1h)
+          Stage 2: Region-Specific Probabilistic E-D Curve (E = alpha * D^gamma)
+          Stage 3: 24-Hour Predictive Lead Time (forecast rainfall + honest WRF/DEM status)
+        """
+        geo = self.landslide_service.evaluate_segment_hazard_evidence(segment_coordinates)
+        mid_pt = segment_coordinates[len(segment_coordinates) // 2] if segment_coordinates else (0.0, 0.0)
+        terrain = self.elevation_service.assess_point_terrain(mid_pt[0], mid_pt[1]) if segment_coordinates else None
+        is_dem_steep = bool(terrain and terrain.available and terrain.is_mountain_terrain)
+        has_slope_exposure = bool(geo["lhzm_covered"] or geo["polygon_count"] > 0 or geo["incident_count"] > 0 or is_dem_steep)
+
+        # Stage 1: Operational NBRO Rule Engine
+        s1_level = "NONE"
+        if has_slope_exposure:
+            if rain_24h_mm >= 150.0 or rain_1h_mm >= 75.0:
+                s1_level = "LEVEL_3_EVACUATION"
+            elif rain_24h_mm >= 100.0:
+                s1_level = "LEVEL_2_ALERT"
+            elif rain_24h_mm >= 75.0:
+                s1_level = "LEVEL_1_WATCH"
+
+        # Stage 2: CTRL-T / E-D Power-Law Curve
+        e_val = cum_event_rain_mm if cum_event_rain_mm is not None else rain_24h_mm
+        s2 = self.evaluate_ed_threshold(e_val, event_duration_hours, region_key=region_key)
+        s2_triggered = bool(has_slope_exposure and s2["ed_threshold_exceeded"])
+
+        # Stage 3: 24-Hour Predictive Lead Time
+        f24 = forecast_24h_mm
+        if f24 is None and hasattr(self.weather_service, "assess_route_weather"):
+            try:
+                w_res = self.weather_service.assess_route_weather(segment_coordinates)
+                f24 = float(w_res.get("max_precipitation_forecast_mm", 0.0) or 0.0) if w_res.get("available") else None
+            except Exception:
+                f24 = None
+        s3_forecast_level = "UNKNOWN"
+        if f24 is not None:
+            if not has_slope_exposure:
+                s3_forecast_level = "NO_SLOPE_EXPOSURE"
+            elif f24 >= 150.0:
+                s3_forecast_level = "LEVEL_3_EVACUATION_FORECAST"
+            elif f24 >= 100.0:
+                s3_forecast_level = "LEVEL_2_ALERT_FORECAST"
+            elif f24 >= 75.0:
+                s3_forecast_level = "LEVEL_1_WATCH_FORECAST"
+            else:
+                s3_forecast_level = "BELOW_THRESHOLD"
+
+        return {
+            "spatial_shape_exposure": {
+                "has_slope_exposure": has_slope_exposure,
+                "h_susceptibility": geo["h_susceptibility"],
+                "e_historical_evidence": geo["e_historical_evidence"],
+                "polygon_count": geo["polygon_count"],
+                "closest_polygon_m": geo["closest_polygon_m"],
+                "lhzm_covered": geo["lhzm_covered"],
+                "dem_elevation_m": round(terrain.elevation_m, 1) if (terrain and terrain.elevation_m is not None) else None,
+                "dem_slope_degrees": round(terrain.slope_degrees, 2) if (terrain and terrain.slope_degrees is not None) else None,
+                "dem_terrain_class": terrain.terrain_class if terrain else "UNKNOWN",
+                "dem_source": terrain.dem_source if terrain else "UNAVAILABLE",
+            },
+            "stage_1_operational_nbro": {
+                "level": s1_level,
+                "rain_1h_mm": round(float(rain_1h_mm), 2),
+                "rain_24h_mm": round(float(rain_24h_mm), 2),
+                "gpm_imerg_satellite_feed": "NOT_INTEGRATED",
+            },
+            "stage_2_probabilistic_ed_curve": {
+                **s2,
+                "triggered": s2_triggered,
+            },
+            "stage_3_predictive_24h": {
+                "forecast_24h_mm": round(float(f24), 2) if f24 is not None else None,
+                "predicted_level": s3_forecast_level,
+                "orographic_cnn_500m_dem_downscaling": "NOT_INTEGRATED",
+            },
+        }
+
     def run_rainfall_sensitivity_analysis(
         self,
         segment_coordinates: List[Tuple[float, float]],
@@ -599,12 +729,14 @@ class EnvironmentalRiskService:
         dmc_adapter: Optional[DMCWarningAdapterInterface] = None,
         warning_svc: Optional[OfficialWarningService] = None,
         flood_svc: Optional[FloodWarningService] = None,
+        elevation_svc: Optional[ElevationService] = None,
     ) -> None:
         self.landslide_service = landslide_svc or landslide_service
         self.weather_service = weather_svc or weather_risk_service
         self.dmc_adapter = dmc_adapter or DMCFutureAdapter()
         self.warning_service = warning_svc or warning_service
         self.flood_service = flood_svc or flood_warning_service
+        self.elevation_service = elevation_svc or elevation_service
         self._segment_risk_cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
 
     @staticmethod
@@ -815,6 +947,14 @@ class EnvironmentalRiskService:
             except Exception:
                 flood_available = False
 
+        # 2c. DEM Elevation & Slope (Copernicus/SRTM 90m)
+        terrain_info = self.elevation_service.assess_point_terrain(mid_pt[0], mid_pt[1]) if hasattr(self.elevation_service, "assess_point_terrain") else None
+        dem_available = bool(terrain_info and terrain_info.available)
+        dem_elev_m = terrain_info.elevation_m if dem_available else None
+        dem_slope_deg = terrain_info.slope_degrees if dem_available else None
+        dem_terrain_cls = terrain_info.terrain_class if terrain_info else "UNKNOWN"
+        dem_is_mountain = bool(terrain_info and terrain_info.is_mountain_terrain)
+
         # 3. Q_i: Data quality & coverage (never equate missing data with zero risk)
         has_geo_data = lhzm_covered or (ev.get("inspection_count", 0) > 0) or (ev.get("incident_count", 0) > 0) or (ev.get("polygon_count", 0) > 0)
         if has_geo_data and weather_available:
@@ -852,12 +992,15 @@ class EnvironmentalRiskService:
             raw_r = 0.68 * dyn_geo + 0.32 * w_ctx + uncertainty_penalty
             if flood_available and flood_level in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING"):
                 raw_r = min(100.0, max(raw_r, 0.72 * raw_r + 0.35 * f_i))
+            if dem_is_mountain and dem_slope_deg is not None and dem_slope_deg >= 25.0 and w_rain >= 30.0:
+                raw_r = min(100.0, raw_r + min(15.0, (dem_slope_deg - 20.0) * 0.6))
         else:
             regime = "HYDRO_METEOROLOGICAL_PLAIN"
             # Full 0-100 scale for coastal/lowland/dry-zone flood, wind & visibility hazards
             if weather_available:
                 storm_boost = 10.0 if (w_rain >= 50.0 and w_ctx >= 25.0) else 0.0
-                hydro_weather = min(100.0, 0.65 * w_rain + 0.35 * w_ctx + storm_boost + uncertainty_penalty)
+                dem_slope_boost = min(15.0, (dem_slope_deg - 15.0) * 0.6) if (dem_is_mountain and dem_slope_deg and dem_slope_deg >= 20.0 and w_rain >= 30.0) else 0.0
+                hydro_weather = min(100.0, 0.65 * w_rain + 0.35 * w_ctx + storm_boost + dem_slope_boost + uncertainty_penalty)
                 if flood_available and flood_level in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING"):
                     raw_r = min(100.0, max(hydro_weather, 0.45 * hydro_weather + 0.55 * f_i))
                 elif flood_available:
@@ -905,6 +1048,11 @@ class EnvironmentalRiskService:
             "safety_score": safety_sc,
             "lhzm_covered": lhzm_covered,
             "weather_available": weather_available,
+            "dem_elevation_m": round(dem_elev_m, 1) if dem_elev_m is not None else None,
+            "dem_slope_degrees": round(dem_slope_deg, 2) if dem_slope_deg is not None else None,
+            "dem_terrain_class": dem_terrain_cls,
+            "is_mountain_terrain": dem_is_mountain,
+            "dem_source": terrain_info.dem_source if terrain_info else "UNAVAILABLE",
             "distance_km": round(float(distance_km or 0.0), 3),
             "evidence": ev,
         }
@@ -926,6 +1074,8 @@ class EnvironmentalRiskService:
             return {
                 "route_risk_score": None,
                 "safety_score": None,
+                "peak_aware_risk_score": None,
+                "peak_aware_safety_score": None,
                 "max_segment_risk": None,
                 "highest_risk_segment": None,
                 "elevated_hazard_length_km": 0.0,
@@ -956,6 +1106,8 @@ class EnvironmentalRiskService:
             return {
                 "route_risk_score": None,
                 "safety_score": None,
+                "peak_aware_risk_score": None,
+                "peak_aware_safety_score": None,
                 "max_segment_risk": None,
                 "highest_risk_segment": None,
                 "elevated_hazard_length_km": 0.0,
@@ -1003,10 +1155,14 @@ class EnvironmentalRiskService:
             conf = "INSUFFICIENT_DATA"
 
         safety_sc = round(100.0 - route_risk, 2) if cov_pct >= 50.0 else None
+        peak_aware_risk = round(0.70 * route_risk + 0.30 * max_risk, 2)
+        peak_aware_safety = round(100.0 - peak_aware_risk, 2) if cov_pct >= 50.0 else None
 
         return {
             "route_risk_score": route_risk,
             "safety_score": safety_sc,
+            "peak_aware_risk_score": peak_aware_risk,
+            "peak_aware_safety_score": peak_aware_safety,
             "max_segment_risk": round(max_risk, 2),
             "highest_risk_segment": highest_seg,
             "elevated_hazard_length_km": round(elevated_len, 2),
