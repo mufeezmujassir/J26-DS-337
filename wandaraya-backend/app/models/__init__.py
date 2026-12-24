@@ -41,10 +41,10 @@ from app.models.climate import (
 from app.models.tourism_sync import AttractionSourceReference, AttractionFieldProvenance, TourismImportBatch, TourismSyncReview, TourismDuplicateCluster
 
 from app.models.roads import Road
-from app.models.transport import BusFare, TrainStation, TrainFare
+from app.models.transport import BusFare, TrainStation, TrainFare, TrainTimetable, MetroBusSchedule
 from app.models.scenic import ScenicPlace
 from app.models.nbro import NBROIncident, NBROInspection, NBROPolygon
-from app.models.fuel import FuelPrice, VehicleFuelEfficiency
+from app.models.fuel import FuelPrice, VehicleFuelEfficiency, VehicleRentalRate
 
 
 # Removed weather models, user_preference, and group_preference per user instruction.
@@ -100,6 +100,8 @@ __all__ = [
     "BusFare",
     "TrainStation",
     "TrainFare",
+    "TrainTimetable",
+    "MetroBusSchedule",
     "ScenicPlace",
     "NBROIncident",
     "NBROInspection",
@@ -107,4 +109,5 @@ __all__ = [
 
     "FuelPrice",
     "VehicleFuelEfficiency",
+    "VehicleRentalRate",
 ]

@@ -114,3 +114,71 @@ class VehicleFuelEfficiency(Base):
             "verification_status": self.verification_status,
             "last_updated_at": self.last_updated_at.isoformat() if self.last_updated_at else None,
         }
+
+
+class VehicleRentalRate(Base):
+    """
+    Sri Lanka Vehicle & Bike Rental Rates + Fuel Consumption Benchmarks
+    Sources: Malkey (self-drive & with-driver), VIP Travels, Rent Me Moto / Market Guides.
+    """
+    __tablename__ = "vehicle_rental_rates"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String(120), index=True)
+    rental_type: Mapped[str] = mapped_column(String(60), index=True)
+    vehicle_name: Mapped[str] = mapped_column(String(180), index=True)
+    category: Mapped[str] = mapped_column(String(100), index=True)
+
+    daily_rate_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    weekly_rate_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    monthly_rate_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    tier_3_7_days_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    tier_8_14_days_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    tier_15_21_days_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    tier_22_30_days_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    km_included_per_day: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    excess_km_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    deposit_lkr: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    includes_driver: Mapped[bool] = mapped_column(Boolean, default=False)
+    vat_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    fuel_type: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    est_km_per_litre: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    source_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    source_retrieved_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc)
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "provider": self.provider,
+            "rental_type": self.rental_type,
+            "vehicle_name": self.vehicle_name,
+            "category": self.category,
+            "daily_rate_lkr": float(self.daily_rate_lkr) if self.daily_rate_lkr is not None else None,
+            "weekly_rate_lkr": float(self.weekly_rate_lkr) if self.weekly_rate_lkr is not None else None,
+            "monthly_rate_lkr": float(self.monthly_rate_lkr) if self.monthly_rate_lkr is not None else None,
+            "tier_3_7_days_lkr": float(self.tier_3_7_days_lkr) if self.tier_3_7_days_lkr is not None else None,
+            "tier_8_14_days_lkr": float(self.tier_8_14_days_lkr) if self.tier_8_14_days_lkr is not None else None,
+            "tier_15_21_days_lkr": float(self.tier_15_21_days_lkr) if self.tier_15_21_days_lkr is not None else None,
+            "tier_22_30_days_lkr": float(self.tier_22_30_days_lkr) if self.tier_22_30_days_lkr is not None else None,
+            "km_included_per_day": float(self.km_included_per_day) if self.km_included_per_day is not None else None,
+            "excess_km_lkr": float(self.excess_km_lkr) if self.excess_km_lkr is not None else None,
+            "deposit_lkr": float(self.deposit_lkr) if self.deposit_lkr is not None else None,
+            "includes_driver": self.includes_driver,
+            "vat_pct": float(self.vat_pct),
+            "fuel_type": self.fuel_type,
+            "est_km_per_litre": float(self.est_km_per_litre) if self.est_km_per_litre is not None else None,
+            "source_url": self.source_url,
+            "source_retrieved_date": self.source_retrieved_date.isoformat() if self.source_retrieved_date else None,
+            "notes": self.notes,
+            "is_active": self.is_active,
+        }

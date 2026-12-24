@@ -372,7 +372,50 @@ class FuelService:
     def __init__(self):
         self._price_cache: Dict[str, Dict[str, Any]] = {}
         self._vehicles_cache: List[Dict[str, Any]] = []
+        self._rental_rates_cache: List[Dict[str, Any]] = []
+        self._data_source: str = "IN_MEMORY_FALLBACK"
         self._init_in_memory_catalog()
+        self.refresh_from_db()
+
+    def refresh_from_db(self) -> bool:
+        """
+        Loads active fuel_prices, vehicle_fuel_efficiency, and vehicle_rental_rates
+        from PostgreSQL first. Falls back gracefully to in-memory catalog if DB is unreachable.
+        """
+        try:
+            from sqlalchemy import create_engine, text
+            from app.config import settings
+            eng = create_engine(settings.DATABASE_URL, connect_args={"connect_timeout": 1})
+            with eng.connect() as conn:
+                f_rows = conn.execute(
+                    text(
+                        "SELECT fuel_type, price_per_litre_lkr, effective_date, source_url, "
+                        "source_notice, last_verified_at, is_active "
+                        "FROM fuel_prices WHERE is_active = true ORDER BY effective_date DESC"
+                    )
+                ).mappings().all()
+                if f_rows:
+                    for r in f_rows:
+                        self._price_cache[r["fuel_type"]] = dict(r)
+                    self._data_source = "POSTGRES_DATABASE"
+
+                r_rows = conn.execute(
+                    text(
+                        "SELECT id, provider, rental_type, vehicle_name, category, "
+                        "daily_rate_lkr, weekly_rate_lkr, monthly_rate_lkr, "
+                        "tier_3_7_days_lkr, tier_8_14_days_lkr, tier_15_21_days_lkr, tier_22_30_days_lkr, "
+                        "km_included_per_day, excess_km_lkr, deposit_lkr, includes_driver, "
+                        "vat_pct, fuel_type, est_km_per_litre, source_url, source_retrieved_date, notes "
+                        "FROM vehicle_rental_rates WHERE is_active = true ORDER BY id ASC"
+                    )
+                ).mappings().all()
+                if r_rows:
+                    self._rental_rates_cache = [dict(r) for r in r_rows]
+                    self._data_source = "POSTGRES_DATABASE"
+            return True
+        except Exception as e:
+            logger.debug(f"FuelService DB load skipped (using fallback): {e}")
+            return False
 
     def _init_in_memory_catalog(self):
         """Populate initial verified in-memory store from Ceylon Petroleum Corporation benchmarks."""
@@ -689,6 +732,365 @@ class FuelService:
             "is_laboratory_test_cycle": is_lab,
             "disclaimer": disclaimer,
             "warnings": warnings,
+        }
+
+    def get_all_rental_rates(
+        self,
+        rental_type: Optional[str] = None,
+        category: Optional[str] = None,
+        provider: Optional[str] = None,
+        max_daily_lkr: Optional[float] = None,
+    ) -> List[Dict[str, Any]]:
+        """Returns DB-loaded Sri Lankan vehicle/bike rental rates with optional filters."""
+        if not self._rental_rates_cache:
+            self.refresh_from_db()
+        results: List[Dict[str, Any]] = []
+        for r in self._rental_rates_cache:
+            if rental_type and str(r.get("rental_type", "")).lower() != rental_type.strip().lower():
+                continue
+            if category and category.strip().lower() not in str(r.get("category", "")).lower():
+                continue
+            if provider and provider.strip().lower() not in str(r.get("provider", "")).lower():
+                continue
+            d_rate = r.get("daily_rate_lkr")
+            if max_daily_lkr is not None and d_rate is not None and float(d_rate) > float(max_daily_lkr):
+                continue
+            item = dict(r)
+            if item.get("source_retrieved_date") is not None:
+                item["source_retrieved_date"] = str(item["source_retrieved_date"])
+            results.append(item)
+        return results
+
+    def estimate_rental_and_fuel_budget(
+        self,
+        vehicle_name: str,
+        distance_km: float,
+        days: int = 1,
+        rental_type: Optional[str] = None,
+        passengers: int = 1,
+        include_vat: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Calculates complete rental + fuel trip budget using DB-loaded rates:
+        - Daily / tiered / weekly / monthly rental charge
+        - Excess km charge beyond included daily allowance
+        - Optional VAT / SSCL tax
+        - Estimated fuel cost using DB CEYPETCO prices (or zero for Electric)
+        - Refundable deposit & per-person cost split
+        """
+        if not self._rental_rates_cache:
+            self.refresh_from_db()
+        d_days = max(1, int(days))
+        pax = max(1, int(passengers))
+        dist = max(0.0, float(distance_km))
+
+        q_name = vehicle_name.strip().lower()
+        candidates = [
+            r for r in self._rental_rates_cache
+            if q_name in str(r.get("vehicle_name", "")).lower()
+            and (not rental_type or str(r.get("rental_type", "")).lower() == rental_type.strip().lower())
+        ]
+        if not candidates:
+            return {
+                "status": "NOT_FOUND",
+                "message": f"Vehicle '{vehicle_name}' not found in rental catalog.",
+                "data_source": self._data_source,
+            }
+
+        rec = candidates[0]
+        r_type = str(rec.get("rental_type", ""))
+
+        # Determine base daily/package rate
+        if r_type == "VIP_PACKAGE":
+            if d_days >= 22 and rec.get("tier_22_30_days_lkr"):
+                daily = float(rec["tier_22_30_days_lkr"])
+            elif d_days >= 15 and rec.get("tier_15_21_days_lkr"):
+                daily = float(rec["tier_15_21_days_lkr"])
+            elif d_days >= 8 and rec.get("tier_8_14_days_lkr"):
+                daily = float(rec["tier_8_14_days_lkr"])
+            else:
+                daily = float(rec.get("tier_3_7_days_lkr") or rec.get("daily_rate_lkr") or 0.0)
+            base_rental = daily * d_days
+        elif r_type == "SELF_DRIVE" and d_days >= 30 and rec.get("monthly_rate_lkr"):
+            base_rental = float(rec["monthly_rate_lkr"]) * (d_days / 30.0)
+        elif r_type == "SELF_DRIVE" and d_days >= 7 and rec.get("weekly_rate_lkr"):
+            base_rental = float(rec["weekly_rate_lkr"]) * (d_days / 7.0)
+        else:
+            base_rental = float(rec.get("daily_rate_lkr") or 0.0) * d_days
+
+        km_incl = float(rec.get("km_included_per_day") or 0.0) * d_days
+        excess_rate = float(rec.get("excess_km_lkr") or 0.0)
+        excess_km = max(0.0, dist - km_incl) if km_incl > 0 else 0.0
+        excess_cost = excess_km * excess_rate
+
+        vat_pct = float(rec.get("vat_pct") or 0.0) if include_vat else 0.0
+        tax_lkr = (base_rental + excess_cost) * (vat_pct / 100.0)
+        rental_total_lkr = base_rental + excess_cost + tax_lkr
+
+        # Fuel cost
+        fuel_type = rec.get("fuel_type") or "Petrol 92 Octane"
+        est_kml = rec.get("est_km_per_litre")
+        fuel_cost_lkr = 0.0
+        fuel_price_lkr = None
+        if str(fuel_type).lower() != "electric" and est_kml and float(est_kml) > 0 and dist > 0:
+            p_info = self.get_fuel_price(fuel_type)
+            if p_info:
+                fuel_price_lkr = float(p_info["price_per_litre_lkr"])
+                fuel_cost_lkr = (dist / float(est_kml)) * fuel_price_lkr
+
+        total_trip_cost_lkr = rental_total_lkr + fuel_cost_lkr
+        return {
+            "status": "ESTIMATED",
+            "data_source": self._data_source,
+            "provider": rec.get("provider"),
+            "rental_type": r_type,
+            "vehicle_name": rec.get("vehicle_name"),
+            "category": rec.get("category"),
+            "days": d_days,
+            "distance_km": round(dist, 2),
+            "passengers": pax,
+            "base_rental_lkr": round(base_rental, 2),
+            "km_included_total": round(km_incl, 1),
+            "excess_km": round(excess_km, 1),
+            "excess_km_cost_lkr": round(excess_cost, 2),
+            "vat_pct": vat_pct,
+            "tax_lkr": round(tax_lkr, 2),
+            "rental_total_lkr": round(rental_total_lkr, 2),
+            "fuel_type": fuel_type,
+            "fuel_price_per_litre_lkr": fuel_price_lkr,
+            "est_km_per_litre": est_kml,
+            "fuel_cost_lkr": round(fuel_cost_lkr, 2),
+            "total_trip_budget_lkr": round(total_trip_cost_lkr, 2),
+            "per_person_budget_lkr": round(total_trip_cost_lkr / pax, 2),
+            "refundable_deposit_lkr": float(rec.get("deposit_lkr") or 0.0),
+            "includes_driver": bool(rec.get("includes_driver", False)),
+            "notes": rec.get("notes"),
+        }
+
+    def recommend_budget_vehicles(
+        self,
+        budget_lkr: float,
+        distance_km: float,
+        days: int = 1,
+        passengers: int = 1,
+        limit: int = 10,
+    ) -> List[Dict[str, Any]]:
+        """Returns DB-backed rental + fuel vehicle options that fit within budget_lkr."""
+        if not self._rental_rates_cache:
+            self.refresh_from_db()
+        options: List[Dict[str, Any]] = []
+        for rec in self._rental_rates_cache:
+            est = self.estimate_rental_and_fuel_budget(
+                vehicle_name=str(rec["vehicle_name"]),
+                distance_km=distance_km,
+                days=days,
+                rental_type=rec.get("rental_type"),
+                passengers=passengers,
+                include_vat=True,
+            )
+            if est.get("status") == "ESTIMATED" and est["total_trip_budget_lkr"] <= float(budget_lkr):
+                options.append(est)
+        options.sort(key=lambda x: x["total_trip_budget_lkr"])
+        return options[:limit]
+
+    def _get_transit_per_km_rate(self, mode: str) -> Tuple[float, float, str]:
+        """
+        Queries DB bus_fares / train_fares average LKR/km when PostgreSQL is reachable,
+        falling back to official NTC / SLR baseline stage rates when offline.
+        Returns (lkr_per_km, min_fare_lkr, source_label).
+        """
+        m = mode.strip().lower()
+        try:
+            from sqlalchemy import create_engine, text
+            from app.config import settings
+            eng = create_engine(settings.DATABASE_URL, connect_args={"connect_timeout": 1})
+            with eng.connect() as conn:
+                if m == "bus":
+                    row = conn.execute(
+                        text(
+                            "SELECT AVG(fare_lkr / NULLIF(distance_km, 0)) AS r "
+                            "FROM bus_fares WHERE distance_km > 1 AND fare_lkr > 0"
+                        )
+                    ).scalar()
+                    if row and float(row) > 0:
+                        return round(float(row), 2), 30.0, "POSTGRES_BUS_FARES"
+                elif m == "train":
+                    row = conn.execute(
+                        text(
+                            "SELECT AVG(second_class_rs / NULLIF(distance_km, 0)) AS r "
+                            "FROM train_fares WHERE distance_km > 1 AND second_class_rs > 0"
+                        )
+                    ).scalar()
+                    if row and float(row) > 0:
+                        return round(float(row), 2), 40.0, "POSTGRES_TRAIN_FARES"
+        except Exception:
+            pass
+        if m == "bus":
+            return 4.20, 30.0, "NTC_STAGE_BASELINE"
+        return 3.00, 40.0, "SLR_2ND_CLASS_BASELINE"
+
+    def estimate_mode_budget(
+        self,
+        mode: str,
+        distance_km: float,
+        days: int = 1,
+        passengers: int = 1,
+        own_vehicle: bool = False,
+        include_driver: bool = False,
+        include_vat: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Simple 6-mode budget estimator: walk | bus | train | bike | car | van.
+        Uses DB-loaded vehicle_rental_rates, fuel_prices, bus_fares, and train_fares
+        without requiring the user to pick specific vehicle models/brands.
+        """
+        if not self._rental_rates_cache:
+            self.refresh_from_db()
+
+        m = mode.strip().lower()
+        d_days = max(1, int(days))
+        pax = max(1, int(passengers))
+        dist = max(0.0, float(distance_km))
+
+        if m == "walk":
+            return {
+                "mode": "walk",
+                "total_budget_lkr": 0.0,
+                "per_person_lkr": 0.0,
+                "rental_cost_lkr": 0.0,
+                "fuel_cost_lkr": 0.0,
+                "fare_cost_lkr": 0.0,
+                "tax_lkr": 0.0,
+                "deposit_lkr": 0.0,
+                "data_source": "ZERO_COST_MODE",
+            }
+
+        if m in ("bus", "train"):
+            rate_km, min_fare, src = self._get_transit_per_km_rate(m)
+            per_pax = max(min_fare, dist * rate_km)
+            total = per_pax * pax
+            return {
+                "mode": m,
+                "total_budget_lkr": round(total, 2),
+                "per_person_lkr": round(per_pax, 2),
+                "rental_cost_lkr": 0.0,
+                "fuel_cost_lkr": 0.0,
+                "fare_cost_lkr": round(total, 2),
+                "tax_lkr": 0.0,
+                "deposit_lkr": 0.0,
+                "rate_per_km_lkr": rate_km,
+                "data_source": src,
+            }
+
+        # Vehicle modes: bike | car | van -> aggregate DB rows by category
+        if m == "bike":
+            pool = [r for r in self._rental_rates_cache if r.get("rental_type") == "BIKE_RENTAL" and r.get("est_km_per_litre")]
+            default_daily, default_kml, default_fuel, default_vat, default_dep = 3250.0, 45.0, "Petrol 92 Octane", 0.0, 0.0
+            default_incl_km, default_ex_km = 0.0, 0.0
+        elif m == "car":
+            target_rt = "WITH_DRIVER" if include_driver else "SELF_DRIVE"
+            pool = [
+                r for r in self._rental_rates_cache
+                if r.get("rental_type") == target_rt and r.get("category") in ("General Cars", "Premium Cars")
+            ]
+            default_daily, default_kml, default_fuel = (17000.0 if include_driver else 6500.0), 16.0, "Petrol 92 Octane"
+            default_vat = 18.0 if include_driver else 21.3
+            default_dep = 0.0 if include_driver else 25000.0
+            default_incl_km, default_ex_km = (100.0 if include_driver else 80.0), (170.0 if include_driver else 80.0)
+        elif m == "van":
+            target_rt = "WITH_DRIVER" if include_driver else "SELF_DRIVE"
+            pool = [
+                r for r in self._rental_rates_cache
+                if r.get("rental_type") == target_rt and r.get("category") == "Buses, Vans and MPV"
+            ]
+            default_daily, default_kml, default_fuel = (20000.0 if include_driver else 11000.0), 9.5, "Auto Diesel"
+            default_vat = 18.0 if include_driver else 21.3
+            default_dep = 0.0 if include_driver else 30000.0
+            default_incl_km, default_ex_km = 80.0, (200.0 if include_driver else 95.0)
+        else:
+            return {"mode": m, "status": "UNSUPPORTED_MODE", "supported_modes": ["walk", "bus", "train", "bike", "car", "van"]}
+
+        if pool:
+            dailies = sorted(float(r["daily_rate_lkr"]) for r in pool if r.get("daily_rate_lkr") is not None)
+            kmls = sorted(float(r["est_km_per_litre"]) for r in pool if r.get("est_km_per_litre") is not None)
+            deps = sorted(float(r["deposit_lkr"]) for r in pool if r.get("deposit_lkr") is not None)
+            incls = sorted(float(r["km_included_per_day"]) for r in pool if r.get("km_included_per_day") is not None)
+            exs = sorted(float(r["excess_km_lkr"]) for r in pool if r.get("excess_km_lkr") is not None)
+            daily_rate = dailies[len(dailies) // 2] if dailies else default_daily
+            kml = kmls[len(kmls) // 2] if kmls else default_kml
+            dep = deps[len(deps) // 2] if deps else default_dep
+            incl_km_day = incls[len(incls) // 2] if incls else default_incl_km
+            ex_km_rate = exs[len(exs) // 2] if exs else default_ex_km
+            vat_pct = float(pool[0].get("vat_pct") or default_vat)
+            fuel_type = next((r["fuel_type"] for r in pool if r.get("fuel_type")), default_fuel)
+        else:
+            daily_rate, kml, dep, incl_km_day, ex_km_rate, vat_pct, fuel_type = (
+                default_daily, default_kml, default_dep, default_incl_km, default_ex_km, default_vat, default_fuel
+            )
+
+        if own_vehicle:
+            base_rental = 0.0
+            excess_cost = 0.0
+            tax_lkr = 0.0
+            dep = 0.0
+        else:
+            base_rental = daily_rate * d_days
+            km_incl = incl_km_day * d_days
+            excess_km = max(0.0, dist - km_incl) if km_incl > 0 else 0.0
+            excess_cost = excess_km * ex_km_rate
+            tax_lkr = (base_rental + excess_cost) * ((vat_pct if include_vat else 0.0) / 100.0)
+
+        p_info = self.get_fuel_price(fuel_type)
+        fuel_price = float(p_info["price_per_litre_lkr"]) if p_info else 394.0
+        fuel_cost = (dist / kml) * fuel_price if (dist > 0 and kml > 0) else 0.0
+        total_budget = base_rental + excess_cost + tax_lkr + fuel_cost
+
+        return {
+            "mode": m,
+            "total_budget_lkr": round(total_budget, 2),
+            "per_person_lkr": round(total_budget / pax, 2),
+            "rental_cost_lkr": round(base_rental + excess_cost, 2),
+            "fuel_cost_lkr": round(fuel_cost, 2),
+            "fare_cost_lkr": 0.0,
+            "tax_lkr": round(tax_lkr, 2),
+            "deposit_lkr": round(dep, 2),
+            "fuel_type": fuel_type,
+            "fuel_price_per_litre_lkr": fuel_price,
+            "median_km_per_litre": round(kml, 2),
+            "own_vehicle": own_vehicle,
+            "includes_driver": include_driver if not own_vehicle else False,
+            "data_source": self._data_source,
+        }
+
+    def estimate_all_modes_budget(
+        self,
+        distance_km: float,
+        days: int = 1,
+        passengers: int = 1,
+        own_vehicle: bool = False,
+        include_driver: bool = False,
+        include_vat: bool = True,
+    ) -> Dict[str, Any]:
+        """Calculates side-by-side trip budget for all 6 modes: walk, bus, train, bike, car, van."""
+        modes = ["walk", "bus", "train", "bike", "car", "van"]
+        breakdown = [
+            self.estimate_mode_budget(
+                mode=m,
+                distance_km=distance_km,
+                days=days,
+                passengers=passengers,
+                own_vehicle=own_vehicle,
+                include_driver=include_driver,
+                include_vat=include_vat,
+            )
+            for m in modes
+        ]
+        return {
+            "distance_km": round(float(distance_km), 2),
+            "days": max(1, int(days)),
+            "passengers": max(1, int(passengers)),
+            "data_source": self._data_source,
+            "modes": breakdown,
         }
 
 
