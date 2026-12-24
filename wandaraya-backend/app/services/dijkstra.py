@@ -555,10 +555,27 @@ class DijkstraRouter:
         allowed_modes: Optional[Any] = None,
         lambda_risk: float = 3.0,
         verified_closures: Optional[Set[Tuple[str, str]]] = None,
+        departure_time: Optional[str] = None,
+        travel_date: Optional[Any] = None,
     ):
         self.graph = graph
         self.lambda_risk = float(lambda_risk)
         self.verified_closures = verified_closures or set()
+        self.departure_hour: Optional[int] = None
+        if departure_time and ":" in str(departure_time):
+            try:
+                self.departure_hour = int(str(departure_time).strip().split(":")[0]) % 24
+            except ValueError:
+                self.departure_hour = None
+        self.travel_month: Optional[int] = None
+        if travel_date is not None:
+            if hasattr(travel_date, "month"):
+                self.travel_month = int(travel_date.month)
+            elif isinstance(travel_date, str) and len(travel_date) >= 7:
+                try:
+                    self.travel_month = int(travel_date[5:7])
+                except ValueError:
+                    self.travel_month = None
         raw_obj = (objective or "shortest").lower().strip()
         if raw_obj not in self.SUPPORTED_OBJECTIVES:
             raise ValueError(
@@ -611,6 +628,29 @@ class DijkstraRouter:
             return True
         return False
 
+    def _is_edge_available(self, edge: Edge) -> bool:
+        """Checks authoritative closures, service operating hours, and seasonal availability."""
+        attrs = edge.attributes or {}
+        if attrs.get("is_closed") is True or (edge.from_node, edge.to_node) in self.verified_closures:
+            return False
+
+        op_hours = attrs.get("operating_hours")
+        if self.departure_hour is not None and op_hours and len(op_hours) == 2:
+            start_h, end_h = int(op_hours[0]), int(op_hours[1])
+            if start_h <= end_h:
+                if not (start_h <= self.departure_hour <= end_h):
+                    return False
+            else:
+                if not (self.departure_hour >= start_h or self.departure_hour <= end_h):
+                    return False
+
+        avail_months = attrs.get("available_months")
+        if self.travel_month is not None and avail_months:
+            if self.travel_month not in avail_months:
+                return False
+
+        return True
+
     def route(self, from_node: str, to_node: str) -> DijkstraPathResult:
         """
         Calculates shortest path using Dijkstra algorithm with the selected cost model.
@@ -659,6 +699,8 @@ class DijkstraRouter:
                     min_edge_dist = math.inf
                     
                     for e in edge_list:
+                        if not self._is_edge_available(e):
+                            continue
                         if self.allowed_modes is not None:
                             mode_str = e.mode.value if hasattr(e.mode, "value") else str(e.mode)
                             if not self._is_mode_allowed(mode_str):

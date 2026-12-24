@@ -56,8 +56,11 @@ class RAGROConfig:
     max_duration_min: Optional[float] = None
     max_transfers: Optional[int] = None
     max_walking_km: Optional[float] = None
+    max_acceptable_risk: Optional[float] = None
+    max_acceptable_segment_risk: Optional[float] = None
     jaccard_duplicate_threshold: float = 0.85
     random_seed: Optional[int] = 42
+    enable_adaptive_probabilities: bool = True
 
 
 @dataclass
@@ -94,6 +97,7 @@ class RAGROChromosome:
     distance_in_elevated_risk_km: float = 0.0
     model_risk_category: str = "Low model-estimated risk"
     selection_explanation: str = ""
+    safety_warning: Optional[str] = None
     fitness: float = float("inf")
     is_eligible: bool = True
     ineligibility_reasons: List[str] = field(default_factory=list)
@@ -112,6 +116,7 @@ class RAGROChromosome:
             "total_cost_lkr": round(self.total_cost_lkr, 2),
             "environmental_risk_score": round(self.environmental_risk_score, 1),
             "safety_indicator": round(self.safety_indicator, 1),
+            "safety_warning": self.safety_warning,
             "maximum_segment_risk": round(self.max_segment_risk, 1),
             "highest_risk_segment_id": self.highest_risk_segment_id,
             "highest_risk_segment_mode": self.highest_risk_segment_mode,
@@ -156,8 +161,14 @@ class RAGROOptimizer:
         Executes genetic optimization between origin_node and dest_node.
         Returns optimized route set, Pareto front, convergence metrics, and recommended lowest-risk route.
         """
+        import time as _time
+        import tracemalloc as _tracemalloc
+
         if origin_node not in self.graph.nodes or dest_node not in self.graph.nodes:
             raise ValueError(f"Origin '{origin_node}' or Destination '{dest_node}' not in graph.")
+
+        _tracemalloc.start()
+        _t0 = _time.perf_counter()
 
         # 1. Initialize population from Dijkstra baselines + localized perturbations
         self._baseline_min_distance_km: Optional[float] = None
@@ -195,9 +206,13 @@ class RAGROOptimizer:
             diversity = self._calculate_population_diversity(current_pop)
 
             # Adapt operator probabilities
-            # Low diversity -> boost mutation, lower crossover
-            p_c = max(0.40, min(0.95, self.config.base_crossover_prob * (1.0 + (diversity - 0.5) * 0.4)))
-            p_m = max(0.10, min(0.60, self.config.base_mutation_prob * (1.0 - (diversity - 0.5) * 0.6)))
+            if self.config.enable_adaptive_probabilities:
+                # Low diversity -> boost mutation, lower crossover
+                p_c = max(0.40, min(0.95, self.config.base_crossover_prob * (1.0 + (diversity - 0.5) * 0.4)))
+                p_m = max(0.10, min(0.60, self.config.base_mutation_prob * (1.0 - (diversity - 0.5) * 0.6)))
+            else:
+                p_c = self.config.base_crossover_prob
+                p_m = self.config.base_mutation_prob
 
             # Elitism: retain top N eligible individuals
             current_pop.sort(key=lambda c: (not c.is_eligible, c.fitness))
@@ -262,12 +277,17 @@ class RAGROOptimizer:
         # Deduplicate distinctive alternative routes using Jaccard edge similarity
         distinct_routes = self._select_distinct_alternatives(current_pop, top_k=6)
         pareto_front = self._compute_pareto_front(eligible_routes or current_pop)
+        runtime_ms = round((_time.perf_counter() - _t0) * 1000.0, 2)
+        _, peak_bytes = _tracemalloc.get_traced_memory()
+        _tracemalloc.stop()
 
         return {
             "status": "OPTIMAL" if eligible_routes else "SUBOPTIMAL_CONSTRAINTS",
             "algorithm": "RAGRO",
             "generations_completed": self.config.max_generations,
             "population_size": len(current_pop),
+            "runtime_ms": runtime_ms,
+            "peak_memory_kb": round(peak_bytes / 1024.0, 2),
             "recommended_lowest_risk_route": lowest_risk_route,
             "best_overall_fitness_route": best_overall,
             "distinct_alternatives": distinct_routes,
@@ -555,6 +575,24 @@ class RAGROOptimizer:
                 if msg not in chrom.ineligibility_reasons:
                     chrom.ineligibility_reasons.append(msg)
 
+        if self.config.max_acceptable_risk is not None and chrom.environmental_risk_score > self.config.max_acceptable_risk:
+            chrom.is_eligible = False
+            msg = f"Exceeds max acceptable route risk ({chrom.environmental_risk_score:.1f} > {self.config.max_acceptable_risk:.1f})"
+            if msg not in chrom.ineligibility_reasons:
+                chrom.ineligibility_reasons.append(msg)
+
+        if self.config.max_acceptable_segment_risk is not None and chrom.max_segment_risk > self.config.max_acceptable_segment_risk:
+            chrom.is_eligible = False
+            msg = f"Exceeds max acceptable segment risk ({chrom.max_segment_risk:.1f} > {self.config.max_acceptable_segment_risk:.1f})"
+            if msg not in chrom.ineligibility_reasons:
+                chrom.ineligibility_reasons.append(msg)
+
+        if chrom.environmental_risk_score >= 45.0 or chrom.max_segment_risk >= 60.0:
+            chrom.safety_warning = (
+                f"HIGH_RISK_TRADE_OFF_WARNING: Route carries elevated environmental risk "
+                f"(route={chrom.environmental_risk_score:.1f}/100, peak_segment={chrom.max_segment_risk:.1f}/100)."
+            )
+
     def _evaluate_fitness(self, chrom: RAGROChromosome) -> float:
         """
         Fitness evaluation:
@@ -608,9 +646,9 @@ class RAGROOptimizer:
         idx2 = p2_nodes.index(split_node)
 
         child = p1_nodes[:idx1] + p2_nodes[idx2:]
-        # Remove loops
+        # Remove loops and verify connectivity
         child = self._remove_loops(child)
-        return child
+        return child if self._is_valid_path(child) else list(p1_nodes)
 
     def _mutate(self, nodes: List[str]) -> List[str]:
         """
@@ -633,7 +671,9 @@ class RAGROOptimizer:
             res = router.route(u, v)
             if res and res.nodes:
                 new_path = nodes[:i] + res.nodes + nodes[j + 1:]
-                return self._remove_loops(new_path)
+                cleaned = self._remove_loops(new_path)
+                if self._is_valid_path(cleaned):
+                    return cleaned
         except Exception:
             pass
 
@@ -657,7 +697,21 @@ class RAGROOptimizer:
         if len(nodes) < 2:
             return False
         for i in range(len(nodes) - 1):
-            if not self.graph.get_edges(nodes[i], nodes[i + 1]):
+            edges = self.graph.get_edges(nodes[i], nodes[i + 1])
+            if not edges:
+                return False
+            valid_step = False
+            for e in edges:
+                if (e.attributes or {}).get("is_closed") is True:
+                    continue
+                if self.allowed_modes is None:
+                    valid_step = True
+                    break
+                m = e.mode.value if hasattr(e.mode, "value") else str(e.mode)
+                if m.lower() in self.allowed_modes or m.lower() in ("walking", "transfer"):
+                    valid_step = True
+                    break
+            if not valid_step:
                 return False
         return True
 

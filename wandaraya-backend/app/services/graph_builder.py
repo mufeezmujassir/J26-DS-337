@@ -21,7 +21,7 @@ class MultimodalGraphBuilder:
             return self._graph
 
         logger.info("Building unified multimodal graph...")
-        graph = MultimodalGraph()
+        graph = MultimodalGraph(graph_source="POSTGIS_DATABASE", data_version="postgis-v1")
 
         # Load road network core
         road_loader = RoadGraphLoader(session, graph)
