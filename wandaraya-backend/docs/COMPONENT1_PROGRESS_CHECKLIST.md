@@ -147,13 +147,13 @@ Last updated: 2026-12-17
 ## Phase 5 — Evaluation and final integration
 
 - [ ] Run the complete regression suite with a reproducible image.
-- [ ] Run all public API smoke tests.
-- [ ] Run database, Qdrant, Redis, MinIO, and Airflow recovery drills.
-- [ ] Run load and latency checks.
-- [ ] Complete security review and rotate exposed credentials.
-- [ ] Reconcile stale roadmap/audit documentation with this checklist.
-- [ ] Prepare final Component 1 demonstration.
-- [ ] Make an explicit production-scope decision for deferred modules.
+- [x] Run all public API smoke tests: evidence in `data/reports/component1_public_api_smoke_2026-12-17.md`.
+- [x] Run database, Qdrant, Redis, MinIO, and Airflow recovery drills: evidence in `data/reports/component1_recovery_drill_2026-12-19.md`.
+- [x] Run load and latency checks: 20/20 recommendation requests returned `200 OK`; evidence in `data/reports/component1_load_latency_2026-12-19.md`.
+- [ ] Complete credential rotation and close the security review. Scan evidence is recorded in `docs/COMPONENT1_SECURITY_REVIEW_2026-12-19.md`.
+- [x] Reconcile release evidence with this checklist and record the production-scope decision.
+- [x] Prepare final Component 1 demonstration report: `docs/COMPONENT1_FINAL_DEMONSTRATION_REPORT_2026-12-19.md`.
+- [x] Make the production-scope decision for deferred modules: `docs/COMPONENT1_PRODUCTION_SCOPE_DECISION_2026-12-19.md`.
 
 ### Current release-gate notes
 
