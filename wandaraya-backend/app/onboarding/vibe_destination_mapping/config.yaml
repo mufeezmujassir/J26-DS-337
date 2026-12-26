@@ -1,0 +1,343 @@
+﻿data:
+  backend: postgres
+  seed_path: data/seed_destination_profiles.json
+
+# Raw attraction export -> area profile builder (does not affect mapper scoring).
+profile_builder:
+  data_version: "2026-12-16"
+  junk_patterns:
+    - bus stand
+    - bus stop
+    - bus depot
+    - travel agency
+    - junction
+    - bank
+  assignment_tie_break_km: 1.0
+  large_district_threshold: 20
+
+  # Single source of truth for assignment radius. The copy in
+  # area_definitions.json is a review snapshot only.
+  area_radii_km:
+    ella: 25.0
+    kandy: 20.0
+    mirissa: 12.0
+    galle: 15.0
+    sigiriya: 20.0
+    arugam_bay: 20.0
+    nuwara_eliya: 25.0
+    unawatuna: 10.0
+    trincomalee: 20.0
+    anuradhapura: 20.0
+    polonnaruwa: 20.0
+    yala: 30.0
+    negombo: 15.0
+    bentota: 15.0
+    hikkaduwa: 12.0
+    weligama: 12.0
+    tangalle: 15.0
+    pasikudah: 12.0
+    sinharaja: 25.0
+    jaffna: 20.0
+
+  tag_build:
+    category_source: categories
+    category_split_pattern: '[,;/|]+'
+    activity_source: activity_details_json
+    keyword_source: tag_keywords.json
+    keyword_match_field: name + description
+    category_weight_multiplier: 1.0
+    activity_weight_multiplier: 1.0
+    keyword_tag_weight: 0.35
+    # Per-tag overrides (numbers in config). Adventure sports is keyword-led because
+    # export labels Thrills/Hiking together; keep hiking mapping as-is.
+    category_tag_weight_multipliers:
+      adventure_sports: 0.2
+    activity_tag_weight_multipliers:
+      adventure_sports: 0.2
+    attraction_combine: max
+    area_aggregation: prevalence
+    distance_weight_scale_factor: 0.6
+    min_support_count: 3
+    min_support_count_low_evidence: 2
+    min_support_count_by_tag:
+      wellness: 1
+      nightlife: 1
+      romantic: 1
+      tea_country: 1
+      food: 1
+      family_friendly: 1
+    min_support_share: 0.05
+    low_evidence_attraction_threshold: 10
+    cross_area_scaling: max
+    cross_area_p90: 0.9
+    scale_floor_raw: 0.15
+    round_decimals: 3
+
+  tag_prior:
+    enabled: true
+    # final = w*data + (1-w)*prior, w = support/(support+k); support is per-tag count in area
+    k: 5
+    data_min_weight: 0.75
+    default_when_no_seed: 0.0
+
+  evidence:
+    saturation_count: 50
+    min_score: 0.05
+    max_score: 1.0
+
+  description:
+    min_source_chars: 200
+    min_sentence_chars: 40
+    max_chars: 1200
+    max_sentences: 8
+    sentence_pattern: '(?<=[.!?])\s+'
+    url_pattern: 'https?://\S+'
+    email_pattern: '\b[\w.+-]+@[\w.-]+\.\w+\b'
+    phone_pattern: '\b\d{9,10}\b'
+
+  estimates:
+    seed_note: "seed estimate, not from export"
+    missing_note: "NULL: no seed entry; not derivable from export"
+    evidence_label: low
+    low_evidence_score: 0.1
+    hours_from_colombo_mode: estimated_from_coordinates
+    hours_from_colombo_note: "estimated from coordinates (straight-line km x road_factor / average_speed_kmh)"
+    colombo_latitude: 6.9271
+    colombo_longitude: 79.8612
+    road_factor: 1.35
+    average_speed_kmh: 35.0
+    round_hours: 2
+    # Per-region overrides (keys are area region values). Hill country slower.
+    hours_by_region:
+      hill_country:
+        road_factor: 1.5
+        average_speed_kmh: 28.0
+      south_coast:
+        road_factor: 1.3
+        average_speed_kmh: 40.0
+      west_coast:
+        road_factor: 1.3
+        average_speed_kmh: 40.0
+      east_coast:
+        road_factor: 1.35
+        average_speed_kmh: 38.0
+      cultural_triangle:
+        road_factor: 1.35
+        average_speed_kmh: 38.0
+      north:
+        road_factor: 1.35
+        average_speed_kmh: 38.0
+      wildlife_belt:
+        road_factor: 1.4
+        average_speed_kmh: 32.0
+
+  comparison:
+    baseline_tolerance: 0.0001
+    shortlist_k_values: [3, 5]
+    # Read-only assignment diagnostics: near-miss radius = area radius * this factor
+    near_miss_radius_factor: 1.25
+
+  loader:
+    # Safety allowlist for --apply. Loader stops if current_database() is not listed.
+    allowed_databases:
+      - wandaraya_dev
+
+# Semantic layer (disabled by default; no scoring change until explicitly enabled).
+semantic:
+  enabled: false
+  provider: sentence_transformer
+  model_name: intfloat/multilingual-e5-small
+  query_prefix: "query: "
+  passage_prefix: "passage: "
+  phrase_aggregation: mean
+  normalisation: minmax
+  descriptions_path: data/seed_area_descriptions.json
+  embeddings_path: data/area_embeddings.npz
+  embedding_meta_path: data/embedding_meta.json
+  embedding_cache_dir: data/embedding_cache
+
+tags:
+  - beach
+  - surf
+  - hiking
+  - wildlife
+  - culture_heritage
+  - spiritual
+  - wellness
+  - nightlife
+  - food
+  - scenic
+  - romantic
+  - family_friendly
+  - adventure_sports
+  - tea_country
+
+trip_type_base:
+  honeymoon:
+    romantic: 0.9
+    scenic: 0.7
+    beach: 0.6
+    wellness: 0.5
+    food: 0.4
+  friends:
+    adventure_sports: 0.5
+    nightlife: 0.5
+    beach: 0.5
+    hiking: 0.5
+    food: 0.4
+    scenic: 0.4
+  family:
+    family_friendly: 0.9
+    beach: 0.6
+    wildlife: 0.6
+    culture_heritage: 0.5
+    scenic: 0.4
+  solo:
+    hiking: 0.5
+    culture_heritage: 0.5
+    scenic: 0.5
+    surf: 0.4
+    food: 0.4
+    spiritual: 0.3
+  cultural:
+    culture_heritage: 0.9
+    spiritual: 0.7
+    scenic: 0.3
+    food: 0.3
+  pilgrimage:
+    spiritual: 0.9
+    culture_heritage: 0.7
+
+vibe_shift:
+  relaxed:
+    beach: 0.2
+    wellness: 0.3
+    scenic: 0.2
+    nightlife: -0.2
+    adventure_sports: -0.3
+    hiking: -0.1
+  active:
+    hiking: 0.3
+    adventure_sports: 0.2
+    surf: 0.2
+    wildlife: 0.1
+  adventurous:
+    adventure_sports: 0.4
+    hiking: 0.3
+    surf: 0.3
+    wildlife: 0.2
+    wellness: -0.2
+  cultural:
+    culture_heritage: 0.3
+    spiritual: 0.2
+    scenic: 0.1
+    nightlife: -0.1
+
+scoring_weights:
+  tag_match: 0.55
+  budget_fit: 0.15
+  season_fit: 0.15
+  stay_fit: 0.05
+  practical_fit: 0.10
+  semantic_match: 0.0
+
+# Budget fit: target price levels per tier. Fit is asymmetric:
+# - over target (destination more expensive than tier target): full penalty
+# - under target (destination cheaper than tier target): reduced penalty
+budget_fit:
+  tier_targets:
+    budget: 1.0
+    mid: 2.0
+    luxury: 3.5
+  under_tier_penalty_factor: 0.3
+
+# Practical fit: travel-time component uses hours_from_colombo only for
+# Colombo-like departures, or when assume_colombo_arrival is true.
+practical_fit:
+  max_travel_hours: 10.0
+  assume_colombo_arrival: false
+
+# Stay fit: for long trips, compare area typical stay range with
+# duration_days divided by target shortlist size.
+stay_fit:
+  multi_stop_after_days: 4
+
+thresholds:
+  avoid_tag_strength: 0.5
+  # Season hard filter: only applied when ALL trip months are below this value.
+  # Season fit remains a soft score component regardless of this threshold.
+  season_hard_filter: 0.2
+  interest_boost_max: 0.15
+  diversity_lambda: 0.7
+  close_score_margin: 0.05
+  similarity_region_weight: 0.3
+  similarity_tag_weight: 0.7
+
+confidence:
+  # Plain product formula (default): input_conf * evidence_conf * margin_conf * (1 - assumption_share)
+  margin_full: 0.10
+  single_item_margin_conf: 0.6
+  no_input_conf: 0.3
+  max_assumption_slots: 6
+  close_score_cap: 0.4
+
+# Top-k stability under deterministic weight perturbation (disabled by default).
+stability:
+  enabled: false
+  perturbations: 10
+  epsilon: 0.05
+  seed: 42
+
+filters:
+  # Soft-penalty magnitudes (used by filters.py)
+  high_crowd_level: 4
+  relaxed_crowd_penalty: 0.10
+  far_from_departure_penalty: 0.08
+  low_accessibility_elderly_penalty: 0.10
+  # Departure points treated as Colombo-equivalent for distance heuristics.
+  colombo_like_departure_points:
+    - colombo
+    - colombo airport
+    - cmb
+    - katunayake
+    - bandaranaike international airport
+    - negombo
+  # Distance soft-penalty hour thresholds (Colombo-like departures only)
+  far_departure_hours: 6.0
+  mid_departure_hours: 4.0
+  # Short-trip distance hard filter (B): applies only when duration_days <
+  # short_trip_distance_days AND departure is Colombo-like (or assume_colombo_arrival).
+  short_trip_distance_days: 4
+  usable_hours_per_day: 10
+  max_travel_share: 0.4
+
+shortlist_size:
+  short_trip_days: 3
+  short_trip_size: 3
+  medium_trip_size: 5
+  long_trip_days: 7
+  long_trip_size: 7
+  reserve_size: 3
+
+# Calibrated shortlist (disabled by default). When enabled, computes diagnostics
+# and can apply a minimum score cutoff before final selection.
+shortlist_calibration:
+  enabled: false
+  min_score: 0.0
+  method: none
+
+budget_tiers_usd_per_day:
+  budget_max: 30
+  mid_max: 80
+
+exchange_rates:
+  LKR_per_USD: 300      # placeholder, to be reviewed
+
+defaults:
+  # Used by ppe_adapter when a field is present but has no confidence score.
+  # Absent fields get no confidence entry; the mapper records an assumption.
+  field_confidence_present: 0.5
+
+logging:
+  level: INFO
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
