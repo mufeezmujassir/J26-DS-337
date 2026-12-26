@@ -1,6 +1,6 @@
 """Expression intensity estimation module for WANDARAYA Component 3."""
 
-from group_decision.intensity.estimator import (
+from .estimator import (
     DEFAULT_GOEMOTIONS_LABELS,
     DEFAULT_VALENCE_MAP,
     compute_lexical_component,

@@ -1,15 +1,67 @@
 {
-  "total_model_runs": 43,
-  "total_forecasts": 129,
-  "integrity_passed": 43,
-  "validation_gate_passed": 16,
-  "production_approved": 0,
+  "total_model_runs": 46,
+  "total_forecasts": 168,
+  "integrity_passed": 46,
+  "validation_gate_passed": 19,
+  "production_approved": 3,
   "issue_counts": {},
   "warning_counts": {
     "historical_observation_lag": 3,
-    "latest_month_missing": 3
+    "latest_month_missing": 3,
+    "unexpected_forecast_horizon": 3
   },
   "runs": [
+    {
+      "run_id": "demo_d78_temperature_max_c_prophet_20261022T011200Z",
+      "district_id": 78,
+      "target": "temperature_max_c",
+      "model_name": "prophet",
+      "status": "approved_demo_scope",
+      "forecast_count": 13,
+      "forecast_horizon_months": 13,
+      "observation_lag_months": 0,
+      "validation_gate_passed": true,
+      "production_approved": true,
+      "integrity_passed": true,
+      "issues": [],
+      "warnings": [
+        "unexpected_forecast_horizon"
+      ]
+    },
+    {
+      "run_id": "demo_d78_temperature_min_c_monthly_climatology_20261022T011200Z",
+      "district_id": 78,
+      "target": "temperature_min_c",
+      "model_name": "monthly_climatology",
+      "status": "approved_demo_scope",
+      "forecast_count": 13,
+      "forecast_horizon_months": 13,
+      "observation_lag_months": 0,
+      "validation_gate_passed": true,
+      "production_approved": true,
+      "integrity_passed": true,
+      "issues": [],
+      "warnings": [
+        "unexpected_forecast_horizon"
+      ]
+    },
+    {
+      "run_id": "demo_d78_rainfall_mm_monthly_climatology_20261022T011200Z",
+      "district_id": 78,
+      "target": "rainfall_mm",
+      "model_name": "monthly_climatology",
+      "status": "approved_demo_scope",
+      "forecast_count": 13,
+      "forecast_horizon_months": 13,
+      "observation_lag_months": 0,
+      "validation_gate_passed": true,
+      "production_approved": true,
+      "integrity_passed": true,
+      "issues": [],
+      "warnings": [
+        "unexpected_forecast_horizon"
+      ]
+    },
     {
       "run_id": "d96_temperature_min_c_monthly_climatology_20261010T082625Z",
       "district_id": 96,

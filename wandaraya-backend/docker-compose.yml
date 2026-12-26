@@ -209,7 +209,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
-      fastapi:
+      fastapi-cutover:
         condition: service_started
       airflow-metadata:
         condition: service_healthy

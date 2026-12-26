@@ -1,0 +1,14 @@
+{
+  "embedding_dim": 128,
+  "walk_length": 40,
+  "context_size": 5,
+  "walks_per_node": 10,
+  "p": 1.0,
+  "q": 1.0,
+  "num_negative_samples": 5,
+  "batch_size": 128,
+  "learning_rate": 0.01,
+  "epochs": 30,
+  "seed": 42,
+  "device": "cpu"
+}

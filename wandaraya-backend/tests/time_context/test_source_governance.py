@@ -76,14 +76,14 @@ def test_one_source_is_insufficient_evidence():
 
 
 def test_identical_independent_schedules_agree_without_a_ranked_winner():
-    result = reconcile_timing_evidence([evidence(), evidence("official", source=TimingSourceType.OFFICIAL_OPERATOR)], policy())
+    result = reconcile_timing_evidence([evidence(), evidence("official", source=TimingSourceType.OFFICIAL_OPERATOR)], policy(), now=NOW)
     assert result.decision is ReconciliationDecision.CONSISTENT
     assert result.selected_evidence_id is None
     assert GovernanceReasonCode.SOURCE_AGREEMENT in result.reason_codes
 
 
 def test_different_regular_schedules_are_conflicting_and_not_silently_selected():
-    result = reconcile_timing_evidence([evidence(), evidence("official", source=TimingSourceType.OFFICIAL_OPERATOR, end=time(18))], policy())
+    result = reconcile_timing_evidence([evidence(), evidence("official", source=TimingSourceType.OFFICIAL_OPERATOR, end=time(18))], policy(), now=NOW)
     assert result.decision is ReconciliationDecision.CONFLICTING
     assert result.selected_evidence_id is None
     assert GovernanceReasonCode.NO_AUTOMATIC_WINNER in result.reason_codes
@@ -125,7 +125,7 @@ def test_non_overlapping_effective_periods_require_review_not_schedule_conflict(
     first = evidence(effective_from=date(2026, 1, 1), effective_until=date(2026, 1, 31))
     second = evidence("official", source=TimingSourceType.OFFICIAL_OPERATOR,
         effective_from=date(2026, 2, 1), effective_until=date(2026, 2, 28))
-    result = reconcile_timing_evidence([first, second], policy())
+    result = reconcile_timing_evidence([first, second], policy(), now=NOW)
     assert result.decision is ReconciliationDecision.REVIEW_REQUIRED
     assert GovernanceReasonCode.EFFECTIVE_DATES_DO_NOT_OVERLAP in result.reason_codes
 
@@ -146,7 +146,7 @@ def test_unknown_or_missing_schedule_requires_review_not_a_predicted_schedule():
 def test_unverified_exception_cannot_override_regular_hours():
     exception = evidence("exception", evidence_type=ScheduleEvidenceType.DATE_SPECIFIC_EXCEPTION,
         effective_from=date(2026, 10, 20), effective_until=date(2026, 10, 20), verification=VerificationStatus.SOURCE_REPORTED)
-    result = reconcile_timing_evidence([exception, evidence("regular", source=TimingSourceType.OFFICIAL_OPERATOR)], policy(exception_override=True), on_date=date(2026, 10, 20))
+    result = reconcile_timing_evidence([exception, evidence("regular", source=TimingSourceType.OFFICIAL_OPERATOR)], policy(exception_override=True), on_date=date(2026, 10, 20), now=NOW)
     assert result.decision is ReconciliationDecision.REVIEW_REQUIRED
     assert result.selected_evidence_id is None
 
@@ -154,7 +154,7 @@ def test_unverified_exception_cannot_override_regular_hours():
 def test_verified_applicable_exception_can_override_only_when_policy_authorises_it():
     exception = evidence("exception", evidence_type=ScheduleEvidenceType.DATE_SPECIFIC_EXCEPTION,
         effective_from=date(2026, 10, 20), effective_until=date(2026, 10, 20), verification=VerificationStatus.MANUALLY_VERIFIED)
-    result = reconcile_timing_evidence([exception, evidence("regular", source=TimingSourceType.OFFICIAL_OPERATOR)], policy(exception_override=True), on_date=date(2026, 10, 20))
+    result = reconcile_timing_evidence([exception, evidence("regular", source=TimingSourceType.OFFICIAL_OPERATOR)], policy(exception_override=True), on_date=date(2026, 10, 20), now=NOW)
     assert result.decision is ReconciliationDecision.CONSISTENT
     assert result.selected_evidence_id == "exception"
 

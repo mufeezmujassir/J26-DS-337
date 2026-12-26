@@ -1,0 +1,20 @@
+{
+  "graph_alpha": 0.0,
+  "graph_model_directory": "/app/artifacts/gat/2026-12-v4/hybrid",
+  "graph_model_sha256": "459bbdd6bd099297478a578af7840578aec153a177a9f5c485a6ba1a9f181a04",
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "label_manifest_sha256": "925e909042a6332e5e593f99079a22d873038c3ad2ab0c94b60ac850327c42b3",
+  "platt": {
+    "C": 1.0,
+    "class_weight": "balanced",
+    "coefficient": 0.7643219302968788,
+    "fit_split": "train",
+    "intercept": -0.8523683289000047
+  },
+  "production_ranking_enabled": false,
+  "schema_version": "semantic_graph_fusion_calibration_v1",
+  "selection_split": "validation",
+  "semantic_alpha": 1.0,
+  "semantic_vectors_sha256": "f83f683dfa52a7ddf90dbb4d64a7167a08f84e913269e312bccdec299fe26099",
+  "test_evaluated": false
+}

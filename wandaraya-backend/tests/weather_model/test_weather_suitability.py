@@ -73,6 +73,24 @@ def test_monthly_rainfall_is_not_used_as_daily_rainfall():
     assert "Monthly rainfall" in result.risk_factors[0]
 
 
+def test_nasa_power_daily_prophet_is_scored_as_verified_daily_weather():
+    result = WeatherSuitabilityScorer.score(
+        make_input(
+            "hiking",
+            weather_source="nasa_power_daily_prophet",
+            rainfall_mm=1.86,
+            rainfall_period="daily",
+            temperature_min_c=25.90,
+            temperature_max_c=28.47,
+            precipitation_probability_max=None,
+        )
+    )
+
+    assert result.score is not None
+    assert result.suitability == "Suitable"
+    assert result.confidence == "medium"
+
+
 def test_temperature_outside_ideal_range_reduces_score():
     result = WeatherSuitabilityScorer.score(
         make_input(

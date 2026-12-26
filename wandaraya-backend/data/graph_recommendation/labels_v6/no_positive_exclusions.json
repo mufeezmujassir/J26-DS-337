@@ -1,0 +1,299 @@
+{
+  "schema_version": "graph_no_positive_exclusions_v1",
+  "policy_sha256": "df5dfc7432bb9cec54af5b3e12929538894cff6eacdeb34bd543af0965bda59f",
+  "reason": "no positive candidate after base and targeted supplemental independent human review",
+  "excluded_from_pairwise_training": [
+    "q2225",
+    "q2256",
+    "q2272",
+    "q2300",
+    "q2343",
+    "q2356",
+    "q2362",
+    "q2363",
+    "q2375",
+    "q2393",
+    "q2409",
+    "q2427",
+    "q2445",
+    "q2466",
+    "q2486",
+    "q2490",
+    "q2533",
+    "q2538",
+    "q2541",
+    "q2548",
+    "q2550",
+    "q2552",
+    "q2560",
+    "q2595",
+    "q2610",
+    "q2618",
+    "q2636",
+    "q2637",
+    "q2661",
+    "q2665",
+    "q2675",
+    "q2676",
+    "q2678",
+    "q2683",
+    "q2690",
+    "q2702",
+    "q2709",
+    "q2742",
+    "q2774",
+    "q2780",
+    "q2797",
+    "q2811",
+    "q2821",
+    "q2832",
+    "q2837",
+    "q2849",
+    "q2869",
+    "q2892"
+  ],
+  "retained_in_final_judgments": true,
+  "retained_for_abstention_evaluation": true,
+  "evidence_counts": {
+    "q2225": {
+      "positive": 0,
+      "negative": 22,
+      "cannot_judge": 6
+    },
+    "q2256": {
+      "positive": 0,
+      "negative": 20,
+      "cannot_judge": 9
+    },
+    "q2272": {
+      "positive": 0,
+      "negative": 19,
+      "cannot_judge": 3
+    },
+    "q2300": {
+      "positive": 0,
+      "negative": 23,
+      "cannot_judge": 6
+    },
+    "q2343": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2356": {
+      "positive": 0,
+      "negative": 22,
+      "cannot_judge": 5
+    },
+    "q2362": {
+      "positive": 0,
+      "negative": 20,
+      "cannot_judge": 6
+    },
+    "q2363": {
+      "positive": 0,
+      "negative": 25,
+      "cannot_judge": 1
+    },
+    "q2375": {
+      "positive": 0,
+      "negative": 26,
+      "cannot_judge": 3
+    },
+    "q2393": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2409": {
+      "positive": 0,
+      "negative": 26,
+      "cannot_judge": 2
+    },
+    "q2427": {
+      "positive": 0,
+      "negative": 23,
+      "cannot_judge": 5
+    },
+    "q2445": {
+      "positive": 0,
+      "negative": 28,
+      "cannot_judge": 0
+    },
+    "q2466": {
+      "positive": 0,
+      "negative": 25,
+      "cannot_judge": 3
+    },
+    "q2486": {
+      "positive": 0,
+      "negative": 24,
+      "cannot_judge": 1
+    },
+    "q2490": {
+      "positive": 0,
+      "negative": 24,
+      "cannot_judge": 4
+    },
+    "q2533": {
+      "positive": 0,
+      "negative": 28,
+      "cannot_judge": 0
+    },
+    "q2538": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2541": {
+      "positive": 0,
+      "negative": 24,
+      "cannot_judge": 2
+    },
+    "q2548": {
+      "positive": 0,
+      "negative": 22,
+      "cannot_judge": 4
+    },
+    "q2550": {
+      "positive": 0,
+      "negative": 23,
+      "cannot_judge": 5
+    },
+    "q2552": {
+      "positive": 0,
+      "negative": 28,
+      "cannot_judge": 0
+    },
+    "q2560": {
+      "positive": 0,
+      "negative": 28,
+      "cannot_judge": 0
+    },
+    "q2595": {
+      "positive": 0,
+      "negative": 24,
+      "cannot_judge": 5
+    },
+    "q2610": {
+      "positive": 0,
+      "negative": 27,
+      "cannot_judge": 0
+    },
+    "q2618": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2636": {
+      "positive": 0,
+      "negative": 28,
+      "cannot_judge": 1
+    },
+    "q2637": {
+      "positive": 0,
+      "negative": 25,
+      "cannot_judge": 2
+    },
+    "q2661": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2665": {
+      "positive": 0,
+      "negative": 26,
+      "cannot_judge": 0
+    },
+    "q2675": {
+      "positive": 0,
+      "negative": 21,
+      "cannot_judge": 4
+    },
+    "q2676": {
+      "positive": 0,
+      "negative": 27,
+      "cannot_judge": 0
+    },
+    "q2678": {
+      "positive": 0,
+      "negative": 30,
+      "cannot_judge": 0
+    },
+    "q2683": {
+      "positive": 0,
+      "negative": 28,
+      "cannot_judge": 0
+    },
+    "q2690": {
+      "positive": 0,
+      "negative": 25,
+      "cannot_judge": 2
+    },
+    "q2702": {
+      "positive": 0,
+      "negative": 25,
+      "cannot_judge": 0
+    },
+    "q2709": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2742": {
+      "positive": 0,
+      "negative": 30,
+      "cannot_judge": 0
+    },
+    "q2774": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 1
+    },
+    "q2780": {
+      "positive": 0,
+      "negative": 25,
+      "cannot_judge": 0
+    },
+    "q2797": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 1
+    },
+    "q2811": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2821": {
+      "positive": 0,
+      "negative": 27,
+      "cannot_judge": 0
+    },
+    "q2832": {
+      "positive": 0,
+      "negative": 30,
+      "cannot_judge": 0
+    },
+    "q2837": {
+      "positive": 0,
+      "negative": 26,
+      "cannot_judge": 0
+    },
+    "q2849": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2869": {
+      "positive": 0,
+      "negative": 29,
+      "cannot_judge": 0
+    },
+    "q2892": {
+      "positive": 0,
+      "negative": 30,
+      "cannot_judge": 0
+    }
+  }
+}

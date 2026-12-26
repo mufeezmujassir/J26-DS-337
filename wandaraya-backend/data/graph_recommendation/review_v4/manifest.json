@@ -1,0 +1,15 @@
+{
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "pool_sha256": "5700d2d5f760fc4d8a7845d37d65827cedc6240d3b8018134a381d8b48b839dd",
+  "queries": 103,
+  "candidate_rows": 2520,
+  "split_query_counts": {
+    "test": 16,
+    "train": 72,
+    "validation": 15
+  },
+  "reviewer_files": [
+    "reviewer_R1.csv",
+    "reviewer_R2.csv"
+  ]
+}
