@@ -58,12 +58,16 @@ class RouteChatbotService:
                 "destination_coord": None,
                 "allowed_modes": None,
                 "excluded_modes": [],
+                "is_rental_car": False,
                 "optimization_preference": "best_balanced",
                 "num_travellers": 1,
                 "max_budget_lkr": None,
                 "max_duration_min": None,
+                "trip_days": None,
+                "daily_travel_hours": None,
                 "max_transfers": None,
                 "travel_date": None,
+                "return_date": None,
                 "avoid_high_susceptibility": False,
                 "avoid_known_hazards": False,
                 "created_at": datetime.now(timezone.utc).isoformat(),
@@ -124,12 +128,16 @@ class RouteChatbotService:
             "destination": session.get("destination"),
             "allowed_modes": session.get("allowed_modes"),
             "excluded_modes": session.get("excluded_modes"),
+            "is_rental_car": bool(session.get("is_rental_car", False)),
             "optimization_preference": session.get("optimization_preference"),
             "num_travellers": session.get("num_travellers"),
             "max_budget_lkr": session.get("max_budget_lkr"),
             "max_duration_min": session.get("max_duration_min"),
+            "trip_days": session.get("trip_days"),
+            "daily_travel_hours": session.get("daily_travel_hours"),
             "max_transfers": session.get("max_transfers"),
             "travel_date": session.get("travel_date"),
+            "return_date": session.get("return_date"),
             "avoid_high_susceptibility": session.get("avoid_high_susceptibility"),
         }
 
@@ -218,11 +226,27 @@ class RouteChatbotService:
 
         if session["step"] == STEP_ASK_MODES:
             self._apply_mode_answer(session, user_text)
+            has_pref = self._mentions_preference(user_text)
+            has_cons = self._mentions_constraint(user_text)
+            if has_pref:
+                self._apply_preference_answer(session, user_text)
+            if has_cons:
+                self._apply_constraints_answer(session, user_text)
+            if has_pref and (has_cons or session.get("max_budget_lkr") is not None):
+                session["step"] = STEP_COMPLETED
+                return self._ready_response(session)
+            if has_pref:
+                session["step"] = STEP_ASK_CONSTRAINTS
+                return self._prompt_constraints(session)
             session["step"] = STEP_ASK_PREFERENCE
             return self._prompt_preference(session)
 
         if session["step"] == STEP_ASK_PREFERENCE:
             self._apply_preference_answer(session, user_text)
+            if self._mentions_constraint(user_text):
+                self._apply_constraints_answer(session, user_text)
+                session["step"] = STEP_COMPLETED
+                return self._ready_response(session)
             session["step"] = STEP_ASK_CONSTRAINTS
             return self._prompt_constraints(session)
 
@@ -233,6 +257,34 @@ class RouteChatbotService:
 
         # STEP_COMPLETED: conversational follow-up refinement ("switch to cheapest", "avoid car", "budget 1500", "2 travellers")
         if session["step"] == STEP_COMPLETED:
+            t_low = user_text.lower().strip()
+            # Quick-action: Return journey swaps origin <-> destination
+            if any(k in t_low for k in ("return journey", "plan return", "return trip")) and session.get("origin") and session.get("destination"):
+                session["origin"], session["destination"] = session["destination"], session["origin"]
+                session["origin_coord"], session["destination_coord"] = session.get("destination_coord"), session.get("origin_coord")
+                return self._ready_response(session, refined=True)
+
+            # Quick-action: Explain current route risk without re-running optimization
+            if ("what" in t_low and "risk" in t_low) and session.get("last_result"):
+                rec = (session["last_result"] or {}).get("recommended_route") or {}
+                rr = rec.get("route_risk")
+                ss = rec.get("safety_score")
+                cov = rec.get("data_coverage_pct")
+                conf = rec.get("risk_confidence", "UNKNOWN")
+                warn = rec.get("safety_warning") or "No active route-level safety alert."
+                risk_msg = (
+                    f"**Safety & Risk Summary ({session.get('origin')} → {session.get('destination')}):**\n"
+                    f"• Route Risk: **{rr if rr is not None else 'N/A'}/100** • Safety Score: **{ss if ss is not None else 'Withheld'}%**\n"
+                    f"• Coverage: **{cov if cov is not None else 0}%** ({conf})\n"
+                    f"• Advisory: {warn}"
+                )
+                return self._response(
+                    session,
+                    risk_msg,
+                    STEP_COMPLETED,
+                    ["Show scenic route", "Switch to Safest", "Return journey", "Plan New Trip"],
+                )
+
             changed = False
             if self._mentions_preference(user_text):
                 self._apply_preference_answer(session, user_text)
@@ -259,13 +311,13 @@ class RouteChatbotService:
 
             return self._response(
                 session,
-                "You can refine this route by saying e.g. `'switch to safest'`, `'only train and bus'`, `'budget 1500 LKR'`, `'2 travellers'`, or click **Plan New Trip**.",
+                "You can refine this route by saying e.g. `'switch to safest'`, `'only train and bus'`, `'budget 1500 LKR'`, `'return journey'`, or click **New Trip**.",
                 STEP_COMPLETED,
                 [
+                    "Show scenic route",
+                    "What's the risk?",
+                    "Return journey",
                     "Switch to Safest",
-                    "Switch to Cheapest",
-                    "Switch to Fastest",
-                    "Only Train & Bus",
                     "Plan New Trip",
                 ],
             )
@@ -293,7 +345,162 @@ class RouteChatbotService:
         session = self.get_or_create_session(session_id)
         session["last_result"] = opt_res
 
-        formatted_msg, itinerary, map_links = self.build_itinerary_and_reply(session, opt_res)
+        # Independently calculate return journey when trip_days >= 2 (never assume return_fare == outbound_fare)
+        return_opt_res: Optional[Dict[str, Any]] = None
+        if int(session.get("trip_days") or 1) >= 2:
+            try:
+                ret_payload = dict(payload)
+                ret_payload["origin"] = payload["destination"]
+                ret_payload["destination"] = payload["origin"]
+                if session.get("return_date"):
+                    ret_payload["travel_date"] = session["return_date"]
+                return_opt_res = await optimizer_fn(ret_payload)
+            except Exception as exc:
+                logger.warning(f"Independent return-route calculation failed: {exc}")
+
+        # If rental car requested, compute DB-backed multi-day rental + fuel breakdown
+        rental_info: Optional[Dict[str, Any]] = None
+        if session.get("is_rental_car"):
+            try:
+                from app.services.fuel_service import fuel_service
+                rec_c = (opt_res.get("recommended_route") or {})
+                dist_km = float(rec_c.get("distance_km") or 25.0)
+                days = int(session.get("trip_days") or 1)
+                rates = fuel_service.get_all_rental_rates(rental_type="SELF_DRIVE")
+                if rates:
+                    cheapest_car = min(rates, key=lambda r: float(r.get("daily_rate_lkr") or 9e9))
+                    rental_info = fuel_service.estimate_rental_and_fuel_budget(
+                        vehicle_name=str(cheapest_car["vehicle_name"]),
+                        distance_km=dist_km,
+                        days=days,
+                        rental_type="SELF_DRIVE",
+                        passengers=int(session.get("num_travellers") or 1),
+                        include_vat=True,
+                    )
+                    session["last_rental_estimate"] = rental_info
+            except Exception as exc:
+                logger.warning(f"Rental budget estimation failed: {exc}")
+
+        formatted_msg, itinerary, map_links = self.build_itinerary_and_reply(session, opt_res, return_route_opt=return_opt_res)
+        if rental_info and rental_info.get("status") == "ESTIMATED":
+            tot_r = float(rental_info["total_trip_budget_lkr"])
+            bud = session.get("max_budget_lkr")
+            budget_verdict = (
+                f"⚠️ **OVER BUDGET by LKR {tot_r - float(bud):,.2f}** (vs LKR {float(bud):,.0f} limit)"
+                if (bud is not None and tot_r > float(bud))
+                else ("✓ Within budget" if bud is not None else "")
+            )
+            formatted_msg += (
+                f"\n\n🚗 **Self-Drive Rental Car Estimate ({rental_info['vehicle_name']} — {rental_info['provider']}):**\n"
+                f"• Base Rental ({rental_info['days']} days): **LKR {rental_info['base_rental_lkr']:,.2f}**\n"
+                f"• SSCL + VAT ({rental_info['vat_pct']}%): **LKR {rental_info['tax_lkr']:,.2f}**\n"
+                f"• Fuel ({rental_info['distance_km']} km @ {rental_info['est_km_per_litre']} km/L): **LKR {rental_info['fuel_cost_lkr']:,.2f}**\n"
+                f"• **Total Non-Refundable Trip Cost (Rental + Tax + Fuel):** **LKR {tot_r:,.2f}** {budget_verdict}\n"
+                f"• **Refundable Security Deposit (Separate):** **LKR {rental_info['refundable_deposit_lkr']:,.0f}**\n"
+                f"• *Unverified / Excluded Charges:* Parking fees, highway tolls, and optional CDW insurance are not verified in the dataset and are excluded.\n"
+                f"• *Provider Disclosure:* Live vehicle availability & booking are NOT integrated."
+            )
+            if itinerary is not None:
+                itinerary["rental_estimate"] = rental_info
+
+        # Enrich with Accommodation discovery, Food estimation, and Complete Trip Budget
+        if itinerary is not None:
+            try:
+                from app.services.accommodation_service import accommodation_service
+                from app.services.food_price_service import food_price_service
+                from app.services.trip_budget_service import trip_budget_service
+
+                dest_name = str(session.get("destination") or "Colombo")
+                d_coord = session.get("destination_coord") or (
+                    (opt_res.get("destination") or {}).get("lat"),
+                    (opt_res.get("destination") or {}).get("lon"),
+                )
+                d_lat = float(d_coord[0]) if d_coord[0] is not None else 6.9271
+                d_lon = float(d_coord[1]) if d_coord[1] is not None else 79.8612
+                days_cnt = int(session.get("trip_days") or 1)
+                nights_cnt = max(1, days_cnt - 1) if days_cnt > 1 else 1
+                pax_cnt = int(session.get("num_travellers") or 1)
+
+                attr_pts = [
+                    (float(st["latitude"]), float(st["longitude"]))
+                    for day_item in (itinerary.get("day_by_day_plan") or [])
+                    for st in (day_item.get("stops") or [])
+                    if st.get("latitude") is not None and st.get("longitude") is not None
+                ]
+
+                import asyncio
+                accom_res, food_res = await asyncio.gather(
+                    asyncio.to_thread(
+                        accommodation_service.search_accommodation,
+                        destination=dest_name,
+                        lat=d_lat,
+                        lon=d_lon,
+                        checkin=session.get("travel_date"),
+                        nights=nights_cnt,
+                        guests=pax_cnt,
+                        attraction_coords=attr_pts or None,
+                    ),
+                    asyncio.to_thread(
+                        food_price_service.estimate_food_budget,
+                        location_name=dest_name,
+                        lat=d_lat,
+                        lon=d_lon,
+                        days=days_cnt,
+                        guests=pax_cnt,
+                    ),
+                )
+                rec_obj = opt_res.get("recommended_route") or {}
+                rec_cost = float(rec_obj.get("total_cost_lkr") or 0.0)
+                uses_car = "car" in [str(m).lower() for m in (rec_obj.get("modes") or [])]
+                day_plan_rows = itinerary.get("day_by_day_plan") or []
+                if day_plan_rows:
+                    rt_dist = round(sum(float(d.get("distance_km") or 0.0) for d in day_plan_rows), 2)
+                    rt_min = round(sum(float(d.get("travel_time_min") or 0.0) for d in day_plan_rows), 1)
+                    rt_transport = round(sum(float(d.get("daily_transport_lkr") or 0.0) for d in day_plan_rows), 2)
+                    itinerary["round_trip_total_distance_km"] = rt_dist
+                    itinerary["round_trip_total_time_min"] = rt_min
+                    itinerary["round_trip_total_transport_lkr"] = rt_transport
+                else:
+                    rt_transport = rec_cost
+                transport_lkr = float(rental_info["total_trip_budget_lkr"]) if (rental_info and rental_info.get("status") == "ESTIMATED") else rt_transport
+                dep_lkr = float(rental_info.get("refundable_deposit_lkr") or 0.0) if rental_info else 0.0
+                extra_unverified = (
+                    ["Local POI transfers (tuk-tuk/local bus fares around destination are not verified in dataset)"]
+                    if (not uses_car and days_cnt > 1) else []
+                )
+                complete_budget = trip_budget_service.compute_complete_budget(
+                    transport_cost_lkr=transport_lkr,
+                    accommodation_cost_lkr=None,
+                    food_cost_lkr=float(food_res["total_food_budget_lkr"]),
+                    daily_food_lkr=float(food_res["daily_food_budget_lkr"]),
+                    refundable_deposit_lkr=dep_lkr,
+                    max_budget_lkr=session.get("max_budget_lkr"),
+                    days=days_cnt,
+                    guests=pax_cnt,
+                    transport_is_estimated=bool(uses_car or (rental_info and rental_info.get("status") == "ESTIMATED")),
+                    extra_unverified_items=extra_unverified,
+                )
+                itinerary["accommodation_recommendations"] = accom_res
+                itinerary["food_estimate"] = food_res
+                itinerary["complete_trip_budget"] = complete_budget
+
+                accom_names = ", ".join(p["name"] for p in (accom_res.get("properties") or [])[:3]) or "Check external booking links"
+                rest_names = ", ".join(r["name"] for r in (food_res.get("restaurants") or [])[:3]) or "Local eateries"
+                ret_obj = (return_opt_res or {}).get("recommended_route") or {}
+                ret_cost_val = float(ret_obj.get("total_cost_lkr") or rec_cost) if days_cnt > 1 else 0.0
+                transport_line = (
+                    f"🚌 **Round-Trip Transport ({pax_cnt}p):** Outbound LKR {rec_cost:,.2f} + Return LKR {ret_cost_val:,.2f} = **LKR {transport_lkr:,.2f}**\n"
+                    if days_cnt > 1
+                    else f"🚌 **Transport ({pax_cnt}p):** **LKR {transport_lkr:,.2f}**\n"
+                )
+                formatted_msg += (
+                    f"\n\n🏨 **Accommodation Nearby ({dest_name}):** {accom_names} *(Live room rates unavailable — B2B APIs BLOCKED_BY_API_ACCESS; external links provided)*\n"
+                    f"{transport_line}"
+                    f"🍽️ **Estimated Food Budget ({days_cnt}d × {pax_cnt}p):** **LKR {food_res['total_food_budget_lkr']:,.0f}** (LKR {food_res['daily_food_budget_lkr']:,.0f}/day • Nearby: {rest_names})\n"
+                    f"💳 **Known Trip Total (Transport + Food):** **LKR {complete_budget['total_estimated_trip_cost_lkr']:,.2f}** *(Excludes unverified accommodation rate & parking/tolls; refundable deposit LKR {dep_lkr:,.0f} separate)*"
+                )
+            except Exception as exc:
+                logger.warning(f"Accommodation/food enrichment skipped: {exc}")
         session["history"].append({"sender": "bot", "text": formatted_msg})
 
         turn["bot_message"] = formatted_msg
@@ -303,46 +510,17 @@ class RouteChatbotService:
         turn["map_links"] = map_links
         turn["route_risk_profile"] = (opt_res.get("recommended_route") or {}).get("route_risk_profile")
         turn["quick_replies"] = [
+            "Show scenic route",
+            "What's the risk?",
+            "Return journey",
             "Switch to Safest",
-            "Switch to Cheapest",
-            "Switch to Fastest",
-            "Only Train & Bus",
             "Plan New Trip",
         ]
         return turn
 
     @staticmethod
-    def build_itinerary_and_reply(
-        session: Dict[str, Any],
-        opt_res: Dict[str, Any],
-    ) -> Tuple[str, Optional[Dict[str, Any]], Optional[Dict[str, str]]]:
-        """
-        Builds structured step-by-step Travel Itinerary + clickable Map Links + strictly
-        factual summary from BestRouteSelector output. Never fabricates risk scores,
-        fares, or unavailable live feeds.
-        """
-        status = opt_res.get("status", "OPTIMAL")
-        origin = session.get("origin") or (opt_res.get("origin") or {}).get("name") or "Origin"
-        dest = session.get("destination") or (opt_res.get("destination") or {}).get("name") or "Destination"
-        pref = opt_res.get("optimization_preference", session.get("optimization_preference", "best_balanced"))
-
-        if status == "NO_FEASIBLE_ROUTE" or not opt_res.get("recommended_route"):
-            diag = opt_res.get("feasibility_diagnostics") or {}
-            suggs = diag.get("suggestions") or []
-            reasons = diag.get("rejection_reasons") or {}
-            reason_txt = ", ".join(f"{k} ({v})" for k, v in reasons.items()) if reasons else "constraints could not be met"
-            sugg_txt = "\n".join(f"• {s}" for s in suggs) if suggs else "• Try relaxing budget, duration, transfers, or allowed modes."
-            msg = (
-                f"⚠️ **No Feasible Route Found for {origin} → {dest}**\n\n"
-                f"Checked {diag.get('total_candidates_evaluated', 0)} candidate routes under your hard constraints ({reason_txt}).\n\n"
-                f"**Suggestions:**\n{sugg_txt}"
-            )
-            return msg, None, None
-
-        rec = opt_res["recommended_route"]
-        segments = rec.get("segments") or []
-
-        # Collapse consecutive hops that share the exact same mode and service line
+    def _merge_route_steps(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Collapses consecutive hops sharing the same mode and service line while preserving exact 2-decimal fares."""
         steps: List[Dict[str, Any]] = []
         for seg in segments:
             mode = str(seg.get("mode") or "road").lower()
@@ -395,12 +573,274 @@ class RouteChatbotService:
         for idx, st in enumerate(steps, start=1):
             st["step_number"] = idx
             st.pop("_service_key", None)
+        return steps
+
+    @staticmethod
+    def build_itinerary_and_reply(
+        session: Dict[str, Any],
+        opt_res: Dict[str, Any],
+        return_route_opt: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[str, Optional[Dict[str, Any]], Optional[Dict[str, str]]]:
+        """
+        Builds structured step-by-step Travel Itinerary + clickable Map Links + strictly
+        factual summary from BestRouteSelector output. Never fabricates risk scores,
+        fares, or unavailable live feeds.
+        """
+        status = opt_res.get("status", "OPTIMAL")
+        origin = session.get("origin") or (opt_res.get("origin") or {}).get("name") or "Origin"
+        dest = session.get("destination") or (opt_res.get("destination") or {}).get("name") or "Destination"
+        pref = opt_res.get("optimization_preference", session.get("optimization_preference", "best_balanced"))
+
+        if status == "NO_FEASIBLE_ROUTE" or not opt_res.get("recommended_route"):
+            diag = opt_res.get("feasibility_diagnostics") or {}
+            suggs = diag.get("suggestions") or []
+            reasons = diag.get("rejection_reasons") or {}
+            reason_txt = ", ".join(f"{k} ({v})" for k, v in reasons.items()) if reasons else "constraints could not be met"
+            sugg_txt = "\n".join(f"• {s}" for s in suggs) if suggs else "• Try relaxing budget, duration, transfers, or allowed modes."
+            msg = (
+                f"⚠️ **No Feasible Route Found for {origin} → {dest}**\n\n"
+                f"Checked {diag.get('total_candidates_evaluated', 0)} candidate routes under your hard constraints ({reason_txt}).\n\n"
+                f"**Suggestions:**\n{sugg_txt}"
+            )
+            return msg, None, None
+
+        rec = opt_res["recommended_route"]
+        segments = rec.get("segments") or []
+        steps = RouteChatbotService._merge_route_steps(segments)
+
+        trip_days = session.get("trip_days")
+        daily_hrs = session.get("daily_travel_hours")
+        day_by_day_plan: List[Dict[str, Any]] = []
+        if trip_days and trip_days >= 1:
+            from app.services.scenic_service import scenic_service
+            from app.services.spatial import haversine_km
+
+            orig_obj = opt_res.get("origin") or {}
+            dest_obj = opt_res.get("destination") or {}
+            o_pt = session.get("origin_coord") or (orig_obj.get("lat"), orig_obj.get("lon"))
+            d_pt = session.get("destination_coord") or (dest_obj.get("lat"), dest_obj.get("lon"))
+            daily_cap_min = (float(daily_hrs) * 60.0) if daily_hrs else 360.0
+            rec_coords = rec.get("coordinates") or (
+                [[float(o_pt[0]), float(o_pt[1])], [float(d_pt[0]), float(d_pt[1])]]
+                if (o_pt[0] is not None and d_pt[0] is not None) else []
+            )
+            rec_dist_km = float(rec.get("distance_km") or 0.0)
+            rec_time_min = float(rec.get("travel_time_min") or 0.0)
+            rec_cost_lkr = float(rec.get("total_cost_lkr") or 0.0)
+
+            # Verified POIs near destination (deduplicated, ordered by proximity)
+            dest_pois: List[Dict[str, Any]] = []
+            if d_pt[0] is not None and d_pt[1] is not None:
+                seen_names = set()
+                near = []
+                for p in scenic_service.places:
+                    nm = str(p.get("name") or "").strip()
+                    if not nm or nm.lower() in seen_names:
+                        continue
+                    dk = haversine_km(float(d_pt[0]), float(d_pt[1]), p["latitude"], p["longitude"])
+                    if 0.3 <= dk <= 20.0:
+                        seen_names.add(nm.lower())
+                        near.append((dk, p))
+                near.sort(key=lambda x: x[0])
+                dest_pois = [x[1] for x in near[:8]]
+
+            rec_modes_list = [str(m).lower() for m in (rec.get("modes") or [])]
+            uses_car_route = "car" in rec_modes_list
+            poi_idx = 0
+            for d in range(1, int(trip_days) + 1):
+                day_stops: List[Dict[str, Any]] = []
+                day_coords: List[List[float]] = []
+                d_dist = 0.0
+                d_drive_min = 0.0
+                d_fuel = 0.0
+
+                if d == 1:
+                    d_dist = rec_dist_km
+                    d_drive_min = rec_time_min
+                    d_fuel = rec_cost_lkr
+                    day_coords = [list(c) for c in rec_coords]
+                    day_stops.append({
+                        "name": f"{origin} → {dest} ({' + '.join(m.upper() for m in rec_modes_list) or 'TRANSIT'})",
+                        "category": "Primary Route",
+                        "latitude": d_pt[0],
+                        "longitude": d_pt[1],
+                        "leg_distance_km": round(rec_dist_km, 2),
+                        "leg_drive_min": round(rec_time_min, 1),
+                        "opening_hours": "24h corridor",
+                    })
+                    if poi_idx < len(dest_pois) and d_pt[0] is not None:
+                        p = dest_pois[poi_idx]
+                        p_dist = haversine_km(float(d_pt[0]), float(d_pt[1]), p["latitude"], p["longitude"]) * 1.35 * 2.0
+                        p_min = (p_dist / 30.0) * 60.0
+                        if d_drive_min + p_min <= daily_cap_min:
+                            poi_idx += 1
+                            d_dist += p_dist
+                            d_drive_min += p_min
+                            if uses_car_route:
+                                d_fuel += (p_dist / 15.0) * 394.0
+                            day_coords.extend([[p["latitude"], p["longitude"]], [float(d_pt[0]), float(d_pt[1])]])
+                            day_stops.append({
+                                "name": p["name"],
+                                "category": p["category"],
+                                "latitude": p["latitude"],
+                                "longitude": p["longitude"],
+                                "leg_distance_km": round(p_dist, 2),
+                                "leg_drive_min": round(p_min, 1),
+                                "opening_hours": "Not verified in dataset",
+                            })
+                else:
+                    cur_lat = float(d_pt[0]) if d_pt[0] is not None else 6.973974
+                    cur_lon = float(d_pt[1]) if d_pt[1] is not None else 80.766986
+                    day_coords.append([cur_lat, cur_lon])
+                    max_pois = 3 if d < int(trip_days) else 1
+                    taken = 0
+                    while poi_idx < len(dest_pois) and taken < max_pois:
+                        p = dest_pois[poi_idx]
+                        leg_km = haversine_km(cur_lat, cur_lon, p["latitude"], p["longitude"]) * 1.35
+                        leg_min = (leg_km / 30.0) * 60.0
+                        ret_km = (haversine_km(p["latitude"], p["longitude"], float(o_pt[0]), float(o_pt[1])) * 1.35) if (d == int(trip_days) and o_pt[0] is not None) else (haversine_km(p["latitude"], p["longitude"], float(d_pt[0]), float(d_pt[1])) * 1.35)
+                        ret_min = (ret_km / 30.0) * 60.0
+                        if d_drive_min + leg_min + ret_min > daily_cap_min:
+                            break
+                        poi_idx += 1
+                        taken += 1
+                        d_dist += leg_km
+                        d_drive_min += leg_min
+                        if uses_car_route:
+                            d_fuel += (leg_km / 15.0) * 394.0
+                        cur_lat, cur_lon = p["latitude"], p["longitude"]
+                        day_coords.append([cur_lat, cur_lon])
+                        day_stops.append({
+                            "name": p["name"],
+                            "category": p["category"],
+                            "latitude": p["latitude"],
+                            "longitude": p["longitude"],
+                            "leg_distance_km": round(leg_km, 2),
+                            "leg_drive_min": round(leg_min, 1),
+                            "opening_hours": "Not verified in dataset",
+                        })
+                    if d == int(trip_days) and o_pt[0] is not None:
+                        ret_rec = (return_route_opt or {}).get("recommended_route")
+                        if ret_rec:
+                            ret_km = float(ret_rec.get("distance_km") or rec_dist_km)
+                            ret_min = float(ret_rec.get("travel_time_min") or rec_time_min)
+                            ret_cost_val = float(ret_rec.get("total_cost_lkr") or 0.0)
+                            ret_modes_lbl = " + ".join(str(m).upper() for m in (ret_rec.get("modes") or [])) or "TRANSIT"
+                            ret_coords_list = ret_rec.get("coordinates") or [[float(o_pt[0]), float(o_pt[1])]]
+                        else:
+                            ret_km = rec_dist_km if not uses_car_route else haversine_km(cur_lat, cur_lon, float(o_pt[0]), float(o_pt[1])) * 1.35
+                            ret_min = rec_time_min if not uses_car_route else (ret_km / 30.0) * 60.0
+                            ret_cost_val = (ret_km / 15.0) * 394.0 if uses_car_route else rec_cost_lkr
+                            ret_modes_lbl = "CAR" if uses_car_route else "TRANSIT"
+                            ret_coords_list = [[float(o_pt[0]), float(o_pt[1])]]
+                        if d_drive_min + ret_min <= daily_cap_min:
+                            d_dist += ret_km
+                            d_drive_min += ret_min
+                            d_fuel += ret_cost_val
+                            day_coords.extend([list(c) for c in ret_coords_list] if ret_rec else [[float(o_pt[0]), float(o_pt[1])]])
+                            day_stops.append({
+                                "name": f"Return journey to {origin} ({ret_modes_lbl})",
+                                "category": "Return Route",
+                                "latitude": o_pt[0],
+                                "longitude": o_pt[1],
+                                "leg_distance_km": round(ret_km, 2),
+                                "leg_drive_min": round(ret_min, 1),
+                                "fare_lkr": round(ret_cost_val, 2),
+                                "opening_hours": "24h corridor",
+                            })
+                    elif d_pt[0] is not None and (cur_lat != float(d_pt[0]) or cur_lon != float(d_pt[1])):
+                        back_km = haversine_km(cur_lat, cur_lon, float(d_pt[0]), float(d_pt[1])) * 1.35
+                        back_min = (back_km / 30.0) * 60.0
+                        d_dist += back_km
+                        d_drive_min += back_min
+                        if uses_car_route:
+                            d_fuel += (back_km / 15.0) * 394.0
+                        day_coords.append([float(d_pt[0]), float(d_pt[1])])
+                        day_stops.append({
+                            "name": f"Return to {dest} base",
+                            "category": "Local Connecting Leg",
+                            "latitude": d_pt[0],
+                            "longitude": d_pt[1],
+                            "leg_distance_km": round(back_km, 2),
+                            "leg_drive_min": round(back_min, 1),
+                            "opening_hours": "24h local road",
+                        })
+
+                stop_names = ", ".join(s["name"] for s in day_stops) if day_stops else f"Local stay in {dest}"
+                pax_n = int(session.get("num_travellers") or 1)
+                est_daily_food = 2150.0 * pax_n
+                overnight_note = (
+                    f"Overnight in {dest} ({pax_n} guest{'s' if pax_n > 1 else ''} — room rate unverified; check external booking links)"
+                    if d < int(trip_days)
+                    else f"Trip concludes at {origin} (no overnight stay needed)"
+                )
+                day_date = session.get("travel_date") if d == 1 else (session.get("return_date") if d == int(trip_days) else None)
+                day_by_day_plan.append({
+                    "day": d,
+                    "date": day_date,
+                    "distance_km": round(d_dist, 2),
+                    "travel_time_min": round(d_drive_min, 1),
+                    "within_daily_limit": d_drive_min <= daily_cap_min,
+                    "daily_fuel_lkr": round(d_fuel, 2),
+                    "daily_transport_lkr": round(d_fuel, 2),
+                    "daily_food_lkr": round(est_daily_food, 2),
+                    "daily_total_known_est_lkr": round(d_fuel + est_daily_food, 2),
+                    "overnight_stay": overnight_note,
+                    "stops": day_stops,
+                    "day_coordinates": day_coords,
+                    "summary": f"{stop_names} ({round(d_dist, 1)} km, {round(d_drive_min)} min, ~LKR {round(d_fuel + est_daily_food)} known/est.)",
+                })
+
+        ret_rec_full = (return_route_opt or {}).get("recommended_route")
+        return_summary = None
+        if ret_rec_full:
+            ret_segs = ret_rec_full.get("segments") or []
+            ret_steps = RouteChatbotService._merge_route_steps(ret_segs)
+            return_summary = {
+                "origin": dest,
+                "destination": origin,
+                "travel_date": session.get("return_date"),
+                "route_id": ret_rec_full.get("route_id"),
+                "route_name": ret_rec_full.get("route_name"),
+                "route_algorithm": ret_rec_full.get("route_algorithm") or ret_rec_full.get("source_algorithm"),
+                "modes": ret_rec_full.get("modes"),
+                "distance_km": ret_rec_full.get("distance_km"),
+                "travel_time_formatted": ret_rec_full.get("travel_time_formatted"),
+                "total_cost_lkr": ret_rec_full.get("total_cost_lkr"),
+                "route_risk": ret_rec_full.get("route_risk"),
+                "safety_score": ret_rec_full.get("safety_score"),
+                "data_coverage_pct": ret_rec_full.get("data_coverage_pct"),
+                "missing_data_pct": ret_rec_full.get("missing_data_pct"),
+                "risk_confidence": ret_rec_full.get("risk_confidence"),
+                "transfers": ret_rec_full.get("transfers", 0),
+                "fare_source": (ret_rec_full.get("data_quality") or {}).get("cost_status"),
+                "coordinates_count": len(ret_rec_full.get("coordinates") or []),
+                "steps": ret_steps,
+                "segments": [
+                    {
+                        "from_node": s.get("from_node"),
+                        "to_node": s.get("to_node"),
+                        "from_name": s.get("from_name"),
+                        "to_name": s.get("to_name"),
+                        "mode": s.get("mode"),
+                        "distance_km": s.get("distance_km"),
+                        "travel_time_min": s.get("travel_time_min"),
+                        "cost_lkr": s.get("cost_lkr"),
+                        "segment_risk": s.get("segment_risk"),
+                        "travel_time_data_quality": s.get("travel_time_data_quality"),
+                    }
+                    for s in ret_segs
+                ],
+            }
 
         itinerary = {
             "title": f"{origin} to {dest} — {rec.get('route_name')}",
             "origin": origin,
             "destination": dest,
             "travel_date": session.get("travel_date"),
+            "return_date": session.get("return_date"),
+            "trip_days": trip_days,
+            "daily_travel_hours": daily_hrs,
             "num_travellers": int(session.get("num_travellers") or 1),
             "optimization_preference": pref,
             "total_distance_km": rec.get("distance_km"),
@@ -410,6 +850,8 @@ class RouteChatbotService:
             "safety_score": rec.get("safety_score"),
             "transfers": rec.get("transfers", 0),
             "steps": steps,
+            "day_by_day_plan": day_by_day_plan,
+            "return_summary": return_summary,
         }
 
         # Build Map Links from exact coordinates + query params
@@ -432,11 +874,15 @@ class RouteChatbotService:
             query_parts.append(f"budget={session['max_budget_lkr']}")
         if session.get("travel_date"):
             query_parts.append(f"date={quote(str(session['travel_date']))}")
+        if session.get("return_date"):
+            query_parts.append(f"return_date={quote(str(session['return_date']))}")
         interactive_map_path = "/?" + "&".join(query_parts)
 
+        import os
+        public_base = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
         map_links: Dict[str, str] = {
             "interactive_map_path": interactive_map_path,
-            "interactive_map_url": f"http://127.0.0.1:8000{interactive_map_path}",
+            "interactive_map_url": f"{public_base}{interactive_map_path}" if public_base else interactive_map_path,
         }
         if o_coord and d_coord and o_coord[0] is not None and d_coord[0] is not None:
             lat1, lon1 = float(o_coord[0]), float(o_coord[1])
@@ -510,18 +956,56 @@ class RouteChatbotService:
             "walking": "🚶",
             "transfer": "🔄",
         }
-        itin_lines = []
-        for st in (itinerary or {}).get("steps", []):
-            em = mode_emoji.get(st["mode"], "📍")
-            t_str = f"{st['travel_time_min']:.0f} min" if st.get("travel_time_min") is not None else "Time N/A"
-            c_str = f"LKR {st['cost_lkr']:,.0f}" if st.get("cost_lkr") is not None else "Cost N/A"
-            r_str = f"Risk {st['segment_risk']:.1f}/100" if st.get("segment_risk") is not None else "Risk N/A"
-            stops_note = f" ({len(st['stops'])} stops)" if len(st.get("stops", [])) > 2 else ""
-            itin_lines.append(
-                f"{st['step_number']}. {em} **{st['mode'].upper()}**: {st['from_location']} → {st['to_location']}{stops_note} "
-                f"— {st['distance_km']} km • {t_str} • {c_str} • {r_str} [{st['data_quality']}]"
+        pax_cnt = int(session.get("num_travellers") or 1)
+        def _format_step_lines(step_list: List[Dict[str, Any]]) -> List[str]:
+            lines: List[str] = []
+            for st in step_list:
+                em = mode_emoji.get(st["mode"], "📍")
+                t_str = f"{st['travel_time_min']:.0f} min" if st.get("travel_time_min") is not None else "Time N/A"
+                if st.get("cost_lkr") is not None:
+                    c_val = float(st["cost_lkr"])
+                    if pax_cnt > 1 and c_val > 0 and st["mode"] in ("rail", "bus"):
+                        c_str = f"LKR {c_val:,.2f}/pax"
+                    elif pax_cnt > 1 and c_val > 0 and st["mode"] in ("car", "bike"):
+                        c_str = f"LKR {c_val:,.2f} (vehicle)"
+                    else:
+                        c_str = f"LKR {c_val:,.2f}"
+                else:
+                    c_str = "Cost N/A"
+                r_str = f"Risk {st['segment_risk']:.1f}/100" if st.get("segment_risk") is not None else "Risk N/A"
+                stops_note = f" ({len(st['stops'])} stops)" if len(st.get("stops", [])) > 2 else ""
+                lines.append(
+                    f"{st['step_number']}. {em} **{st['mode'].upper()}**: {st['from_location']} → {st['to_location']}{stops_note} "
+                    f"— {st['distance_km']} km • {t_str} • {c_str} • {r_str} [{st['data_quality']}]"
+                )
+            return lines
+
+        itin_lines = _format_step_lines((itinerary or {}).get("steps", []))
+        if itin_lines and cost is not None:
+            paid_terms = [f"LKR {float(st['cost_lkr']):,.2f}" for st in (itinerary or {}).get("steps", []) if float(st.get("cost_lkr") or 0.0) > 0]
+            per_pax_sum = round(sum(float(st.get("cost_lkr") or 0.0) for st in (itinerary or {}).get("steps", [])), 2)
+            if paid_terms and pax_cnt > 1:
+                itin_lines.append(f"• **Outbound Fare Reconciliation:** {' + '.join(paid_terms)} = **LKR {per_pax_sum:,.2f}/traveller** × {pax_cnt} = **LKR {float(cost):,.2f}**")
+        itin_block = ("\n\n**Step-by-Step Travel Itinerary (Outbound):**\n" + "\n".join(itin_lines)) if itin_lines else ""
+
+        ret_sum = (itinerary or {}).get("return_summary") or {}
+        ret_steps = ret_sum.get("steps") or []
+        if ret_steps:
+            ret_lines = _format_step_lines(ret_steps)
+            ret_date_txt = f" • Date: {ret_sum['travel_date']}" if ret_sum.get("travel_date") else ""
+            ret_modes_txt = " + ".join(str(m).upper() for m in (ret_sum.get("modes") or [])) or "MULTIMODAL"
+            ret_cost_v = ret_sum.get("total_cost_lkr")
+            ret_risk_v = ret_sum.get("route_risk")
+            ret_trf = ret_sum.get("transfers", 0)
+            ret_hdr = (
+                f"**Step-by-Step Return Itinerary ({dest} → {origin}{ret_date_txt}):**\n"
+                f"• **Return Option:** {ret_sum.get('route_name', 'Return Route')} (`{ret_modes_txt}`) — "
+                f"{ret_sum.get('distance_km')} km • {ret_sum.get('travel_time_formatted')} ({ret_trf} transfer{'s' if ret_trf != 1 else ''}) • "
+                f"LKR {float(ret_cost_v):,.2f} ({pax_cnt}p) • Risk {float(ret_risk_v):.1f}/100"
+                if (ret_cost_v is not None and ret_risk_v is not None)
+                else f"**Step-by-Step Return Itinerary ({dest} → {origin}{ret_date_txt}):**"
             )
-        itin_block = ("\n\n**Step-by-Step Travel Itinerary:**\n" + "\n".join(itin_lines)) if itin_lines else ""
+            itin_block += "\n\n" + ret_hdr + "\n" + "\n".join(ret_lines)
 
         links_lines = []
         if map_links:
@@ -568,13 +1052,21 @@ class RouteChatbotService:
                 bulletin_line = f"\n• 📢 **Active Official Bulletins (This Route):** {'; '.join(bl_strs)}"
             corridor_d = ", ".join(ow_info.get("corridor_districts") or [])
             dist_note = f" [{corridor_d}]" if corridor_d else ""
+            miss_pct = rec.get("missing_data_pct") if rec.get("missing_data_pct") is not None else round(100.0 - float(cov or 0.0), 1)
+            wx_score_v = wx_info.get("score_0_100", 0)
+            wx_basis_note = ""
+            if wx_w_st == "ACTIVE_WARNING" and float(wx_score_v or 0.0) == 0.0:
+                wx_valid_td = wx_info.get("valid_for_travel_date", False)
+                wx_tdate = wx_info.get("travel_date")
+                if not wx_valid_td and wx_tdate:
+                    wx_basis_note = f" — Current live bulletin separate from {wx_tdate} numerical model"
             route_risk_block = (
                 f"\n\n**Current Route Hazard & Safety Check (This Route Only{dist_note}):**\n"
                 f"• 🌊 **Flood Risk & Warning:** {'⚠️ YES' if fl_info.get('has_risk') else '✓ NO ACTIVE RISK'}{fl_where} — Score **{fl_info.get('score_0_100', 0)}/100** (Peak {fl_info.get('peak_segment_score', 0)}/100, Hydrology: `{fl_info.get('warning_level', flood_lvl)}`, Official DMC/Irrig: `{fl_w_st}`, Sources: {flood_srcs})\n"
                 f"• ⛰️ **Landslide Risk & Warning:** {'⚠️ YES' if ls_info.get('has_risk') else '✓ NO ACTIVE RISK'}{ls_where} — Score **{ls_info.get('score_0_100', 0)}/100** (Peak {ls_info.get('peak_segment_score', 0)}/100, Official NBRO/DMC: `{ls_w_st}`)\n"
-                f"• 🌧️ **Weather Risk & Advisory:** {'⚠️ YES' if wx_info.get('has_risk') else '✓ NORMAL WEATHER'}{wx_where} — Score **{wx_info.get('score_0_100', 0)}/100** (Peak {wx_info.get('peak_segment_score', 0)}/100, Official Met Dept: `{wx_w_st}`)"
+                f"• 🌧️ **Weather Risk & Advisory:** {'⚠️ YES' if wx_info.get('has_risk') else '✓ NORMAL WEATHER'}{wx_where} — Numerical Score **{wx_score_v}/100** (Peak {wx_info.get('peak_segment_score', 0)}/100, Official Met Dept: `{wx_w_st}`{wx_basis_note})"
                 f"{bulletin_line}\n"
-                f"• 🛡️ **Total Route Risk & Safety:** Total Risk **{risk_str}** • Safety Score **{safety_str}** • Coverage **{cov}% ({conf})**"
+                f"• 🛡️ **Total Route Risk & Safety:** Length-Weighted Risk **{risk_str}** • Safety Score **{safety_str}** • Assessed Coverage **{cov}% ({conf})** • **{miss_pct}% Unknown/Unavailable (NOT assumed safe)** *(Note: Weighted route risk averages all segments, whereas corridor/peak environmental risk reflects localized highland landslide exposure; 100% coverage does not guarantee absolute safety; DMC flood CAP feed is NOT_INTEGRATED)*"
             )
         else:
             flood_line = (
@@ -586,10 +1078,18 @@ class RouteChatbotService:
             )
 
         date_line = f" • Date: {session['travel_date']}" if session.get("travel_date") else ""
+        trip_days = session.get("trip_days")
+        daily_hrs = session.get("daily_travel_hours")
+        trip_line = ""
+        if trip_days:
+            hrs_txt = f" ({daily_hrs:g} hrs/day limit)" if daily_hrs else ""
+            trip_line = f"\n• **Trip Duration:** {trip_days} Day{'s' if trip_days != 1 else ''}{hrs_txt}"
+        elif daily_hrs:
+            trip_line = f"\n• **Daily Travel Limit:** {daily_hrs:g} hrs/day"
         return (
             f"🎯 **Best Recommended Route ({pref.replace('_', ' ').title()}): {origin} → {dest}{date_line}**\n\n"
             f"• **Selected Option:** {rec.get('route_name')} (`{modes}`)\n"
-            f"• **Distance & Time:** {dist} km • {dur_fmt} ({trf} transfer{'s' if trf != 1 else ''})\n"
+            f"• **Distance & Time:** {dist} km • {dur_fmt} ({trf} transfer{'s' if trf != 1 else ''}){trip_line}\n"
             f"• **Estimated Cost:** {cost_str} (for {session.get('num_travellers', 1)} traveller{'s' if session.get('num_travellers', 1) > 1 else ''})\n"
             f"• **Evaluated Set:** {len(ranked)} feasible routes ({pareto_n} Pareto-optimal)"
             f"{route_risk_block}"
@@ -788,15 +1288,24 @@ class RouteChatbotService:
                 out = out.replace(src, dst)
         # Clean up "X from Y [rest]" (Sinhala/Tamil postpositional order) -> "from X to Y [rest]"
         # Only rewrite when the text does NOT already contain an English "from ... to ..." clause
-        if not re.search(r"\bfrom\s+.+?\s+(?:to|->|→)\s+", out, flags=re.I):
+        if not re.search(r"\bfrom\s+.+?\s+(?:to|->|→)\s+[A-Za-z]", out, flags=re.I):
             m_post = re.match(r"^\s*([A-Za-z][A-Za-z\s]*?)\s+from\s+([A-Za-z]+(?:\s+Eliya|\s+Pedro|\s+Fort)?)\b(.*)$", out, flags=re.I)
             if m_post:
-                out = f"from {m_post.group(1).strip()} to {m_post.group(2).strip()}{m_post.group(3)}"
+                tail = re.sub(r"^\s*to\b", "", m_post.group(3), flags=re.I)
+                out = f"from {m_post.group(1).strip()} to {m_post.group(2).strip()}{tail}"
         return re.sub(r"\s+", " ", out).strip()
 
     @staticmethod
     def _parse_location_pair(text: str) -> Tuple[Optional[str], Optional[str]]:
         stripped = text.strip()
+        # Check structured "Origin: X ... Destination: Y" format
+        m_struct = re.search(
+            r"\borigin\s*[:=]\s*([A-Za-z0-9\s\-']+?)(?:,\s*Sri\s*Lanka)?\s*(?:\.|,|;|\n|\s)+\s*destination\s*[:=]\s*([A-Za-z0-9\s\-']+?)(?:,\s*Sri\s*Lanka)?(?=\s*(?:\.|,|;|\n|$|\b(?:trip|total|budget|transport|optimization|max|for|\d+\s*days)\b))",
+            stripped,
+            flags=re.IGNORECASE,
+        )
+        if m_struct:
+            return m_struct.group(1).strip(), m_struct.group(2).strip()
         # First check explicit "from <origin> to <destination>" before splitting on trailing clauses/punctuation
         m_explicit = re.search(
             r"\bfrom\s+([A-Za-z0-9\s\-']+?)\s+(?:to|->|→)\s+([A-Za-z0-9\s\-']+?)(?=\s*(?:\.|,|;|\n|$|\b(?:my preferences|preferences|transport|priority|budget|travel date|departure|avoid|by|via|using|for|with|under|within|on\s+20\d{2}|safest|cheapest|fastest|shortest|balanced)\b))",
@@ -831,11 +1340,17 @@ class RouteChatbotService:
 
     @staticmethod
     def _mentions_mode(text: str) -> bool:
-        return bool(re.search(r"\b(train|rail|bus|car|driving|bike|bicycle|walk|walking|multimodal|no car|exclude)\b", text, re.I))
+        return bool(
+            re.search(
+                r"\b(trains?|rail|railway|bus(?:es)?|cars?|driving|bikes?|bicycle|walk|walking|multimodal|public\s+transport(?:ation)?|no car|exclude)\b",
+                text,
+                re.I,
+            )
+        )
 
     @staticmethod
     def _mentions_preference(text: str) -> bool:
-        return bool(re.search(r"\b(balance|balanced|safe|safest|fast|fastest|cheap|cheapest|short|shortest|transfer|transfers)\b", text, re.I))
+        return bool(re.search(r"\b(balance|balanced|safe|safest|safety|fast|fastest|cheap|cheapest|short|shortest|scenic|transfer|transfers)\b", text, re.I))
 
     @staticmethod
     def _mentions_constraint(text: str) -> bool:
@@ -843,20 +1358,32 @@ class RouteChatbotService:
 
     def _apply_mode_answer(self, session: Dict[str, Any], text: str) -> None:
         t = text.lower()
-        if "no car" in t or "exclude car" in t or "public" in t or ("train" in t and "bus" in t):
+        if "no car" in t or "exclude car" in t:
             session["allowed_modes"] = ["bus", "train", "walking"]
             session["excluded_modes"] = ["car", "bike"]
             return
-        if "all" in t or "multimodal" in t or "any" in t:
+        if (
+            "all" in t
+            or "multimodal" in t
+            or "any" in t
+            or "include other transport" in t
+            or "other transport modes" in t
+        ):
             session["allowed_modes"] = list(ALL_MODES)
             session["excluded_modes"] = []
             return
+        if "public" in t or (re.search(r"\btrains?\b", t) and re.search(r"\bbus(?:es)?\b", t)):
+            session["allowed_modes"] = ["bus", "train", "walking"]
+            session["excluded_modes"] = ["car", "bike"]
+            return
         chosen: List[str] = []
-        if re.search(r"\b(train|rail|railway)\b", t):
+        if re.search(r"\b(trains?|rail|railway)\b", t):
             chosen.append("train")
-        if re.search(r"\bbus\b", t):
+        if re.search(r"\bbus(?:es)?\b", t):
             chosen.append("bus")
-        if re.search(r"\b(car|drive|driving|taxi|cab)\b", t):
+        if re.search(r"\b(rental\s*car|rent\s*a\s*car|self[- ]drive)\b", t):
+            session["is_rental_car"] = True
+        if re.search(r"\b(car|drive|driving|taxi|cab|rental)\b", t):
             chosen.append("car")
         if re.search(r"\b(bike|bicycle|cycling)\b", t):
             chosen.append("bike")
@@ -881,6 +1408,8 @@ class RouteChatbotService:
             session["optimization_preference"] = "cheapest"
         elif "short" in t or "dist" in t:
             session["optimization_preference"] = "shortest"
+        elif "scenic" in t:
+            session["optimization_preference"] = "scenic"
         elif "transfer" in t:
             session["optimization_preference"] = "min_transfer"
         else:
@@ -902,21 +1431,59 @@ class RouteChatbotService:
         m_trv = re.search(r"(\d+)\s*(?:traveller|traveler|people|person|pax|adult)", t)
         if m_trv:
             session["num_travellers"] = max(1, min(50, int(m_trv.group(1))))
-        # Max duration
+        # Trip days (e.g. "for 3 days", "3-day trip", "දින 3", "3 நாட்கள்")
+        m_days = re.search(r"(?:for\s+)?(\d+)\s*(?:-?\s*days?)\b(?!\s*(?:per|/))", t)
+        if m_days:
+            d_val = max(1, min(30, int(m_days.group(1))))
+            session["trip_days"] = d_val
+        # Max duration / daily travel hours
         m_dur = re.search(r"(?:max|under)?\s*(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)", t)
         if m_dur:
             session["max_duration_min"] = float(m_dur.group(1))
-        m_hr = re.search(r"(?:max|under)?\s*(\d+(?:\.\d+)?)\s*(?:hr|hrs|hour|hours)", t)
+        m_hr = re.search(r"(?:max|under)?\s*(\d+(?:\.\d+)?)\s*(?:hours|hour|hrs|hr)(?:\s*(?:per\s+day|/\s*day|a\s+day|daily))?", t)
         if m_hr:
-            session["max_duration_min"] = float(m_hr.group(1)) * 60.0
+            hrs_val = float(m_hr.group(1))
+            if any(k in m_hr.group(0) for k in ("per day", "/day", "a day", "daily")):
+                session["daily_travel_hours"] = hrs_val
+                days_mult = int(session.get("trip_days") or 1)
+                session["max_duration_min"] = hrs_val * 60.0 * days_mult
+            else:
+                session["max_duration_min"] = hrs_val * 60.0
+        elif session.get("trip_days") and session.get("daily_travel_hours"):
+            session["max_duration_min"] = float(session["daily_travel_hours"]) * 60.0 * int(session["trip_days"])
         # Max transfers
         m_trf = re.search(r"(?:max)?\s*(\d+)\s*(?:transfer|transfers|change)", t)
         if m_trf:
             session["max_transfers"] = int(m_trf.group(1))
-        # Travel date YYYY-MM-DD
-        m_dt = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", t)
-        if m_dt:
-            session["travel_date"] = m_dt.group(1)
+        # Travel & return dates (ISO YYYY-MM-DD or natural language like "15 January 2027")
+        month_map = {
+            "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
+            "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7,
+            "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9,
+            "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
+        }
+        parsed_dates: List[tuple[int, str]] = []
+        for m in re.finditer(r"\b(20\d{2}-\d{2}-\d{2})\b", t):
+            parsed_dates.append((m.start(), m.group(1)))
+        for m in re.finditer(
+            r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sep|sept|october|oct|november|nov|december|dec)\s+(20\d{2})\b",
+            t,
+        ):
+            day_i, mon_i, yr_i = int(m.group(1)), month_map[m.group(2)], int(m.group(3))
+            if 1 <= day_i <= 31:
+                parsed_dates.append((m.start(), f"{yr_i:04d}-{mon_i:02d}-{day_i:02d}"))
+        for m in re.finditer(
+            r"\b(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sep|sept|october|oct|november|nov|december|dec)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(20\d{2})\b",
+            t,
+        ):
+            mon_i, day_i, yr_i = month_map[m.group(1)], int(m.group(2)), int(m.group(3))
+            if 1 <= day_i <= 31:
+                parsed_dates.append((m.start(), f"{yr_i:04d}-{mon_i:02d}-{day_i:02d}"))
+        parsed_dates.sort(key=lambda item: item[0])
+        if parsed_dates:
+            session["travel_date"] = parsed_dates[0][1]
+            if len(parsed_dates) >= 2:
+                session["return_date"] = parsed_dates[1][1]
         # Safety preferences
         if any(w in t for w in ("avoid high", "avoid risk", "avoid landslide", "avoid hazard", "susceptib")):
             session["avoid_high_susceptibility"] = True
