@@ -1,0 +1,332 @@
+{
+  "_comment": "EXPECTED HAND-COMPUTED NUMBERS: (a) 4 vs 1: preference_only primary-only mean 0.80, min 0.00, consensus 0.40, label 'low', reached False, coverage 0.80; weighted_minority plan ['beach', 'historical site'] mean 0.90, min 0.50, consensus 0.70, label 'medium', reached False, coverage 1.00, consensus_gain 0.30. (b) 3-member proposal: preference_only primary-only mean 0.667, min 0.00, consensus 0.333, label 'low', reached False; weighted_minority plan ['beach', 'historical site'] mean 0.833, min 0.50, consensus 0.667, label 'medium', reached False, consensus_gain 0.333. (d) Everyone agrees: all methods winner 'ella', mean 1.00, min 1.00, consensus 1.00, label 'high', reached True, coverage 1.00.",
+  "expected_hand_computed_numbers": {
+    "scenario_a_4_vs_1": {
+      "preference_only": {
+        "primary_winner": "beach",
+        "mean_acceptance": 0.8,
+        "min_acceptance": 0.0,
+        "consensus_level": 0.4,
+        "label": "low",
+        "reached": false,
+        "coverage": 0.8
+      },
+      "weighted_minority": {
+        "primary_winner": "beach",
+        "compromise_plan": ["beach", "historical site"],
+        "mean_acceptance": 0.9,
+        "min_acceptance": 0.5,
+        "consensus_level": 0.7,
+        "label": "medium",
+        "reached": false,
+        "coverage_after": 1.0,
+        "consensus_gain": 0.3
+      }
+    },
+    "scenario_b_3_member_proposal": {
+      "preference_only": {
+        "primary_winner": "beach",
+        "mean_acceptance": 0.667,
+        "min_acceptance": 0.0,
+        "consensus_level": 0.333,
+        "label": "low",
+        "reached": false
+      },
+      "weighted_minority": {
+        "primary_winner": "beach",
+        "compromise_plan": ["beach", "historical site"],
+        "mean_acceptance": 0.833,
+        "min_acceptance": 0.5,
+        "consensus_level": 0.667,
+        "label": "medium",
+        "reached": false,
+        "consensus_gain": 0.333
+      }
+    },
+    "scenario_d_everyone_agrees": {
+      "all_methods": {
+        "primary_winner": "ella",
+        "mean_acceptance": 1.0,
+        "min_acceptance": 1.0,
+        "consensus_level": 1.0,
+        "label": "high",
+        "reached": true,
+        "coverage": 1.0
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "id": "scenario_4_vs_1",
+      "name": "Scenario A: 4 vs 1 Minority Protection",
+      "category": "Destination",
+      "description": "Four members strongly favor the beach; one member dislikes the beach and advocates for a historical site.",
+      "messages": [
+        {
+          "id": "msg_a_1",
+          "member": "Alice",
+          "text": "I really want to go to the beach! Southern coast sounds so relaxing.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "beach"}}
+          ]
+        },
+        {
+          "id": "msg_a_2",
+          "member": "Bob",
+          "text": "Yes, totally agree with Alice! Beach is the best place to chill out right now.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "beach"}}
+          ]
+        },
+        {
+          "id": "msg_a_3",
+          "member": "Charlie",
+          "text": "Count me in for the beach too, let's relax by the seaside.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "beach"}}
+          ]
+        },
+        {
+          "id": "msg_a_4",
+          "member": "David",
+          "text": "A beach holiday is perfect, absolutely down for that!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "beach"}}
+          ]
+        },
+        {
+          "id": "msg_a_5",
+          "member": "Eve",
+          "text": "Honestly I really dislike the beach, too hot and sandy for me. I refuse to go to the beach.",
+          "preferences": [
+            {"category": "Destination", "stance": "negative", "value": {"name": "beach"}}
+          ]
+        },
+        {
+          "id": "msg_a_6",
+          "member": "Eve",
+          "text": "Can we visit an ancient historical site instead? I would love to see the cultural heritage temples.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "historical site"}}
+          ]
+        },
+        {
+          "id": "msg_a_7",
+          "member": "Alice",
+          "text": "Maybe we can do both if we arrange a stop along the way!",
+          "preferences": []
+        }
+      ]
+    },
+    {
+      "id": "scenario_3_member_proposal",
+      "name": "Scenario B: 3-Member Proposal Split",
+      "category": "Destination",
+      "description": "Two members like beach, one member rejects beach and prefers a historical site.",
+      "messages": [
+        {
+          "id": "msg_b_1",
+          "member": "Alice",
+          "text": "I am so excited for the beach trip guys, sunshine and waves!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "beach"}}
+          ]
+        },
+        {
+          "id": "msg_b_2",
+          "member": "Bob",
+          "text": "Beach has my full vote, can't wait to swim and unwind.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "beach"}}
+          ]
+        },
+        {
+          "id": "msg_b_3",
+          "member": "Charlie",
+          "text": "I hate the beach honestly, sunburns are terrible and I'm tired of coastal heat.",
+          "preferences": [
+            {"category": "Destination", "stance": "negative", "value": {"name": "beach"}}
+          ]
+        },
+        {
+          "id": "msg_b_4",
+          "member": "Charlie",
+          "text": "Let's visit a historical site like Sigiriya instead, it has fascinating ancient ruins.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "historical site"}}
+          ]
+        },
+        {
+          "id": "msg_b_5",
+          "member": "Alice",
+          "text": "We should see if there is a fair way to compromise on this.",
+          "preferences": []
+        },
+        {
+          "id": "msg_b_6",
+          "member": "Bob",
+          "text": "Yeah, let's look at the compromise plan options.",
+          "preferences": []
+        }
+      ]
+    },
+    {
+      "id": "scenario_emotion_flips",
+      "name": "Scenario C: Emotion Flips the Decision",
+      "category": "Destination",
+      "description": "Mild support for Ella ties with intense passionate support for Kandy, flipping the winning destination in weighted voting.",
+      "messages": [
+        {
+          "id": "msg_c_1",
+          "member": "Alice",
+          "text": "Ella is okay I suppose, we could drop by if everyone wants to.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "ella"}}
+          ]
+        },
+        {
+          "id": "msg_c_2",
+          "member": "Bob",
+          "text": "Yeah Ella is fine with me too, no strong feelings either way.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "ella"}}
+          ]
+        },
+        {
+          "id": "msg_c_3",
+          "member": "Charlie",
+          "text": "Kandy is my absolute DREAM destination!! I LOVE Kandy so much, we MUST go there please!!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "kandy"}}
+          ]
+        },
+        {
+          "id": "msg_c_4",
+          "member": "David",
+          "text": "YES!! I adore Kandy!! The temple and hills are breathtaking and deeply meaningful to me!!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "kandy"}}
+          ]
+        },
+        {
+          "id": "msg_c_5",
+          "member": "Alice",
+          "text": "Wow you two are super passionate about Kandy!",
+          "preferences": []
+        },
+        {
+          "id": "msg_c_6",
+          "member": "Bob",
+          "text": "I can definitely respect that enthusiasm.",
+          "preferences": []
+        }
+      ]
+    },
+    {
+      "id": "scenario_high_consensus",
+      "name": "Scenario D: Unanimous Agreement (High Consensus)",
+      "category": "Destination",
+      "description": "All four members are enthusiastically aligned on Ella, producing 1.0 consensus score.",
+      "messages": [
+        {
+          "id": "msg_d_1",
+          "member": "Alice",
+          "text": "I really love Ella! Hiking Little Adam's Peak will be amazing.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "ella"}}
+          ]
+        },
+        {
+          "id": "msg_d_2",
+          "member": "Bob",
+          "text": "Ella is fantastic, I completely support going to Ella!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "ella"}}
+          ]
+        },
+        {
+          "id": "msg_d_3",
+          "member": "Charlie",
+          "text": "Yes, Ella is the most scenic spot in Sri Lanka, let's do it!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "ella"}}
+          ]
+        },
+        {
+          "id": "msg_d_4",
+          "member": "David",
+          "text": "100% agreed on Ella, super excited for the train ride and tea plantations!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "ella"}}
+          ]
+        },
+        {
+          "id": "msg_d_5",
+          "member": "Alice",
+          "text": "Looks like we are all in agreement, wonderful!",
+          "preferences": []
+        },
+        {
+          "id": "msg_d_6",
+          "member": "Bob",
+          "text": "Easiest group decision ever made.",
+          "preferences": []
+        }
+      ]
+    },
+    {
+      "id": "scenario_hard_conflict",
+      "name": "Scenario E: Hard Conflict on Galle",
+      "category": "Destination",
+      "description": "Three members love Galle, while one member adamantly rejects Galle and refuses to visit.",
+      "messages": [
+        {
+          "id": "msg_e_1",
+          "member": "Alice",
+          "text": "Galle is wonderful, let's definitely stay inside Galle Fort!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "galle"}}
+          ]
+        },
+        {
+          "id": "msg_e_2",
+          "member": "Bob",
+          "text": "Galle has such great cafes and historic ramparts, I love Galle!",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "galle"}}
+          ]
+        },
+        {
+          "id": "msg_e_3",
+          "member": "Charlie",
+          "text": "Galle is super convenient and beautiful, totally agree with you guys.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "galle"}}
+          ]
+        },
+        {
+          "id": "msg_e_4",
+          "member": "David",
+          "text": "I absolutely despise Galle! I refuse to step foot in Galle, it was a terrible experience last time. We must NOT go to Galle.",
+          "preferences": [
+            {"category": "Destination", "stance": "negative", "value": {"name": "galle"}}
+          ]
+        },
+        {
+          "id": "msg_e_5",
+          "member": "David",
+          "text": "Let's go to Nuwara Eliya instead, cool highland weather is so much better.",
+          "preferences": [
+            {"category": "Destination", "stance": "positive", "value": {"name": "nuwara eliya"}}
+          ]
+        },
+        {
+          "id": "msg_e_6",
+          "member": "Alice",
+          "text": "Whoa David really hates Galle... that is a serious hard conflict.",
+          "preferences": []
+        }
+      ]
+    }
+  ]
+}
