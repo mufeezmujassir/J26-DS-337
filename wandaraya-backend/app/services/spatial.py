@@ -1,6 +1,6 @@
 import math
 import logging
-from typing import Optional, Tuple
+from typing import Optional, Set, Tuple
 from app.services.graph import MultimodalGraph
 from app.services.dijkstra import DistanceCostModel
 
@@ -29,7 +29,8 @@ def find_nearest_routable_node(
     lat: float,
     lon: float,
     direction: str = "outgoing",
-    max_radius_km: float = 25.0
+    max_radius_km: float = 25.0,
+    allowed_modes: Optional[Set[str]] = None,
 ) -> Tuple[Optional[str], Optional[float]]:
     """
     Finds the nearest graph node with coordinates within max_radius_km that is routable.
@@ -46,6 +47,18 @@ def find_nearest_routable_node(
     cost_model = DistanceCostModel()
     best_node_id = None
     min_dist_km = math.inf
+    norm_modes = {m.lower().strip() for m in allowed_modes} if allowed_modes else None
+    if norm_modes and "car" in norm_modes:
+        norm_modes.add("road")
+
+    def _edge_ok(e) -> bool:
+        if cost_model.get_weight(e) is None:
+            return False
+        if norm_modes is not None:
+            m = e.mode.value.lower() if hasattr(e.mode, "value") else str(e.mode).lower()
+            if m not in norm_modes:
+                return False
+        return True
     
     # Pre-check routable nodes to avoid selecting unroutable sinks or isolated components
     for node_id, node in graph.nodes.items():
@@ -57,14 +70,14 @@ def find_nearest_routable_node(
         # Check routability
         if direction == "outgoing":
             outgoing_edges = graph.get_all_edges_from(node_id)
-            if not any(cost_model.get_weight(e) is not None for e in outgoing_edges):
+            if not any(_edge_ok(e) for e in outgoing_edges):
                 continue
         elif direction == "incoming":
             # Check incoming edges
             has_incoming = False
             for from_n, dest_dict in graph.edges.items():
                 if node_id in dest_dict:
-                    if any(cost_model.get_weight(e) is not None for e in dest_dict[node_id]):
+                    if any(_edge_ok(e) for e in dest_dict[node_id]):
                         has_incoming = True
                         break
             if not has_incoming:

@@ -73,17 +73,21 @@ class MultimodalGraph:
     def add_edge(self, edge: Edge):
         if edge.from_node not in self.nodes or edge.to_node not in self.nodes:
             raise ValueError(f"Nodes must exist in the graph before adding an edge. Missing {edge.from_node} or {edge.to_node}")
-            
-        self.edges[edge.from_node].setdefault(edge.to_node, []).append(edge)
+
+        existing_fwd = self.edges[edge.from_node].setdefault(edge.to_node, [])
+        if not any(e.mode == edge.mode for e in existing_fwd):
+            existing_fwd.append(edge)
         if not edge.directed:
-            reversed_edge = Edge(
-                from_node=edge.to_node,
-                to_node=edge.from_node,
-                mode=edge.mode,
-                directed=edge.directed,
-                attributes=edge.attributes
-            )
-            self.edges[edge.to_node].setdefault(edge.from_node, []).append(reversed_edge)
+            existing_rev = self.edges[edge.to_node].setdefault(edge.from_node, [])
+            if not any(e.mode == edge.mode for e in existing_rev):
+                reversed_edge = Edge(
+                    from_node=edge.to_node,
+                    to_node=edge.from_node,
+                    mode=edge.mode,
+                    directed=edge.directed,
+                    attributes=edge.attributes
+                )
+                existing_rev.append(reversed_edge)
 
     def get_node(self, node_id: str) -> Optional[Node]:
         return self.nodes.get(node_id)
