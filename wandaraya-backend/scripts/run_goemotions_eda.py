@@ -17,11 +17,10 @@ import seaborn as sns
 from datasets import load_dataset
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-# Reproducibility
+
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
 
-# Paths relative to wandaraya-backend root
 DATA_DIR = Path("data/group_decision")
 PROCESSED_DATA_DIR = DATA_DIR / "processed"
 FIGURES_DIR = DATA_DIR / "reports" / "figures"
@@ -330,6 +329,19 @@ def main() -> None:
     train_df = load_and_preprocess_split(raw_dataset["train"], label_names, "train")
     val_df = load_and_preprocess_split(raw_dataset["validation"], label_names, "validation")
     test_df = load_and_preprocess_split(raw_dataset["test"], label_names, "test")
+
+     # Save cleaned splits to processed/ directory for model training
+    print("\n" + "=" * 70)
+    print(" Saving Cleaned & Deduplicated Splits to Disk")
+    print("=" * 70)
+    PROCESSED_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    train_df.to_parquet(PROCESSED_DATA_DIR / "train_cleaned.parquet", index=False)
+    val_df.to_parquet(PROCESSED_DATA_DIR / "val_cleaned.parquet", index=False)
+    test_df.to_parquet(PROCESSED_DATA_DIR / "test_cleaned.parquet", index=False)
+    train_df.to_csv(PROCESSED_DATA_DIR / "train_cleaned.csv", index=False)
+    val_df.to_csv(PROCESSED_DATA_DIR / "val_cleaned.csv", index=False)
+    test_df.to_csv(PROCESSED_DATA_DIR / "test_cleaned.csv", index=False)
+    print(f"[+] Saved cleaned parquet and csv datasets to: {PROCESSED_DATA_DIR.resolve()}")
 
     # Generate EDA figures
     print("\n" + "=" * 70)

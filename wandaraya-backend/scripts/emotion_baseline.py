@@ -11,6 +11,8 @@ import json
 import os
 from pathlib import Path
 import random
+from turtle import pd
+from turtle import pd
 from typing import Any, Dict, List, Optional, Tuple
 
 import matplotlib.pyplot as plt
@@ -110,6 +112,8 @@ def load_goemotions_splits(
     hf_fallback_path: str = "go_emotions",
     config_name: str = "simplified",
     num_classes: int = 28,
+    clean_and_deduplicate: bool = True,
+    processed_dir: str | Path | None = "data/group_decision/processed",
 ) -> tuple[dict[str, list[str]], dict[str, np.ndarray], list[str]]:
     """Load GoEmotions dataset splits from Hugging Face.
 
@@ -118,6 +122,28 @@ def load_goemotions_splits(
         labels_by_split: Dict mapping split name to binary numpy matrix of shape (N, num_classes).
         label_names: List of all 28 class names in canonical index order.
     """
+    proc_path = Path(processed_dir) if processed_dir else None
+    train_pq = proc_path / "train_cleaned.parquet" if proc_path else None
+    label_names = list(DEFAULT_GOEMOTIONS_LABELS)
+    if train_pq and train_pq.exists():
+        print(f"[*] Loading pre-cleaned GoEmotions splits from disk: {proc_path.resolve()}...")
+        texts_by_split: dict[str, list[str]] = {}
+        labels_by_split: dict[str, np.ndarray] = {}
+        split_files = {
+            "train": "train_cleaned.parquet",
+            "validation": "val_cleaned.parquet",
+            "test": "test_cleaned.parquet",
+        }
+        for split_key, fname in split_files.items():
+            fpath = proc_path / fname
+            if not fpath.exists():
+                fpath = proc_path / fname.replace(".parquet", ".csv")
+            df = pd.read_parquet(fpath) if fpath.suffix == ".parquet" else pd.read_csv(fpath)
+            labels_in_df = [c for c in label_names if c in df.columns]
+            texts_by_split[split_key] = [str(t) for t in df["text"]]
+            labels_by_split[split_key] = df[labels_in_df].values.astype(np.float32)
+            print(f"    Loaded cleaned {split_key} split: {len(df):,} samples")
+        return texts_by_split, labels_by_split, label_names
     raw_dataset = None
     attempted_errors: list[str] = []
 
@@ -142,26 +168,41 @@ def load_goemotions_splits(
         and hasattr(label_feature.feature, "names")
     ):
         label_names = list(label_feature.feature.names)
-    else:
-        label_names = list(DEFAULT_GOEMOTIONS_LABELS)
+    
 
     if len(label_names) != num_classes:
         print(f"[!] Warning: Expected {num_classes} labels, found {len(label_names)}. Using label_names length.")
         num_classes = len(label_names)
 
-    texts_by_split: dict[str, list[str]] = {}
-    labels_by_split: dict[str, np.ndarray] = {}
+    texts_by_split = {}
+    labels_by_split = {}
 
     for split in ("train", "validation", "test"):
         split_data = raw_dataset[split]
-        texts = [str(t) for t in split_data["text"]]
-        raw_labels = split_data["labels"]
-        binary_targets = binarize_labels(raw_labels, num_classes=num_classes)
-
+        if clean_and_deduplicate:
+            # Replicate run_goemotions_eda cleaning
+            raw_df = pd.DataFrame(split_data).dropna(subset=["text"])
+            raw_df["text"] = raw_df["text"].astype(str).str.strip()
+            raw_df = raw_df[raw_df["text"].str.len() > 0]
+            bin_mat = np.zeros((len(raw_df), num_classes), dtype=np.float32)
+            for idx, lbls in enumerate(raw_df["labels"]):
+                for c in lbls:
+                    if 0 <= c < num_classes:
+                        bin_mat[idx, c] = 1.0
+            label_df = pd.DataFrame(bin_mat, columns=label_names, index=raw_df.index)
+            merged_df = pd.concat([raw_df[["text"]], label_df], axis=1)
+            dedup_df = merged_df.groupby("text")[label_names].max().reset_index()
+            texts = list(dedup_df["text"])
+            binary_targets = dedup_df[label_names].values.astype(np.float32)
+            print(f"    Cleaned & deduplicated {split} split: {len(raw_df):,} -> {len(texts):,} samples")
+        else:
+            texts = [str(t) for t in split_data["text"]]
+            raw_labels = split_data["labels"]
+            binary_targets = binarize_labels(raw_labels, num_classes=num_classes)
+            print(f"    Loaded raw {split} split: {len(texts):,} samples")
         texts_by_split[split] = texts
         labels_by_split[split] = binary_targets
-        print(f"    Loaded {split} split: {len(texts):,} samples (multi-label matrix: {binary_targets.shape})")
-
+        
     return texts_by_split, labels_by_split, label_names
 
 
