@@ -15,7 +15,6 @@ from turtle import pd
 from turtle import pd
 from typing import Any, Dict, List, Optional, Tuple
 
-from datasets import load_dataset
 import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -151,6 +150,7 @@ def load_goemotions_splits(
     for path in (hf_path, hf_fallback_path):
         try:
             print(f"[*] Loading GoEmotions split from Hugging Face hub: '{path}' ({config_name})...")
+            from datasets import load_dataset
             raw_dataset = load_dataset(path, config_name)
             break
         except Exception as exc:

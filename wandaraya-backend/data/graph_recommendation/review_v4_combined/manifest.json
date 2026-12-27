@@ -1,0 +1,18 @@
+{
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "base_pool_sha256": "5700d2d5f760fc4d8a7845d37d65827cedc6240d3b8018134a381d8b48b839dd",
+  "supplement_pool_sha256": "74808bbf72e9f0475e3a0384439e1fdb79fc09c294188a8912b8a84023da5831",
+  "pool_sha256": "3bd03571e6abc3b0c60492c15b8990f8e611db89fbd9b90822466bd97aef7b3c",
+  "queries": 103,
+  "candidate_rows": 3622,
+  "split_query_counts": {
+    "test": 16,
+    "train": 72,
+    "validation": 15
+  },
+  "reviewer_files": [
+    "reviewer_R1.csv",
+    "reviewer_R2.csv"
+  ],
+  "adjudication_rows": 540
+}

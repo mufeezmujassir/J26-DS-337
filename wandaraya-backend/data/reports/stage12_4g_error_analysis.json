@@ -1,0 +1,88 @@
+{
+  "activities": [
+    {
+      "activity_type": "Landscape & Wildlife Photography",
+      "mean_ndcg5_difference": -0.05282859255961251,
+      "negative_query_count": 17,
+      "positive_query_count": 1,
+      "query_count": 27,
+      "unchanged_query_count": 9,
+      "worst_ndcg5_difference": -0.181982516897639
+    },
+    {
+      "activity_type": "Hiking & Trekking",
+      "mean_ndcg5_difference": -0.009511337431857947,
+      "negative_query_count": 1,
+      "positive_query_count": 0,
+      "query_count": 5,
+      "unchanged_query_count": 4,
+      "worst_ndcg5_difference": -0.047556687159289734
+    },
+    {
+      "activity_type": "Religious & Temple Pilgrimage",
+      "mean_ndcg5_difference": 0.0,
+      "negative_query_count": 0,
+      "positive_query_count": 0,
+      "query_count": 11,
+      "unchanged_query_count": 11,
+      "worst_ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Tea Plantation & Factory Tour",
+      "mean_ndcg5_difference": 0.0,
+      "negative_query_count": 0,
+      "positive_query_count": 0,
+      "query_count": 1,
+      "unchanged_query_count": 1,
+      "worst_ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Waterfall Viewing & Bathing",
+      "mean_ndcg5_difference": 0.0,
+      "negative_query_count": 0,
+      "positive_query_count": 0,
+      "query_count": 3,
+      "unchanged_query_count": 3,
+      "worst_ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Wildlife Safari",
+      "mean_ndcg5_difference": 0.0,
+      "negative_query_count": 0,
+      "positive_query_count": 0,
+      "query_count": 7,
+      "unchanged_query_count": 7,
+      "worst_ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Beach Relaxation",
+      "mean_ndcg5_difference": 0.0008493298474494204,
+      "negative_query_count": 0,
+      "positive_query_count": 1,
+      "query_count": 10,
+      "unchanged_query_count": 9,
+      "worst_ndcg5_difference": 0.0
+    },
+    {
+      "activity_type": "Cultural & Heritage Sightseeing",
+      "mean_ndcg5_difference": 0.013094625227157292,
+      "negative_query_count": 0,
+      "positive_query_count": 1,
+      "query_count": 8,
+      "unchanged_query_count": 7,
+      "worst_ndcg5_difference": 0.0
+    }
+  ],
+  "decision": "NO_ESTABLISHED_IMPROVEMENT",
+  "interpretation": {
+    "next_actions": [
+      "Review weak or unclassified attraction-activity mappings for the worst activities.",
+      "Improve attraction-level climate coverage where district proxy is used.",
+      "Recalibrate only on a new validation split; keep this combined result sealed."
+    ],
+    "production_reranking_changed": false,
+    "use": "research_error_analysis_only"
+  },
+  "production_model_approved": false,
+  "source": "data\\reports\\stage12_4g_combined_validation.json"
+}

@@ -1,0 +1,154 @@
+{
+  "status": "draft, needs expert review",
+  "match_field": "name + description",
+  "case_sensitive": false,
+  "word_boundaries": true,
+  "rules": {
+    "beach": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "beach",
+        "sandy beach",
+        "shoreline",
+        "lagoon",
+        "surf break"
+      ],
+      "exclude_phrases": [
+        "sea level"
+      ]
+    },
+    "surf": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "surf",
+        "surfing",
+        "surf point",
+        "surf break"
+      ],
+      "exclude_phrases": []
+    },
+    "nightlife": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "nightlife",
+        "night club",
+        "nightclub",
+        "bar",
+        "pub",
+        "dj",
+        "live music"
+      ],
+      "exclude_phrases": []
+    },
+    "food": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "restaurant",
+        "cuisine",
+        "seafood",
+        "street food",
+        "cafe"
+      ],
+      "exclude_phrases": []
+    },
+    "romantic": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "honeymoon",
+        "romantic",
+        "couples"
+      ],
+      "exclude_phrases": []
+    },
+    "family_friendly": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "children",
+        "kids",
+        "family",
+        "playground",
+        "zoo"
+      ],
+      "exclude_phrases": []
+    },
+    "spiritual": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "temple",
+        "shrine",
+        "pilgrimage",
+        "sacred",
+        "monastery",
+        "kovil",
+        "mosque",
+        "church",
+        "stupa",
+        "dagoba",
+        "vihara",
+        "viharaya",
+        "devalaya",
+        "basilica",
+        "cathedral"
+      ],
+      "exclude_phrases": []
+    },
+    "tea_country": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "tea plantation",
+        "tea plantations",
+        "tea estate",
+        "tea estates",
+        "tea factory",
+        "tea garden",
+        "tea gardens",
+        "tea museum",
+        "tea fields",
+        "tea country",
+        "tea research"
+      ],
+      "exclude_phrases": []
+    },
+    "adventure_sports": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "zip line",
+        "zipline",
+        "zip-lining",
+        "rafting",
+        "white water rafting",
+        "canyoning",
+        "paragliding",
+        "abseiling",
+        "camping",
+        "kayaking",
+        "diving",
+        "scuba diving",
+        "snorkelling",
+        "snorkeling"
+      ],
+      "exclude_phrases": []
+    },
+    "wildlife": {
+      "status": "draft, needs expert review",
+      "phrases": [
+        "whale",
+        "dolphin",
+        "safari",
+        "national park",
+        "wildlife sanctuary",
+        "bird sanctuary",
+        "marine sanctuary",
+        "wild elephant",
+        "wild elephants",
+        "elephant orphanage",
+        "leopard",
+        "bird watching",
+        "turtle"
+      ],
+      "exclude_phrases": [
+        "elephant rock"
+      ]
+    }
+  }
+}

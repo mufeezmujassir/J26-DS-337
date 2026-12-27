@@ -1,0 +1,46 @@
+{
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "pool_sha256": "3bd03571e6abc3b0c60492c15b8990f8e611db89fbd9b90822466bd97aef7b3c",
+  "reviewer_R1_sha256": "03ceef664c70bfcf7b237d0631476dfa5b9462082b2f51a1c04dd115319b7920",
+  "reviewer_R2_sha256": "ca6080471ad053d0338dab4a3d44ceb2eb16975ebf3ecf88e7c7a20b3bd6c3f1",
+  "adjudication_sha256": "7791b50bd46c31a781b073ed70caba1df2b38aa546d6199b140b2bcc81be6a02",
+  "attestation_sha256": "2aaa7ea2a4e9f459e9fa5742ea79a21f800eb5ae116728159cfb684bcce1f48f",
+  "judgments": 3622,
+  "unjudged": 106,
+  "adjudicated": 540,
+  "training_pairs": 6973,
+  "no_positive_queries_excluded": 16,
+  "excluded_query_ids": [
+    "q029",
+    "q041",
+    "q051",
+    "q055",
+    "q064",
+    "q067",
+    "q069",
+    "q072",
+    "q073",
+    "q082",
+    "q083",
+    "q088",
+    "q095",
+    "q099",
+    "q103",
+    "q113"
+  ],
+  "pair_counts_by_split": {
+    "test": 1184,
+    "train": 4449,
+    "validation": 1340
+  },
+  "query_counts_by_split": {
+    "test": 16,
+    "train": 72,
+    "validation": 15
+  },
+  "balanced_query_counts_by_split": {
+    "test": 15,
+    "train": 59,
+    "validation": 13
+  }
+}

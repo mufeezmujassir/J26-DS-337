@@ -1,0 +1,44 @@
+{
+  "artifact_version": "2df0a7606a5de852",
+  "district_id": 74,
+  "target": "temperature_min_c",
+  "model_name": "monthly_climatology",
+  "artifact_path": "data/weather/artifacts/candidates/district_74/temperature_min_c/monthly_climatology/2df0a7606a5de852/climatology.json",
+  "artifact_sha256": "1070d52a0fb03867921ed4bfa20fac832f553183c9f33f8a9779c9f79d8cf77b",
+  "configuration": {
+    "monthly_means": {
+      "1": 20.9765625,
+      "2": 21.1039375,
+      "3": 22.0505625,
+      "4": 23.986625,
+      "5": 24.9825625,
+      "6": 25.0875,
+      "7": 24.8334375,
+      "8": 24.6180625,
+      "9": 24.43325,
+      "10": 23.6821875,
+      "11": 22.8524375,
+      "12": 22.11175
+    }
+  },
+  "provenance": {
+    "training_start": "2010-01-01",
+    "training_cutoff": "2025-12-01",
+    "calendar_months": 192,
+    "observed_months": 192,
+    "missing_source_months": 0,
+    "imputed_training_months": 0,
+    "training_policy": {
+      "name": "missing_aware_training_only",
+      "min_coverage": 0.95,
+      "imputed_months": [],
+      "imputation_methods": {}
+    },
+    "data_fingerprint": "da7fcc5a3fecc3a558a2f6860d9b78af1f6735a5f07d5eada8c73ff48da0cd47",
+    "source_dataset": "NASA POWER daily district representatives aggregated to complete months",
+    "source_path": "data/weather/modeling/nasa_power/district_weather_monthly.csv"
+  },
+  "registry_evidence_fingerprint": "11ef9086b2159afc184abf79d0867285b9246ba8c3d433bf0ba9aa94fac4c5f1",
+  "created_at_utc": "2026-12-14T11:42:07.795052+00:00",
+  "production_approved": false
+}

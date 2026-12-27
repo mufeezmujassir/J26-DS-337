@@ -1,0 +1,43 @@
+{
+  "artifact_version": "9f549eb2240cfbd7",
+  "district_id": 79,
+  "target": "rainfall_mm",
+  "model_name": "prophet",
+  "artifact_path": "data/weather/artifacts/candidates/district_79/rainfall_mm/prophet/9f549eb2240cfbd7/model.json",
+  "artifact_sha256": "68e887ccc0d4d3f9fab1084852aae765ef28ed85b81a6abb3ba43ecfdca026b5",
+  "configuration": {
+    "growth": "linear",
+    "yearly_seasonality": false,
+    "weekly_seasonality": false,
+    "daily_seasonality": false,
+    "changepoint_prior_scale": 0.05,
+    "seasonality_prior_scale": 1.0,
+    "interval_width": 0.8,
+    "extra_seasonality": {
+      "name": "yearly_monthly",
+      "period": 365.25,
+      "fourier_order": 3,
+      "prior_scale": 1.0
+    }
+  },
+  "provenance": {
+    "training_start": "2010-01-01",
+    "training_cutoff": "2025-12-01",
+    "calendar_months": 192,
+    "observed_months": 192,
+    "missing_source_months": 0,
+    "imputed_training_months": 0,
+    "training_policy": {
+      "name": "strict_complete_case",
+      "min_coverage": null,
+      "imputed_months": [],
+      "imputation_methods": {}
+    },
+    "data_fingerprint": "30b9cc4ea7709ead89fbe8c9bcb5b257044cfc50f30b279b597dfa91c67895d2",
+    "source_dataset": "NASA POWER daily district representatives aggregated to complete months",
+    "source_path": "data/weather/modeling/nasa_power/district_weather_monthly.csv"
+  },
+  "registry_evidence_fingerprint": "e04e788ab2eed6ab74360ab11d3ad07c2415b60c0e3fbffae5f01d1f8303c439",
+  "created_at_utc": "2026-12-14T11:42:09.994507+00:00",
+  "production_approved": false
+}

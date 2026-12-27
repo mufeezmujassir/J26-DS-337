@@ -1,0 +1,27 @@
+query_id,model,query,preference_node_ids,candidate_count,relevant_candidate_count,outcome,pairwise_accuracy_delta,ndcg_at_5_delta,precision_at_5_delta,mrr_delta,top_5_overlap_fraction,kendall_disagreement_rate,mean_absolute_rank_shift
+q013,hybrid_gat,I want to explore ancient temples and historical monuments,activity:5,25,17,regressed,-0.13970588235294124,-0.4077920963194511,-0.20000000000000007,-0.6666666666666667,0.2,0.36,6.0
+q013,query_aware_gat,I want to explore ancient temples and historical monuments,activity:5,25,17,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q016,hybrid_gat,I want to experience everyday village life.,activity:6,25,7,regressed,-0.2936507936507936,-0.2933798447840036,0.0,-0.5,0.6,0.39666666666666667,6.4
+q016,query_aware_gat,I want to experience everyday village life.,activity:6,25,7,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q019,hybrid_gat,I want to photograph natural waterfalls and their surrounding landscapes.,activity:9,25,15,regressed,-0.3733333333333333,-0.221042679849759,-0.19999999999999996,0.0,0.2,0.43,7.52
+q019,query_aware_gat,I want to photograph natural waterfalls and their surrounding landscapes.,activity:9,25,15,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q020,hybrid_gat,I want somewhere peaceful to unwind.,activity:10,24,8,mixed,-0.1484375,0.31564845247951445,0.4,0.0,0.6,0.45652173913043476,7.416666666666667
+q020,query_aware_gat,I want somewhere peaceful to unwind.,activity:10,24,8,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q021,hybrid_gat,I want to enjoy panoramic views.,activity:11,25,7,regressed,-0.2777777777777778,-0.48522855511632257,-0.4,-0.5,0.4,0.39666666666666667,7.04
+q021,query_aware_gat,I want to enjoy panoramic views.,activity:11,25,7,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q025,hybrid_gat,Suggest a strenuous full-day ridge trek in the Central Highlands.,activity:4,25,9,mixed,0.02777777777777779,-0.2477521579316948,-0.4,0.0,0.2,0.31666666666666665,5.84
+q025,query_aware_gat,Suggest a strenuous full-day ridge trek in the Central Highlands.,activity:4,25,9,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q028,hybrid_gat,Recommend a colonial fort with preserved defensive structures in Galle.,activity:5,25,6,regressed,-0.01754385964912275,-0.12858971911234396,-0.19999999999999996,0.0,0.6,0.21333333333333335,3.84
+q028,query_aware_gat,Recommend a colonial fort with preserved defensive structures in Galle.,activity:5,25,6,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q046,hybrid_gat,I want to spend a day in a relatively undisturbed rainforest landscape.,category:1,25,1,mixed,-0.41666666666666663,0.014631541791951967,0.0,-0.05,0.4,0.4033333333333333,6.56
+q046,query_aware_gat,I want to spend a day in a relatively undisturbed rainforest landscape.,category:1,25,1,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q065,hybrid_gat,Recommend a remote mountain trail through relatively untouched terrain.,activity:4|category:1,25,4,regressed,-0.2142857142857143,-0.42866694980615816,-0.39999999999999997,-0.5,0.2,0.48,8.08
+q065,query_aware_gat,Recommend a remote mountain trail through relatively untouched terrain.,activity:4|category:1,25,4,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q077,hybrid_gat,Find a village-based cooking or craft demonstration suitable for a small family.,activity:6|category:8,23,2,regressed,-0.26190476190476186,-0.43394106691060996,-0.2,-0.6666666666666667,0.4,0.45849802371541504,6.695652173913044
+q077,query_aware_gat,Find a village-based cooking or craft demonstration suitable for a small family.,activity:6|category:8,23,2,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q086,hybrid_gat,Find a peaceful botanical garden for a gentle family outing.,activity:7|activity:10|category:5,24,2,regressed,-0.022727272727272707,-0.12962042295279053,0.0,0.0,0.4,0.4384057971014493,7.5
+q086,query_aware_gat,Find a peaceful botanical garden for a gentle family outing.,activity:7|activity:10|category:5,24,2,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q098,hybrid_gat,Suggest a calm coastal retreat for a solo traveler avoiding nightlife.,activity:10|category:5,25,13,regressed,-0.019230769230769273,-0.13120507751234167,-0.19999999999999996,0.0,0.4,0.42,7.2
+q098,query_aware_gat,Suggest a calm coastal retreat for a solo traveler avoiding nightlife.,activity:10|category:5,25,13,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0
+q104,hybrid_gat,Find a scenic sunset viewpoint suitable for tripod landscape photography.,activity:11|activity:9|category:6,25,3,regressed,-0.21212121212121215,-0.564623420639555,-0.4,-0.8571428571428572,0.2,0.39,6.56
+q104,query_aware_gat,Find a scenic sunset viewpoint suitable for tripod landscape photography.,activity:11|activity:9|category:6,25,3,tied,0.0,0.0,0.0,0.0,1.0,0.0,0.0

@@ -1,0 +1,22 @@
+{
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "pool_sha256": "fa972ddb99df3762a777caf229dc6306a6630639938f8358c012a93b7fca1a50",
+  "queries": 2000,
+  "candidate_rows": 49293,
+  "split_query_counts": {
+    "test": 300,
+    "train": 1400,
+    "validation": 300
+  },
+  "split_policy": "random_query_family_group_v1",
+  "query_families": 20,
+  "split_family_counts": {
+    "test": 3,
+    "train": 14,
+    "validation": 3
+  },
+  "reviewer_files": [
+    "reviewer_R1.csv",
+    "reviewer_R2.csv"
+  ]
+}

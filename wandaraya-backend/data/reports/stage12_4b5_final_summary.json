@@ -1,0 +1,20 @@
+{
+  "status": "HISTORICAL_PERSISTENCE_PREPARATION_BLOCKED",
+  "historical_source_files": 28,
+  "original_checksum_matches": 28,
+  "historical_structural_records": 163632,
+  "missing_values_by_parameter": 0,
+  "parameter_bounds_failures": 0,
+  "local_regression_tests_passed": 11,
+  "isolated_database_transaction_tests": "NOT_RUN",
+  "historical_apply": "DISABLED",
+  "blockers": [
+    "Historical persistence transaction executor and interruption recovery are not implemented or tested.",
+    "PostgreSQL collation version mismatch requires separately reviewed maintenance and index integrity assessment.",
+    "No isolated PostgreSQL transaction tests have been completed."
+  ],
+  "network_requests": 0,
+  "postgresql_writes": false,
+  "qdrant_writes": false,
+  "ranking_changes": false
+}

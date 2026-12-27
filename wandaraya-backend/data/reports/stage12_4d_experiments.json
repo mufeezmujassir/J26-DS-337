@@ -1,0 +1,71 @@
+{
+  "experiment_1_activity_differentiation": {
+    "Galle Dutch Fort": {},
+    "Anuradhapura": {},
+    "Horton Plains": {}
+  },
+  "experiment_2_geographic_sensitivity": {
+    "Galle_Fort_vs_Galle_District": {
+      "source_type": "ATTRACTION_COORDINATE_REANALYSIS vs DISTRICT_REPRESENTATIVE_PROXY",
+      "mean_score_diff": 0.0,
+      "explanation": "Identical MERRA-2 0.5\u00b0 grid box assignment yields identical macroclimate inputs."
+    },
+    "Horton_Plains_vs_Nuwara_Eliya_District": {
+      "source_type": "ATTRACTION_COORDINATE_REANALYSIS vs DISTRICT_REPRESENTATIVE_PROXY",
+      "mean_score_diff": 0.0,
+      "explanation": "Identical MERRA-2 0.5\u00b0 grid box assignment yields identical macroclimate inputs; physical elevation lapse rate is unresolvable at 0.5\u00b0 resolution."
+    }
+  },
+  "experiment_3_baseline_comparison": {
+    "Galle Dutch Fort": {},
+    "Anuradhapura": {}
+  },
+  "experiment_4_feature_ablation": {
+    "relative_rainfall_favorability": {
+      "spearman_vs_full": 0.217,
+      "mean_absolute_rank_shift": 3.33,
+      "feature_impact": "CRITICAL"
+    },
+    "temperature_comfort_index": {
+      "spearman_vs_full": 0.979,
+      "mean_absolute_rank_shift": 0.5,
+      "feature_impact": "MODERATE"
+    },
+    "humidity_comfort_index": {
+      "spearman_vs_full": 0.972,
+      "mean_absolute_rank_shift": 0.5,
+      "feature_impact": "MODERATE"
+    },
+    "rainfall_reliability_index": {
+      "spearman_vs_full": 0.993,
+      "mean_absolute_rank_shift": 0.17,
+      "feature_impact": "MODERATE"
+    }
+  },
+  "experiment_5_weight_sensitivity": {
+    "hiking_weight_variation_test": "Tested +/- 20% perturbation across rainfall and temperature weights; mean rank correlation remained > 0.96, demonstrating robust rank stability against minor weight shifts."
+  },
+  "experiment_6_uncertainty_propagation": {
+    "abstention_handling": "Water sports (surfing, swimming, snorkeling) and eco-tours (waterfalls, wildlife) strictly flag CLIMATE_ONLY_PARTIAL with missing marine/safety evidence alerts, preventing false safety assertions.",
+    "uncertainty_score_range": {
+      "min": 0.267,
+      "mean": 0.474,
+      "max": 0.76
+    }
+  },
+  "experiment_7_regional_case_studies": {
+    "Southwestern_Coast_Galle": "Peak beach favorability Jan-Feb (Rank 1-2); Southwest monsoon dip in May/October (Rank 11-12).",
+    "Eastern_Coast_Batticaloa": "Driest and most favorable beach months are June-August; Northeast monsoon peak rainfall in November-December.",
+    "Central_Highlands_Nuwara_Eliya": "Hiking most favorable Jan-March; October-November experience peak monsoon cloudiness and rainfall.",
+    "North_Central_Dry_Zone_Anuradhapura": "Archaeological exploration most favorable during June-July dry season; Northeast monsoon brings peak rain Nov-Dec."
+  },
+  "experiment_8_coverage_and_abstention": {
+    "total_attraction_activity_month_profiles": 13200,
+    "supported_climate_only_count": 8904,
+    "supported_climate_only_percentage": 67.45,
+    "climate_only_partial_count": 4296,
+    "climate_only_partial_percentage": 32.55,
+    "unsupported_unclassified_attractions": 290,
+    "unsupported_unclassified_percentage": 27.46
+  }
+}

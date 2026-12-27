@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import os
 
 from qdrant_client import QdrantClient
+from qdrant_client.models import FieldCondition, Filter, MatchValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.knowledge_base.embeddings.embedding_service import AttractionEmbeddingService
 from app.models.attraction import Attraction
+from app.models.district import District
 
 @dataclass
 class SemanticCandidate:
@@ -50,6 +53,7 @@ class SemanticAttractionRetriever:
             db: AsyncSession,
             query: str,
             limit: int = 10,
+            district_id: int | None = None,
     ) -> list[SemanticCandidate]:
 
 
@@ -57,15 +61,30 @@ class SemanticAttractionRetriever:
         if not clean_query:
             raise ValueError("Query cannot be empty.")
 
-        query_embedding = (
-            AttractionEmbeddingService.encode_query(clean_query)
+        # SentenceTransformer inference and the synchronous Qdrant client can
+        # take seconds on first use.  Keep them off FastAPI's event loop so a
+        # semantic-model warm-up cannot stall health or unrelated API routes.
+        query_embedding = await asyncio.to_thread(
+            AttractionEmbeddingService.encode_query,
+            clean_query,
         )
 
 
+        query_filter = None
+        if district_id is not None:
+            district = await db.get(District, district_id)
+            if district is None or not district.is_active:
+                return []
+            query_filter = Filter(
+                must=[FieldCondition(key="district", match=MatchValue(value=district.name))]
+            )
+
         try:
-            response = self.client.query_points(
+            response = await asyncio.to_thread(
+                self.client.query_points,
                 collection_name=self.collection_name,
                 query=query_embedding.vector,
+                query_filter=query_filter,
                 limit=limit,
                 with_payload=True,
             )
