@@ -21,8 +21,13 @@ from __future__ import annotations
 import csv
 import logging
 import os
+import threading
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+
+_TELEMETRY_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="c2_telemetry")
+_CACHE_LOCK = threading.RLock()
 from datetime import date, datetime, timezone
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -836,8 +841,9 @@ class EnvironmentalRiskService:
                 bool(flood_snapshot.get("available", True)),
             )
         cache_key = (rounded_pts, mode.lower(), req_date.isoformat(), w_snap_key, f_snap_key, round(buffer_meters, 0))
-        if cache_key in self._segment_risk_cache:
-            return dict(self._segment_risk_cache[cache_key])
+        with _CACHE_LOCK:
+            if cache_key in self._segment_risk_cache:
+                return dict(self._segment_risk_cache[cache_key])
 
         # 1. H_i & E_i from LandslideService (handling MagicMock gracefully)
         ev = None
@@ -871,8 +877,21 @@ class EnvironmentalRiskService:
         e_i = float(ev.get("e_historical_evidence", 0.0) or 0.0)
         lhzm_covered = bool(ev.get("lhzm_covered", False))
 
-        # 2. W_i from WeatherRiskService or supplied snapshot (midpoint)
+        # 2. Concurrent live telemetry fetch (weather + flood + DEM) when snapshots are omitted
         mid_pt = segment_coordinates[len(segment_coordinates) // 2]
+        fut_w = fut_f = fut_d = None
+        need_w = (weather_snapshot is None) and hasattr(self.weather_service, "assess_point_weather")
+        need_f = (flood_snapshot is None) and hasattr(self.flood_service, "assess_point_flood")
+        need_d = hasattr(self.elevation_service, "assess_point_terrain")
+        if need_w or need_f or need_d:
+            if need_w:
+                fut_w = _TELEMETRY_POOL.submit(self.weather_service.assess_point_weather, mid_pt[0], mid_pt[1], req_date)
+            if need_f:
+                fut_f = _TELEMETRY_POOL.submit(self.flood_service.assess_point_flood, mid_pt[0], mid_pt[1], req_date)
+            if need_d:
+                fut_d = _TELEMETRY_POOL.submit(self.elevation_service.assess_point_terrain, mid_pt[0], mid_pt[1])
+
+        # 2a. W_i from WeatherRiskService or supplied snapshot (midpoint)
         weather_available = False
         weather_status = "UNKNOWN"
         rain_mm = 0.0
@@ -890,9 +909,9 @@ class EnvironmentalRiskService:
             vis_m = weather_snapshot.get("visibility_m")
             descs = list(weather_snapshot.get("weather_descriptions", []) or [])
             is_severe_w = str(weather_snapshot.get("risk_level", "NONE")).upper() in ("MODERATE", "HIGH")
-        elif hasattr(self.weather_service, "assess_point_weather"):
+        elif fut_w is not None:
             try:
-                wp = self.weather_service.assess_point_weather(mid_pt[0], mid_pt[1], travel_date=req_date)
+                wp = fut_w.result()
                 if hasattr(wp, "available"):
                     weather_available = bool(wp.available)
                     if wp.status == "DATA_STALE":
@@ -934,9 +953,9 @@ class EnvironmentalRiskService:
             flood_q_m3s = flood_snapshot.get("river_discharge_m3s")
             flood_source = str(flood_snapshot.get("source", "SNAPSHOT"))
             g_flood_hub_status = str(flood_snapshot.get("google_flood_hub_status", "UNCONFIGURED"))
-        elif hasattr(self.flood_service, "assess_point_flood"):
+        elif fut_f is not None:
             try:
-                fp = self.flood_service.assess_point_flood(mid_pt[0], mid_pt[1], travel_date=req_date)
+                fp = fut_f.result()
                 if hasattr(fp, "available"):
                     flood_available = bool(fp.available)
                     f_i = float(fp.flood_risk_score or 0.0)
@@ -948,7 +967,10 @@ class EnvironmentalRiskService:
                 flood_available = False
 
         # 2c. DEM Elevation & Slope (Copernicus/SRTM 90m)
-        terrain_info = self.elevation_service.assess_point_terrain(mid_pt[0], mid_pt[1]) if hasattr(self.elevation_service, "assess_point_terrain") else None
+        try:
+            terrain_info = fut_d.result() if fut_d is not None else None
+        except Exception:
+            terrain_info = None
         dem_available = bool(terrain_info and terrain_info.available)
         dem_elev_m = terrain_info.elevation_m if dem_available else None
         dem_slope_deg = terrain_info.slope_degrees if dem_available else None

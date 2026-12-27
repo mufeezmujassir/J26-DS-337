@@ -1,9 +1,14 @@
 import httpx
 import logging
+import threading
+import time
 from app.config import settings
 from app.schemas.route import RouteRequest, RouteResult
 
 logger = logging.getLogger(__name__)
+
+_ORS_COOLDOWN_UNTIL = 0.0
+_ORS_LOCK = threading.Lock()
 
 class RouteAPIClient:
     def __init__(self):
@@ -13,9 +18,14 @@ class RouteAPIClient:
         self.endpoint = f"{self.base_url}/v2/directions/driving-car"
 
     async def get_route(self, request: RouteRequest) -> RouteResult:
+        global _ORS_COOLDOWN_UNTIL
         if not self.api_key:
             logger.error("ROUTE_API_KEY is not configured.")
             return RouteResult(source="route_api_unavailable")
+        with _ORS_LOCK:
+            cooldown_active = time.time() < _ORS_COOLDOWN_UNTIL
+        if cooldown_active:
+            return RouteResult(source="route_api_http_error")
 
         headers = {
             "Authorization": self.api_key,
@@ -68,6 +78,9 @@ class RouteAPIClient:
             logger.error(f"Route API connection failure: {exc}")
             return RouteResult(source="route_api_error")
         except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (401, 403, 410, 429):
+                with _ORS_LOCK:
+                    _ORS_COOLDOWN_UNTIL = time.time() + 300.0
             logger.error(f"Route API HTTP error: {exc.response.status_code}")
             return RouteResult(source="route_api_http_error")
         except Exception as exc:
