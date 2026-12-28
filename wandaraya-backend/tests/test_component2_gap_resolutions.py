@@ -504,3 +504,196 @@ def test_audit_return_steps_fare_reconciliation_coverage_and_weather_separation(
     assert "415.52/traveller" in reply
     assert "Step-by-Step Return Itinerary (Ella → Weligama • Date: 2027-01-17)" in reply
     assert "45.0% Unknown/Unavailable (NOT assumed safe)" in reply
+
+
+def test_negombo_nuwara_eliya_audit_vehicle_vs_pax_budget_and_public_pref():
+    """Verify public-transport preference enforcement, vehicle-level fare reconciliation, unavailable weather forecast, and budget exceedance."""
+    import asyncio
+    from datetime import date
+    from app.services.best_route_selector import BestRouteSelector
+    from app.services.route_chat_service import RouteChatbotService
+
+    svc = RouteChatbotService()
+    msg = (
+        "Plan a round-trip journey from Negombo to Nuwara Eliya for 3 travellers, "
+        "from 20 January 2027 to 22 January 2027 (3 days). Our total budget is LKR 25,000 "
+        "for all three travellers. We prefer public transportation, especially trains and buses, "
+        "but allow other transport modes only if necessary. Prioritize the safest route."
+    )
+    turn = svc.process_message("reg_neg_ne_01", msg, reset=True)
+    ci = turn["collected_inputs"]
+    assert turn["ready_for_optimization"] is True
+    assert ci["num_travellers"] == 3
+    assert ci["max_budget_lkr"] == 25000.0
+    assert ci["travel_date"] == "2027-01-20"
+    assert ci["return_date"] == "2027-01-22"
+    assert ci["public_preferred_fallback"] is True
+    assert set(ci["allowed_modes"]) == {"bus", "train", "walking"}
+
+    # Unavailable weather forecast for 2027-01-20 must return None / UNAVAILABLE_OUT_OF_HORIZON, never 0.0/100
+    car_segs = [{
+        "segment_id": "car_1",
+        "from_node": "n1",
+        "to_node": "n2",
+        "from_name": "Negombo (Start Point)",
+        "to_name": "Nuwara Eliya (Destination)",
+        "mode": "car",
+        "distance_km": 161.0,
+        "travel_time_min": 191.0,
+        "cost_lkr": 4531.0,
+        "segment_risk": 20.4,
+        "landslide_risk": 31.5,
+        "f_flood_risk": 1.2,
+        "flood_warning_level": "NONE",
+        "w_weather_trigger": 0.0,
+        "weather_available": False,
+        "coords": [[7.20943, 79.83312], [6.97397, 80.76699]],
+        "travel_time_data_quality": "ESTIMATED",
+    }]
+    rr_prof = BestRouteSelector._build_route_risk_profile(
+        evaluated_segments=car_segs,
+        agg={"route_risk": 20.36, "safety_score": 79.64, "data_coverage_pct": 55.0, "missing_data_pct": 45.0, "risk_confidence": "MODERATE"},
+        highest_flood_lvl="NONE",
+        flood_srcs=["GLOFAS_LIVE"],
+        stops=["Negombo (Start Point)", "Nuwara Eliya (Destination)"],
+        travel_date=date(2027, 1, 20),
+    )
+    assert rr_prof["weather"]["score_0_100"] is None
+    assert rr_prof["weather"]["weather_forecast_available"] is False
+    assert rr_prof["weather"]["weather_data_status"] == "UNAVAILABLE_OUT_OF_HORIZON"
+
+    # Vehicle-level cost reconciliation must NOT print '/traveller x 3'
+    sess = svc.get_or_create_session("reg_neg_ne_01")
+    opt_car = {
+        "status": "OPTIMAL",
+        "optimization_preference": "safest",
+        "origin": {"name": "Negombo", "lat": 7.20943, "lon": 79.83312},
+        "destination": {"name": "Nuwara Eliya", "lat": 6.97397, "lon": 80.76699},
+        "pareto_front_ids": ["r1"],
+        "ranked_routes": [],
+        "recommended_route": {
+            "route_id": "r1",
+            "route_name": "Safest Recommended Route",
+            "modes": ["car"],
+            "distance_km": 161.0,
+            "travel_time_min": 191.0,
+            "travel_time_formatted": "3h 11m",
+            "total_cost_lkr": 4531.0,
+            "route_risk": 20.36,
+            "safety_score": 79.64,
+            "data_coverage_pct": 55.0,
+            "missing_data_pct": 45.0,
+            "risk_confidence": "MODERATE",
+            "transfers": 0,
+            "segments": car_segs,
+            "route_risk_profile": rr_prof,
+            "explanation": "Car fallback.",
+        },
+    }
+    reply, _, _ = RouteChatbotService.build_itinerary_and_reply(sess, opt_car, return_route_opt=opt_car)
+    assert "4,531.00/traveller" not in reply
+    assert "Outbound Cost Reconciliation (Vehicle-Level)" in reply
+    assert "Forecast Unavailable for 2027-01-20" in reply
+
+    # Verify fallback in handle_chat_turn: tries public modes first, falls back to ALL_MODES only on NO_FEASIBLE_ROUTE
+    calls = []
+    async def _mock_opt(payload):
+        calls.append(list(payload.get("allowed_modes") or []))
+        if "car" not in (payload.get("allowed_modes") or []):
+            return {"status": "NO_FEASIBLE_ROUTE", "feasibility_diagnostics": {}}
+        return opt_car
+
+    res = asyncio.run(svc.handle_chat_turn("reg_neg_ne_fb", msg, reset=True, optimizer_fn=_mock_opt))
+    assert calls[0] == ["bus", "train", "walking"]
+    assert "car" in calls[1]
+    assert "Local Sightseeing Fuel" in res["bot_message"]
+    assert "Exceeds LKR 25,000 budget" in res["bot_message"]
+
+
+def test_technical_audit_walking_transfers_continuity_fare_status_and_risk_denom():
+    """Verify walking connector guardrail, rail+walk transfer counting, geographical continuity, fare status, and risk coverage denominator."""
+    from app.services.best_route_selector import BestRouteSelector, RouteSelectionPreferences
+    from app.services.environmental_risk_service import EnvironmentalRiskService
+
+    # 1. Risk coverage denominator must include segments with missing risk (None)
+    agg = EnvironmentalRiskService.aggregate_route_risk_by_length([
+        {"distance_km": 10.0, "segment_risk": 20.0, "q_coverage_pct": 100.0},
+        {"distance_km": 10.0, "segment_risk": None},
+    ])
+    assert agg["route_risk_score"] == 20.0
+    assert agg["data_coverage_pct"] == 50.0
+    assert agg["missing_data_pct"] == 50.0
+
+    # 2. Walking connector guardrail + transfer counting + continuity + fare status
+    sel = BestRouteSelector()
+    prefs = RouteSelectionPreferences(optimization_preference="best_balanced", num_travellers=2)
+    cands = [
+        {
+            "route_id": "long_walk_bus",
+            "route_name": "Long Walk + Bus",
+            "source_algorithm": "DIJKSTRA",
+            "nodes": ["a", "b", "c"],
+            "modes": ["bus"],
+            "distance_km": 126.0,
+            "travel_time_min": 450.0,
+            "total_cost_lkr": 500.0,
+            "walking_distance_km": 26.0,
+            "walking_time_min": 350.0,
+            "transfers": 0,
+            "route_risk": 20.0,
+            "data_coverage_pct": 60.0,
+            "is_connected": True,
+            "all_segments_valid": True,
+            "has_prohibited_segment": False,
+            "segments": [
+                {"mode": "walking", "distance_km": 26.0, "travel_time_min": 350.0, "cost_lkr": 0.0, "segment_risk": 15.0},
+                {"mode": "bus", "distance_km": 100.0, "travel_time_min": 100.0, "cost_lkr": 250.0, "segment_risk": 21.0},
+            ],
+        },
+        {
+            "route_id": "normal_rail_bus",
+            "route_name": "Normal Rail + Bus",
+            "source_algorithm": "DIJKSTRA",
+            "nodes": ["a", "b", "c"],
+            "modes": ["rail", "bus"],
+            "distance_km": 110.0,
+            "travel_time_min": 180.0,
+            "total_cost_lkr": 600.0,
+            "walking_distance_km": 0.8,
+            "walking_time_min": 12.0,
+            "transfers": 1,
+            "route_risk": 22.0,
+            "data_coverage_pct": 60.0,
+            "is_connected": True,
+            "all_segments_valid": True,
+            "has_prohibited_segment": False,
+            "segments": [
+                {"mode": "rail", "distance_km": 50.0, "travel_time_min": 80.0, "cost_lkr": 100.0, "segment_risk": 20.0},
+                {"mode": "walking", "distance_km": 0.8, "travel_time_min": 12.0, "cost_lkr": 0.0, "segment_risk": 22.0},
+                {"mode": "bus", "distance_km": 59.2, "travel_time_min": 88.0, "cost_lkr": 200.0, "segment_risk": 23.0},
+            ],
+        },
+    ]
+    feasible, infeasible, _ = sel.check_feasibility(cands, prefs)
+    assert [c["route_id"] for c in feasible] == ["normal_rail_bus"]
+    assert "max_walking" in infeasible[0]["feasibility"]["failed_constraints"]
+
+    # 3. evaluate_candidate_route: rail->walk->rail transfer counting, continuity gap detection, SCHEDULED_TARIFF & timetable_info
+    ev = sel.evaluate_candidate_route(
+        route_id="ev_1",
+        route_name="Rail Interchange Test",
+        source_algorithm="DIJKSTRA",
+        nodes=["n1", "n2", "n3", "n4"],
+        prefs=prefs,
+        segments_raw=[
+            {"from_node": "n1", "to_node": "n2", "from_name": "Avissawella Railway Station", "to_name": "Kirulapana Railway Station", "mode": "rail", "distance_km": 50.0, "travel_time_min": 90.0, "fare_lkr": 90.0, "from_coord": [6.95, 80.21], "to_coord": [6.88, 79.88]},
+            {"from_node": "n2", "to_node": "n3", "from_name": "Kirulapana Railway Station", "to_name": "Narahenpita Railway Station", "mode": "walking", "distance_km": 0.7, "travel_time_min": 14.0, "fare_lkr": 0.0, "from_coord": [6.88, 79.88], "to_coord": [6.89, 79.875]},
+            {"from_node": "n3", "to_node": "n4", "from_name": "Narahenpita Railway Station", "to_name": "Negombo Railway Station", "mode": "rail", "distance_km": 42.0, "travel_time_min": 65.0, "fare_lkr": 75.0, "from_coord": [6.89, 79.875], "to_coord": [7.21, 79.84]},
+        ],
+    )
+    assert ev["transfers"] == 1
+    assert ev["walking_time_min"] == 14.0
+    assert ev["geographical_continuity"]["is_continuous"] is True
+    assert ev["data_quality"]["cost_status"] == "SCHEDULED_TARIFF"
+    assert "timetable_compatibility_status" in ev["timetable_info"]
+    assert len(ev["timetable_info"]["legs_checked"]) == 2
