@@ -750,6 +750,13 @@ class BestRouteSelector:
                 if ((agg.get("route_risk_score") or 0.0) >= 45.0 or (agg.get("max_segment_risk") or 0.0) >= 60.0)
                 else None
             ),
+            "walking_warning": (
+                f"EXCESSIVE_CONNECTOR_WALKING_WARNING: Includes {walk_km:.2f} km ({walk_min:.0f} min) walking connector "
+                f"(exceeds {DEFAULT_MAX_CONNECTOR_WALK_KM:.1f} km / {DEFAULT_MAX_CONNECTOR_WALK_MIN:.0f} min limit; "
+                f"no closer transit stop in dataset — local tuk-tuk/feeder transport recommended)."
+                if ((modes_used or []) != [] and (walk_km > DEFAULT_MAX_CONNECTOR_WALK_KM or walk_min > DEFAULT_MAX_CONNECTOR_WALK_MIN))
+                else None
+            ),
             "highest_risk_segment": agg["highest_risk_segment"],
             "elevated_hazard_length_km": agg["elevated_hazard_length_km"],
             "elevated_hazard_length_pct": agg["elevated_hazard_length_pct"],
@@ -859,12 +866,13 @@ class BestRouteSelector:
             has_fl = fl_lvl in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING") or (fl_v is not None and fl_v >= 35.0)
             has_wx = (wx_v is not None and wx_v >= 25.0) or bool(s.get("official_weather_warning_active"))
 
-            if has_ls and t_name not in ls_places:
-                ls_places.append(t_name)
-            if has_fl and t_name not in fl_places:
-                fl_places.append(t_name)
-            if has_wx and t_name not in wx_places:
-                wx_places.append(t_name)
+            loc_lbl = f"{f_name}–{t_name} corridor" if (float(s.get("distance_km") or 0.0) >= 50.0 and len(s.get("coords") or []) >= 4) else t_name
+            if has_ls and loc_lbl not in ls_places:
+                ls_places.append(loc_lbl)
+            if has_fl and loc_lbl not in fl_places:
+                fl_places.append(loc_lbl)
+            if has_wx and loc_lbl not in wx_places:
+                wx_places.append(loc_lbl)
 
             active_here: List[str] = []
             if has_fl:
@@ -1428,6 +1436,7 @@ class BestRouteSelector:
         all_feasible: List[Dict[str, Any]],
         profile_name: str,
         weights: Dict[str, float],
+        rank_pos: int = 1,
     ) -> str:
         """
         Generates a dynamic, evidence-based explanation strictly from evaluated route metrics.
@@ -1446,7 +1455,7 @@ class BestRouteSelector:
         parts: List[str] = []
         top_obj = max(weights.items(), key=lambda kv: kv[1])[0]
         parts.append(
-            f"'{r_name}' ({modes}) ranked #1 under the '{profile_name}' profile "
+            f"'{r_name}' ({modes}) ranked #{rank_pos} under the '{profile_name}' profile "
             f"(weights: risk={weights['risk']:.2f}, time={weights['time']:.2f}, cost={weights['cost']:.2f}, "
             f"distance={weights['distance']:.2f}, transfers={weights['transfers']:.2f}; dominant driver: {top_obj})."
         )
@@ -1607,7 +1616,7 @@ class BestRouteSelector:
             c["recommendation_label"] = "#1 Recommended" if rank_idx == 1 else f"#{rank_idx} Alternative"
             if rank_idx == 1 and canonical_profile in _PROFILE_TITLES:
                 c["route_name"] = _PROFILE_TITLES[canonical_profile]
-            c["explanation"] = self.generate_explanation(c, feasible, canonical_profile, weights)
+            c["explanation"] = self.generate_explanation(c, feasible, canonical_profile, weights, rank_pos=rank_idx)
 
         recommended = feasible[0]
 
