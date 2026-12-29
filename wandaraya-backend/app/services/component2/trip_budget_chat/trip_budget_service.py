@@ -71,6 +71,20 @@ class TripBudgetService:
             if str(requested_currency or "LKR").upper() != "LKR" else None
         )
 
+        nights = max(0, max(1, int(days)) - 1)
+        accom_benchmark = (
+            None
+            if accom_known
+            else {
+                "nights": nights,
+                "budget_guesthouse_per_night_lkr": [4500.0, 8500.0],
+                "mid_range_per_night_lkr": [10000.0, 22000.0],
+                "estimated_stay_range_lkr": [round(4500.0 * nights, 2), round(22000.0 * nights, 2)],
+                "status": "UNVERIFIED_BENCHMARK_REFERENCE_ONLY",
+                "excluded_from_confirmed_total": True,
+            }
+        )
+
         return {
             "currency": "LKR",
             "requested_currency": str(requested_currency or "LKR").upper(),
@@ -79,7 +93,7 @@ class TripBudgetService:
             "days": max(1, int(days)),
             "guests": max(1, int(guests)),
             "cost_completeness": cost_completeness,
-            "scheduled_fare_status": "ESTIMATED_FUEL_OR_RENTAL" if transport_is_estimated else "VERIFIED_SCHEDULED_FARES",
+            "scheduled_fare_status": "ESTIMATED_FUEL_OR_RENTAL" if transport_is_estimated else "SCHEDULED_TARIFF",
             "estimated_cost_status": "ESTIMATED_BENCHMARK" if (food_is_estimated or transport_is_estimated) else "NONE",
             "unavailable_cost_categories": unavailable_categories,
             "known_costs_lkr": round(known_costs, 2),
@@ -87,6 +101,7 @@ class TripBudgetService:
             "transportation_cost_lkr": round(float(transport_cost_lkr), 2),
             "accommodation_cost_lkr": round(accom_val, 2) if accom_known else None,
             "accommodation_status": "VERIFIED" if accom_known else "UNAVAILABLE_LIVE_RATE",
+            "accommodation_benchmark_range_lkr": accom_benchmark,
             "daily_food_cost_lkr": round(float(daily_food_lkr), 2),
             "total_food_cost_lkr": round(float(food_cost_lkr), 2),
             "food_status": "ESTIMATED_BENCHMARK" if food_is_estimated else "VERIFIED_MENU",
@@ -97,10 +112,18 @@ class TripBudgetService:
             "unverified_or_excluded_items": unverified_items,
             "refundable_deposit_lkr": round(float(refundable_deposit_lkr), 2),
             "max_budget_lkr": round(float(max_budget_lkr), 2) if max_budget_lkr is not None else None,
+            "transport_only_within_budget": (
+                float(transport_cost_lkr) <= float(max_budget_lkr)
+                if max_budget_lkr is not None else None
+            ),
+            "transport_budget_status": (
+                ("WITHIN_TRANSPORT_BUDGET" if float(transport_cost_lkr) <= float(max_budget_lkr) else "TRANSPORT_OVER_BUDGET")
+                if max_budget_lkr is not None else "NO_BUDGET_CAP"
+            ),
             "budget_remaining_lkr": budget_remaining,
             "budget_exceeded": budget_exceeded,
             "budget_status": (
-                "EXCEEDED" if budget_exceeded
+                "OVER_BUDGET" if budget_exceeded
                 else (
                     "UNCONFIRMED_INCOMPLETE_ESTIMATE"
                     if (budget_remaining is not None and cost_completeness == "INCOMPLETE")

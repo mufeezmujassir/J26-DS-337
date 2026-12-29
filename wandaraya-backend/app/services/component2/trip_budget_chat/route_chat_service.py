@@ -1040,11 +1040,22 @@ class RouteChatbotService:
                         c_str = f"LKR {c_val:,.2f}"
                 else:
                     c_str = "Cost N/A"
-                r_str = f"Risk {st['segment_risk']:.1f}/100" if st.get("segment_risk") is not None else "Risk N/A"
+                if st.get("segment_risk") is not None:
+                    r_str = (
+                        f"Point Risk {st['segment_risk']:.1f}/100"
+                        if float(st.get("distance_km") or 0.0) == 0.0
+                        else f"Risk {st['segment_risk']:.1f}/100"
+                    )
+                else:
+                    r_str = "Risk N/A"
                 stops_note = f" ({len(st['stops'])} stops)" if len(st.get("stops", [])) > 2 else ""
+                if st["mode"] == "walking" and float(st.get("distance_km") or 0.0) == 0.0:
+                    dist_time_str = "Access distance unmodelled (collocated stop coordinates)"
+                else:
+                    dist_time_str = f"{st['distance_km']} km • {t_str}"
                 lines.append(
                     f"{st['step_number']}. {em} **{st['mode'].upper()}**: {st['from_location']} → {st['to_location']}{stops_note} "
-                    f"— {st['distance_km']} km • {t_str} • {c_str} • {r_str} [{st['data_quality']}]"
+                    f"— {dist_time_str} • {c_str} • {r_str} [{st['data_quality']}]"
                 )
             return lines
 
@@ -1163,7 +1174,7 @@ class RouteChatbotService:
                 f"• ⛰️ **Landslide Risk & Warning:** {'⚠️ YES' if ls_info.get('has_risk') else '✓ NO ACTIVE RISK'}{ls_where} — Score **{ls_info.get('score_0_100', 0)}/100** (Peak {ls_info.get('peak_segment_score', 0)}/100, Official NBRO/DMC: `{ls_w_st}`)\n"
                 f"• 🌧️ **Weather Risk & Advisory:** {'⚠️ YES' if wx_info.get('has_risk') else ('❓ FORECAST UNAVAILABLE' if not wx_avail else '✓ NORMAL WEATHER')}{wx_where} — {wx_line_body}"
                 f"{bulletin_line}\n"
-                f"• 🛡️ **Total Route Risk & Safety:** Length-Weighted Risk **{risk_str}** • Safety Score **{safety_str}** • Assessed Coverage **{cov}% ({conf})** • **{miss_pct}% Unknown/Unavailable (NOT assumed safe)** *(Note: Weighted route risk averages all segments, whereas corridor/peak environmental risk reflects localized highland landslide exposure; 100% coverage does not guarantee absolute safety; DMC flood CAP feed is NOT_INTEGRATED)*"
+                f"• 🛡️ **Total Route Risk & Safety:** Length-Weighted Risk **{risk_str}** • Safety Score **{safety_str}** • Assessed Coverage **{cov}% ({conf})** • **{miss_pct}% Unknown/Unavailable (NOT assumed safe)** *(Note: Weighted route risk averages all segments, whereas corridor/peak environmental risk reflects localized highland landslide exposure; 100% coverage does not guarantee absolute safety; DMC/Irrigation HTML flood bulletins are integrated while DMC CAP XML feed is NOT_INTEGRATED)*"
             )
         else:
             flood_line = (
@@ -1183,10 +1194,12 @@ class RouteChatbotService:
             trip_line = f"\n• **Trip Duration:** {trip_days} Day{'s' if trip_days != 1 else ''}{hrs_txt}"
         elif daily_hrs:
             trip_line = f"\n• **Daily Travel Limit:** {daily_hrs:g} hrs/day"
+        walk_warn = rec.get("walking_warning")
+        walk_warn_line = f"\n• 🚶 **Walking Advisory:** ⚠️ {walk_warn}" if walk_warn else ""
         return (
             f"🎯 **Best Recommended Route ({pref.replace('_', ' ').title()}): {origin} → {dest}{date_line}**\n\n"
             f"• **Selected Option:** {rec.get('route_name')} (`{modes}`)\n"
-            f"• **Distance & Time:** {dist} km • {dur_fmt} ({trf} transfer{'s' if trf != 1 else ''}){trip_line}\n"
+            f"• **Distance & Time:** {dist} km • {dur_fmt} ({trf} transfer{'s' if trf != 1 else ''}){trip_line}{walk_warn_line}\n"
             f"• **Estimated Cost:** {cost_str} (for {session.get('num_travellers', 1)} traveller{'s' if session.get('num_travellers', 1) > 1 else ''})\n"
             f"• **Evaluated Set:** {len(ranked)} feasible routes ({pareto_n} Pareto-optimal)"
             f"{route_risk_block}"
@@ -1448,11 +1461,11 @@ class RouteChatbotService:
 
     @staticmethod
     def _mentions_preference(text: str) -> bool:
-        return bool(re.search(r"\b(balance|balanced|safe|safest|safety|fast|fastest|cheap|cheapest|short|shortest|scenic|transfer|transfers)\b", text, re.I))
+        return bool(re.search(r"\b(balance|balanced|best\s+overall|safe|safest|safety|fast|fastest|quickest|cheap|cheapest|short|shortest|scenic|transfer|transfers)\b", text, re.I))
 
     @staticmethod
     def _mentions_constraint(text: str) -> bool:
-        return bool(re.search(r"\b(\d+|lkr|rs|budget|min|minute|hour|hr|traveller|traveler|person|people|hazard|landslide|susceptib|no limit|skip)\b", text, re.I))
+        return bool(re.search(r"\b(\d+|lkr|rs|budget|min|minute|hour|hr|traveller|traveler|person|people|avoid\s+high|avoid\s+risk|avoid\s+landslide|avoid\s+hazard|no limit|skip)\b", text, re.I))
 
     def _apply_mode_answer(self, session: Dict[str, Any], text: str) -> None:
         t = text.lower()
@@ -1473,9 +1486,7 @@ class RouteChatbotService:
             session["public_preferred_fallback"] = has_conditional_fallback
             return
         if (
-            "all" in t
-            or "multimodal" in t
-            or "any" in t
+            re.search(r"\b(all\s+modes|all\s+transport|multimodal|any\s+mode|any\s+transport)\b", t)
             or "include other transport" in t
             or "other transport modes" in t
         ):
@@ -1512,53 +1523,66 @@ class RouteChatbotService:
 
     def _apply_preference_answer(self, session: Dict[str, Any], text: str) -> None:
         t = text.lower()
-        m_prio = re.search(
-            r"\bpriorit(?:ize|ise)\s+(?:the\s+)?(safest|safe|fastest|fast|cheapest|cheap|shortest|short|scenic|balanced|best[- ]balanced|min[- ]transfer)\b",
-            t,
-        )
-        if m_prio:
-            kw = m_prio.group(1)
+
+        def _map_pref_kw(kw: str) -> str:
+            if "balanc" in kw or "overall" in kw:
+                return "best_balanced"
             if kw.startswith("safe"):
-                session["optimization_preference"] = "safest"
-                return
-            if kw.startswith("fast"):
-                session["optimization_preference"] = "fastest"
-                return
-            if kw.startswith("cheap"):
-                session["optimization_preference"] = "cheapest"
-                return
+                return "safest"
+            if kw.startswith("fast") or kw.startswith("quick"):
+                return "fastest"
+            if kw.startswith("cheap") or "low" in kw:
+                return "cheapest"
             if kw.startswith("short"):
-                session["optimization_preference"] = "shortest"
-                return
+                return "shortest"
             if "scenic" in kw:
-                session["optimization_preference"] = "scenic"
-                return
+                return "scenic"
             if "transfer" in kw:
-                session["optimization_preference"] = "min_transfer"
-                return
-            session["optimization_preference"] = "best_balanced"
+                return "min_transfer"
+            return "best_balanced"
+
+        # 1. Explicit preference/goal/switch phrases take precedence; if conflicting
+        #    explicit preferences appear, the last explicit instruction wins.
+        explicit_matches = list(re.finditer(
+            r"(?:\b(?:priorit(?:ize|ise)|prefer|choose|select|want|recommend|show|switch\s+to|goal\s*[:=]?|preference\s*[:=]?)\s+(?:the\s+|a\s+)?)"
+            r"(best[- ]balanced|balanced|best\s+overall|safest|safe|fastest|fast|quickest|cheapest|cheap|lowest[- ]cost|shortest|short|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\b"
+            r"|\b(best[- ]balanced|balanced|best\s+overall|safest|fastest|cheapest|shortest|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\s+(?:route|option|way|path|journey)\b",
+            t,
+        ))
+        if explicit_matches:
+            last_m = explicit_matches[-1]
+            kw = last_m.group(1) or last_m.group(2)
+            session["optimization_preference"] = _map_pref_kw(kw)
             return
-        if "safe" in t or "risk" in t or "hazard" in t:
-            session["optimization_preference"] = "safest"
-        elif "fast" in t or "quick" in t or "time" in t:
-            session["optimization_preference"] = "fastest"
-        elif "cheap" in t or "cost" in t or "low fare" in t:
-            session["optimization_preference"] = "cheapest"
-        elif "short" in t or "dist" in t:
-            session["optimization_preference"] = "shortest"
-        elif "scenic" in t:
-            session["optimization_preference"] = "scenic"
-        elif "transfer" in t:
-            session["optimization_preference"] = "min_transfer"
-        else:
-            session["optimization_preference"] = "best_balanced"
+
+        # 2. Standalone word-boundary preference keywords (never match generic factor
+        #    nouns like "landslide risk", "travel time", or "transport cost" as preferences).
+        standalone_matches = list(re.finditer(
+            r"\b(best[- ]balanced|balanced|best\s+overall|safest|safety|fastest|quickest|cheapest|lowest[- ]cost|shortest|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\b",
+            t,
+        ))
+        if standalone_matches:
+            # Prefer explicit balanced if both balanced and generic "safety" factor appear
+            # without an explicit "safest" keyword.
+            kws = [m.group(1) for m in standalone_matches]
+            if any("balanc" in k or "overall" in k for k in kws) and not any(k == "safest" for k in kws):
+                session["optimization_preference"] = "best_balanced"
+                return
+            session["optimization_preference"] = _map_pref_kw(kws[-1])
+            return
+
+        session["optimization_preference"] = session.get("optimization_preference") or "best_balanced"
 
     def _apply_constraints_answer(self, session: Dict[str, Any], text: str) -> None:
         t = text.lower().replace(",", "")
         if any(w in t for w in ("no limit", "skip", "default", "optimize now")):
             return
-        # Budget (LKR / under X / budget X, or bare number on constraints step)
-        m_bud = re.search(r"(?:budget|under|max budget|lkr|rs\.?)\s*[:=]?\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:lkr|rs\.?)", t)
+        # Budget (LKR / under X / budget X, or bare number on constraints step; strip ISO dates first so "travellers, 2027-02-20" never matches "rs 2027")
+        t_no_dates = re.sub(r"\b20\d{2}-\d{2}-\d{2}\b", " ", t)
+        m_bud = re.search(
+            r"\b(?:budget(?:\s+is)?(?:\s+(?:lkr|rs\.?))?|under|max(?:imum)?\s+budget(?:\s+(?:is|lkr|rs\.?))?|lkr|rs\.?)\s*[:=]?\s*(\d+(?:\.\d+)?)|\b(\d+(?:\.\d+)?)\s*(?:lkr|rs\.?)\b",
+            t_no_dates,
+        )
         if m_bud:
             val = float(m_bud.group(1) or m_bud.group(2))
             session["max_budget_lkr"] = val if val > 0 else None
@@ -1574,8 +1598,11 @@ class RouteChatbotService:
         if m_days:
             d_val = max(1, min(30, int(m_days.group(1))))
             session["trip_days"] = d_val
-        # Max duration / daily travel hours
-        m_dur = re.search(r"(?:max|under)?\s*(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)", t)
+        # Max duration / daily travel hours (require explicit limit keyword so "75 min walk" or "10 min headway" is never misread)
+        m_dur = re.search(
+            r"\b(?:max(?:imum)?\s*(?:duration|travel\s*time)?|under|within|less\s+than|up\s+to|duration\s*[:=]?)\s*(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)\b(?!\s*(?:walk|walking|headway))",
+            t,
+        )
         if m_dur:
             session["max_duration_min"] = float(m_dur.group(1))
         m_hr = re.search(r"(?:max|under)?\s*(\d+(?:\.\d+)?)\s*(?:hours|hour|hrs|hr)(?:\s*(?:per\s+day|/\s*day|a\s+day|daily))?", t)
@@ -1622,6 +1649,15 @@ class RouteChatbotService:
             session["travel_date"] = parsed_dates[0][1]
             if len(parsed_dates) >= 2:
                 session["return_date"] = parsed_dates[1][1]
+                if session.get("trip_days") is None:
+                    try:
+                        from datetime import date as _d_cls
+                        d1 = _d_cls.fromisoformat(session["travel_date"])
+                        d2 = _d_cls.fromisoformat(session["return_date"])
+                        if d2 >= d1:
+                            session["trip_days"] = max(1, min(30, (d2 - d1).days + 1))
+                    except Exception:
+                        pass
         # Safety preferences (only trigger strict hazard exclusion on explicit avoid/exclude requests, not "considering susceptibility")
         if any(w in t for w in ("avoid high", "avoid risk", "avoid landslide", "avoid hazard", "avoid susceptibility", "exclude hazard", "strict hazard")):
             session["avoid_high_susceptibility"] = True
