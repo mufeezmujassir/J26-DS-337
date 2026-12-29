@@ -300,6 +300,10 @@ class SessionFlow:
         self.adaptive_counters = AdaptiveCounters()
         # Extraction failure count only (no prompt or message text).
         self.llm_failure_count = 0
+        # LLM call counters (counts only; no prompt or message text).
+        self.llm_calls = 0
+        self.llm_failures = 0
+        self.llm_fallback_used = 0
 
     @property
     def llm_active(self) -> bool:
@@ -494,14 +498,24 @@ class SessionFlow:
             llm_result = extract_llm_fields(session.messages, self.config, self.llm_client)
         except LLMClientError as exc:
             self.llm_failure_count += 1
+            model_name = getattr(self.llm_client, "last_model_used", None) or getattr(self.llm_client, "model_name", None)
             LOGGER.warning(
-                "session llm extraction failed exception=%s; continuing rules-only",
+                "session llm extraction failed exception=%s error=%s model=%s; continuing rules-only",
                 type(exc).__name__,
+                str(exc),
+                model_name,
             )
             llm_result = LLMExtractionResult(skipped=True, error_failed=True, failure_count=1)
         else:
             self.llm_failure_count += int(llm_result.failure_count or 0)
+        self.llm_calls = int(getattr(self.llm_client, "llm_calls", self.llm_calls) or 0)
+        self.llm_failures = int(getattr(self.llm_client, "llm_failures", self.llm_failures) or 0)
+        self.llm_fallback_used = int(getattr(self.llm_client, "llm_fallback_used", self.llm_fallback_used) or 0)
         merged = merge_extraction(rule_result, llm_result, self.config)
+        # Sync counters from client (counts only).
+        self.llm_calls = int(getattr(self.llm_client, "llm_calls", self.llm_calls) or 0)
+        self.llm_failures = int(getattr(self.llm_client, "llm_failures", self.llm_failures) or 0)
+        self.llm_fallback_used = int(getattr(self.llm_client, "llm_fallback_used", self.llm_fallback_used) or 0)
 
         # Apply merged LLM-origin fuzzy fields only (rules already applied).
         for field in merged.fields:

@@ -285,9 +285,12 @@ def extract_llm_fields(
     except LLMClientError as exc:
         result.error_failed = True
         result.failure_count = 1
+        model_name = getattr(client, "last_model_used", None) or getattr(client, "model_name", None)
         LOGGER.warning(
-            "llm extraction failed exception=%s; continuing rules-only",
+            "llm extraction failed exception=%s error=%s model=%s; continuing rules-only",
             type(exc).__name__,
+            str(exc),
+            model_name,
         )
         return result
     LOGGER.info("llm extraction response received response_chars=%d", len(raw))

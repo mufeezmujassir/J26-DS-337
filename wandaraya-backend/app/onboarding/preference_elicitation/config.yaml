@@ -83,7 +83,9 @@ llm:
   provider: gemini
   api_key_env_name: GEMINI_API_KEY
   model: gemini-3.5-flash-lite  # UNVERIFIED PLACEHOLDER
+  fallback_model: gemini-3.5-flash
   timeout_seconds: 20
+  max_retries: 1
   temperature: 0.0
   max_output_tokens: 512
   strict_json: true

@@ -92,7 +92,11 @@ def test_gemini_client_calls_mocked_google_genai_api(monkeypatch):
     text = client.complete("hello")
 
     assert text == '{"ok": true}'
-    assert FakeClient.last_instance.kwargs == {"api_key": "fake-value"}
+    assert FakeClient.last_instance.kwargs["api_key"] == "fake-value"
+    # Confirmed google-genai HttpOptions.timeout is milliseconds.
+    assert FakeClient.last_instance.kwargs["http_options"]["timeout"] == 20000
+    assert FakeClient.last_instance.kwargs["http_options"]["retry_options"]["attempts"] == 1
+    assert FakeClient.last_instance.kwargs["http_options"]["retry_options"]["http_status_codes"] == [429, 500, 503]
     assert FakeClient.last_instance.models.calls == [
         {
             "model": "gemini-test-model",
@@ -113,4 +117,5 @@ def test_gemini_client_reads_key_by_name(monkeypatch):
         client.complete("hello")
 
     assert str(exc.value) == "MISSING_KEY is not set"
+
 

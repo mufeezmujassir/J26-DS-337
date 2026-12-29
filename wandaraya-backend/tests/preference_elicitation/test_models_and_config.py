@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -150,8 +150,8 @@ def test_load_config_model_name_marked_placeholder_in_file() -> None:
     config_path = Path("app/onboarding/preference_elicitation/config.yaml")
     text = config_path.read_text(encoding="utf-8")
     assert "UNVERIFIED PLACEHOLDER" in text
-    assert "gemini-3.8-flash" in text
-    assert load_config()["llm"]["model"] == "gemini-3.8-flash"
+    assert "gemini-3.5-flash-lite" in text
+    assert load_config()["llm"]["model"] == "gemini-3.5-flash-lite"
 
 
 def test_load_config_rejects_missing_top_level_key(tmp_path: Path) -> None:
@@ -195,3 +195,4 @@ def test_ppe_area_ids_exist_in_mapper_area_definitions() -> None:
 
     assert not missing, f"PPE area ids not found in mapper area_definitions: {missing}"
     assert not extra, f"Mapper area ids missing from PPE config: {extra}"
+

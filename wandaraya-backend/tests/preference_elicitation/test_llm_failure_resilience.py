@@ -286,4 +286,7 @@ def test_empty_message_returns_422_not_500(monkeypatch) -> None:
 
 
 def test_config_llm_model_value() -> None:
-    assert load_config()["llm"]["model"] == "gemini-3.8-flash"
+    cfg = load_config()
+    assert cfg["llm"]["model"] == "gemini-3.5-flash-lite"
+    assert cfg["llm"]["fallback_model"] == "gemini-3.5-flash"
+

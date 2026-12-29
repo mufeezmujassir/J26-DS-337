@@ -100,6 +100,14 @@ def load_config(path: Path | None = None) -> Dict[str, Any]:
     window = llm.get("message_window", 50)
     if not isinstance(window, int) or isinstance(window, bool) or window < 1:
         raise PPEConfigError("llm.message_window must be a positive integer")
+    max_retries = llm.get("max_retries", 1)
+    if not isinstance(max_retries, int) or isinstance(max_retries, bool) or max_retries < 0:
+        raise PPEConfigError("llm.max_retries must be a non-negative integer")
+    fallback_model = llm.get("fallback_model")
+    if fallback_model is not None and (
+        not isinstance(fallback_model, str) or not fallback_model.strip()
+    ):
+        raise PPEConfigError("llm.fallback_model must be a non-empty string when set")
 
     cap = data.get("llm_max_confidence")
     if not isinstance(cap, (int, float)) or isinstance(cap, bool) or not 0.0 <= float(cap) <= 1.0:
