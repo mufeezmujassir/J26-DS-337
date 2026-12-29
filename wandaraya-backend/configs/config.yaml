@@ -184,3 +184,36 @@ decision:
       by_method_figure: "reports/figures/consensus_by_method.png"
       sensitivity_figure: "reports/figures/consensus_sensitivity.png"
       distribution_figure: "reports/figures/consensus_distribution.png"
+
+#  TF-IDF Preference Category Classification Baseline (Step 5b)
+preference_baseline:
+  categories:
+    - "Destination"
+    - "Activity"
+    - "Budget"
+    - "Food"
+    - "Accommodation"
+    - "Schedule"
+    - "Transport"
+    - "Travel Style"
+  dataset:
+    data_dir: "data/group_decision_custom"
+    train_file: "train.json"
+    val_file: "val.json"
+    test_file: "test.json"
+  vectorizer:
+    ngram_range: [1, 2]
+    max_features: 30000
+    sublinear_tf: true
+  classifier:
+    solver: "lbfgs"
+    max_iter: 1000
+    class_weight: "balanced"
+    n_jobs: 1
+  threshold_tuning:
+    min_threshold: 0.05
+    max_threshold: 0.95
+    step: 0.02
+  paths:
+    results_json: "reports/baseline_preference_results.json"
+    f1_figure: "reports/figures/baseline_preference_f1.png"
