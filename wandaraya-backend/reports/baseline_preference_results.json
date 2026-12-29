@@ -1,0 +1,123 @@
+{
+  "seed": 42,
+  "threshold": 0.45,
+  "validation_macro_f1": 0.48,
+  "categories": [
+    "Destination",
+    "Activity",
+    "Budget",
+    "Food",
+    "Accommodation",
+    "Schedule",
+    "Transport",
+    "Travel Style"
+  ],
+  "split_sizes": {
+    "train": 95,
+    "validation": 20,
+    "test": 22
+  },
+  "config": {
+    "dataset": {
+      "data_dir": "data/group_decision_custom",
+      "train_file": "train.json",
+      "val_file": "val.json",
+      "test_file": "test.json"
+    },
+    "vectorizer": {
+      "ngram_range": [
+        1,
+        2
+      ],
+      "max_features": 30000,
+      "sublinear_tf": true
+    },
+    "classifier": {
+      "solver": "lbfgs",
+      "max_iter": 1000,
+      "class_weight": "balanced",
+      "n_jobs": 1
+    },
+    "threshold_tuning": {
+      "min_threshold": 0.05,
+      "max_threshold": 0.95,
+      "step": 0.02
+    }
+  },
+  "test_metrics": {
+    "subset_accuracy": 0.0909,
+    "micro_precision": 0.3611,
+    "micro_recall": 0.4643,
+    "micro_f1": 0.4062,
+    "macro_precision": 0.5228,
+    "macro_recall": 0.5021,
+    "macro_f1": 0.4159,
+    "weighted_precision": 0.559,
+    "weighted_recall": 0.4643,
+    "weighted_f1": 0.4324,
+    "per_class": {
+      "Destination": {
+        "precision": 0.5714,
+        "recall": 0.6667,
+        "f1": 0.6154,
+        "support": 6
+      },
+      "Activity": {
+        "precision": 0.25,
+        "recall": 1.0,
+        "f1": 0.4,
+        "support": 2
+      },
+      "Budget": {
+        "precision": 0.5,
+        "recall": 0.2,
+        "f1": 0.2857,
+        "support": 5
+      },
+      "Food": {
+        "precision": 0.5,
+        "recall": 0.4,
+        "f1": 0.4444,
+        "support": 5
+      },
+      "Accommodation": {
+        "precision": 0.25,
+        "recall": 0.5,
+        "f1": 0.3333,
+        "support": 2
+      },
+      "Schedule": {
+        "precision": 0.1111,
+        "recall": 0.5,
+        "f1": 0.1818,
+        "support": 2
+      },
+      "Transport": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667,
+        "support": 2
+      },
+      "Travel Style": {
+        "precision": 1.0,
+        "recall": 0.25,
+        "f1": 0.4,
+        "support": 4
+      }
+    },
+    "no_preference": {
+      "total": 2,
+      "correct": 1,
+      "accuracy": 0.5,
+      "predicted_no_preference_total": 6
+    }
+  },
+  "no_preference_metrics": {
+    "total": 2,
+    "correct": 1,
+    "accuracy": 0.5,
+    "predicted_no_preference_total": 6
+  },
+  "conflict_type_status": "conflict_type metadata is not present in the provided split files; per-conflict-type breakdown could not be computed.",
+  "by_conflict_type": {}
+}
