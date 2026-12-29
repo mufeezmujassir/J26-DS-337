@@ -1,0 +1,208 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>K15 Route Optimization Progress — WANDARAYA</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'deep-navy': '#073B66',
+        'ocean-blue': '#146C94',
+        'ai-accent': '#19A7A0',
+        'on-ai-accent': '#0F172A',
+        'ai-accent-text': '#006A65',
+        'light-cyan': '#DDF5F6',
+        'on-light-cyan': '#073B66',
+        'warm-ivory': '#FFF9F0',
+        'dark-navy': '#0F172A',
+        'slate-grey': '#64748B',
+        'light-grey': '#E2E8F0',
+        'success': '#22C55E',
+        'on-success': '#0F172A',
+        'success-text': '#166534',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#166534',
+        'warning': '#F59E0B',
+        'on-warning': '#0F172A',
+        'warning-text': '#92400E',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#92400E',
+        'coral': '#E85D5D',
+        'on-coral': '#0F172A',
+        'primary': '#073B66',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#D2E4FF',
+        'on-primary-container': '#001C37',
+        'secondary': '#146C94',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#C6E7FF',
+        'on-secondary-container': '#001E2D',
+        'soft-accent': '#DDF5F6',
+        'on-soft-accent': '#073B66',
+        'background': '#FFF9F0',
+        'on-background': '#0F172A',
+        'surface': '#FFFFFF',
+        'on-surface': '#0F172A',
+        'surface-variant': '#F8FAFC',
+        'on-surface-variant': '#475569',
+        'text': '#0F172A',
+        'muted': '#64748B',
+        'outline': '#64748B',
+        'border': '#E2E8F0',
+        'alert': '#E85D5D',
+        'on-alert': '#0F172A',
+        'error': '#E85D5D',
+        'on-error': '#0F172A',
+        'error-text': '#B42318',
+        'error-container': '#FFEDEB',
+        'on-error-container': '#B42318',
+        'primary-95': '#EAF1FF',
+        'primary-90': '#D2E4FF',
+        'primary-30': '#1C4974',
+        'secondary-95': '#E4F3FF',
+        'tertiary-95': '#B1FFF8',
+        'tertiary-40': '#006A65',
+        'tertiary-30': '#00504C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'section': '48px',
+        'touch-target': '48px',
+      },
+      fontFamily: {
+        'display': ['"Urbanist"', 'sans-serif'],
+        'headline': ['"Urbanist"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-brand': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '800' }],
+        'headline-lg': ['26px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '500' }],
+        'sinhala-body': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+        'sheet-expand': '280ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'sheet-expand': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'sheet-expand': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@600;700;800&amp;family=Inter:wght@400;500;600&amp;family=Noto+Sans+Sinhala:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-background text-on-background font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-background flex flex-col justify-between" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <header class="sticky top-0 z-20 bg-surface border-b border-border">
+      <div class="px-page-margin py-sm flex items-center justify-between gap-sm">
+        <div class="flex items-center gap-sm min-w-0">
+          <button type="button" aria-label="Back to Chats" class="w-touch-target h-touch-target rounded-full flex items-center justify-center text-on-surface hover:bg-soft-accent shrink-0">
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">arrow_back</span>
+          </button>
+          <div class="flex flex-col min-w-0">
+            <h1 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-primary truncate">Hill Country &amp; Coast</h1>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-ai-accent-text">Optimizing your route…</span>
+          </div>
+        </div>
+        <button type="button" aria-label="Chat options" class="w-touch-target h-touch-target rounded-full flex items-center justify-center text-on-surface hover:bg-soft-accent shrink-0">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">more_vert</span>
+        </button>
+      </div>
+      <div class="px-page-margin py-xs bg-surface-variant border-t border-border flex items-center gap-xs overflow-x-auto">
+        <span data-design-text-token="label-md" class="font-label text-label-md px-sm py-xs rounded-full bg-success-container text-success-text whitespace-nowrap">2. Places ✓</span>
+        <span class="material-symbols-outlined text-[14px] text-muted shrink-0" aria-hidden="true">chevron_right</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md px-sm py-xs rounded-full bg-primary/10 text-primary border border-primary/20 whitespace-nowrap">3. Route</span>
+        <span class="material-symbols-outlined text-[14px] text-muted shrink-0" aria-hidden="true">chevron_right</span>
+        <span data-design-text-token="label-md" class="font-label text-label-md px-sm py-xs rounded-full text-muted whitespace-nowrap">4. Stays</span>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin py-lg flex flex-col gap-md">
+      <!-- Pinned Confirmed Places -->
+      <div class="bg-surface rounded-lg border border-border p-md flex items-center justify-between gap-sm">
+        <div class="flex items-center gap-sm min-w-0">
+          <span class="material-symbols-outlined text-[20px] text-primary shrink-0" aria-hidden="true">lock</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface truncate">4 confirmed stops · Colombo start · 5 days</span>
+        </div>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-secondary shrink-0">Locked</span>
+      </div>
+
+      <!-- Route Optimization Progress Card -->
+      <article class="bg-soft-accent border border-ai-accent/40 rounded-lg p-lg flex flex-col gap-md">
+        <div class="flex items-center justify-between gap-sm">
+          <div class="flex items-center gap-sm">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrARATZTO2Z3ywUR9LFrPwNAodjnUcutKfYpLsg-aCVNvGgZTY5RpGaIdIoDKC3T5EzVUE9ArP_YFTdsFkjiLGuXRPb5UP_akTL8DNlQPDV8BoQbMGafju2rnXlJoCOBUl-gvbyi6KNyIC-yPt_p1lwVLD3e9WOUR7lLa6Gv9t1xMEQed4NHCwa38991eV735Y_VmMcbeF2_JDjlFjFZCXls0UmBNswZxN8j8XP7YSrHLMtz8qisp9CZ0igI" alt="WANDARAYA" class="w-8 h-8 object-contain rounded-full bg-surface p-xs border border-border">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-primary">Optimizing your route</span>
+          </div>
+          <button type="button" data-design-text-token="label-md" class="font-label text-label-md text-on-soft-accent hover:text-error-text">Cancel</button>
+        </div>
+
+        <ul class="bg-surface rounded-md border border-border p-md flex flex-col gap-sm">
+          <li class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-[18px] text-success-text" aria-hidden="true">check_circle</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface">Sequenced Kandy → Ella → Galle → Weligama</span>
+          </li>
+          <li class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-[18px] text-secondary animate-spin" aria-hidden="true">progress_activity</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-primary">Checking Kandy–Ella scenic train &amp; road times…</span>
+          </li>
+          <li class="flex items-center gap-sm text-muted">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">radio_button_unchecked</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm">Comparing LKR 120,000 budget options</span>
+          </li>
+        </ul>
+      </article>
+    </main>
+
+    <footer class="sticky bottom-0 z-20 bg-surface border-t border-border px-page-margin py-sm flex items-center gap-sm">
+      <input type="text" placeholder="Chat stays open while optimizing…" class="min-h-touch-target flex-1 rounded-md border border-border bg-background px-md py-sm text-body-md text-on-surface placeholder:text-muted focus:border-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary">
+      <button type="button" aria-label="Send message" class="w-touch-target h-touch-target rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">send</span>
+      </button>
+    </footer>
+  </div>
+
+
+</body></html>
