@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Dict, List, Optional, Sequence
@@ -12,8 +13,19 @@ from app.onboarding.vibe_destination_mapping.models import PPEProfile
 from app.onboarding.vibe_destination_mapping.ppe_adapter import PPEAdapter
 
 from .adaptive_question import AdaptiveCounters, adapt_question_text
-from .answer_handler import apply_answer
-from .gap_analysis import analyze_gaps
+from .answer_handler import (
+    DONT_KNOW_WORDS,
+    NO_WORDS,
+    SKIP_WORDS,
+    TRIP_TYPE_VALUES,
+    YES_WORDS,
+    apply_answer,
+)
+from .gap_analysis import (
+    CONTRADICTION_CHILDREN_GROUP,
+    CONTRADICTION_KEYS,
+    analyze_gaps,
+)
 from .llm_client import LLMClient, LLMClientError
 from .llm_extractor import LLMExtractionResult, extract_all, extract_llm_fields, merge_extraction
 from .models import (
@@ -48,6 +60,109 @@ def _has_value(value: Any) -> bool:
     return True
 
 
+_VIBE_PHRASES_MAX = 5
+
+_GROUP_SIZE_EXPLICIT_RE = re.compile(r"\bgroup\s*size\b[^\d]{0,12}(\d{1,2})\b", re.IGNORECASE)
+_GROUP_ALONE_PHRASES = ("just me", "only me", "just myself", "by myself", "alone")
+_NO_CHILDREN_PHRASES = (
+    "no children",
+    "no child",
+    "no kids",
+    "no kid",
+    "children no",
+    "kids no",
+    "without children",
+    "without kids",
+    "without child",
+    "no lamai",
+    "don't have children",
+    "do not have children",
+)
+_YES_CHILDREN_PHRASES = (
+    "with children",
+    "with kids",
+    "children coming",
+    "kids coming",
+    "children are coming",
+    "kids are coming",
+)
+_TRIP_TYPE_SI_MAP = {
+    "හනිමූන්": "honeymoon",
+    "මිතුරන්": "friends",
+    "පවුල": "family",
+    "තනි": "solo",
+}
+
+
+def _as_phrase_list(value: Any) -> List[str]:
+    """Normalise a vibe_phrases value (str or list) into valid phrase strings."""
+    raw_items: List[Any]
+    if isinstance(value, str):
+        raw_items = [value]
+    elif isinstance(value, (list, tuple)):
+        raw_items = list(value)
+    else:
+        return []
+    out: List[str] = []
+    for item in raw_items:
+        if not isinstance(item, str):
+            continue
+        cleaned = item.strip()
+        if cleaned and 1 <= len(cleaned) <= 80:
+            out.append(cleaned)
+    return out
+
+
+def _merge_phrase_lists(*values: Any, cap: int = _VIBE_PHRASES_MAX) -> List[str]:
+    """Merge phrase values into a de-duplicated list capped at ``cap`` items."""
+    merged: List[str] = []
+    for value in values:
+        for phrase in _as_phrase_list(value):
+            if phrase not in merged:
+                merged.append(phrase)
+                if len(merged) >= cap:
+                    return merged
+    return merged
+
+
+def _collect_vibe_phrases(state: Optional[FieldState]) -> List[str]:
+    """Collect merged vibe_phrases from a FieldState without conflict semantics."""
+    if state is None:
+        return []
+    member_lists = list(state.member_values.values()) if isinstance(state.member_values, dict) else []
+    return _merge_phrase_lists(state.value, *member_lists)
+
+
+def _norm_reply_text(text: str) -> str:
+    return " ".join((text or "").strip().lower().split())
+
+
+def _ascii_word_in(word: str, text_norm: str) -> bool:
+    pattern = r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])"
+    return re.search(pattern, text_norm, re.IGNORECASE) is not None
+
+
+def _mark_bucket(session: SessionState, field_name: str, bucket: str) -> None:
+    """Record answer/skip/dont_know bucket without re-asking (session_flow local)."""
+    if field_name not in session.asked_fields:
+        session.asked_fields.append(field_name)
+    if bucket == "answered":
+        if field_name not in session.answered_fields:
+            session.answered_fields.append(field_name)
+        session.skipped_fields = [f for f in session.skipped_fields if f != field_name]
+        session.dont_know_fields = [f for f in session.dont_know_fields if f != field_name]
+    elif bucket == "dont_know":
+        if field_name not in session.dont_know_fields:
+            session.dont_know_fields.append(field_name)
+        session.answered_fields = [f for f in session.answered_fields if f != field_name]
+        session.skipped_fields = [f for f in session.skipped_fields if f != field_name]
+    else:
+        if field_name not in session.skipped_fields:
+            session.skipped_fields.append(field_name)
+        session.answered_fields = [f for f in session.answered_fields if f != field_name]
+        session.dont_know_fields = [f for f in session.dont_know_fields if f != field_name]
+
+
 def _field_confidence_map(session: SessionState) -> Dict[str, float]:
     return {name: float(state.confidence) for name, state in session.field_states.items()}
 
@@ -71,9 +186,12 @@ def _conservative_conflict_value(field_name: str, values: List[Any]) -> Any:
 
 
 def _collect_conflicts_for_build(session: SessionState) -> List[FieldConflict]:
-    conflicts: List[FieldConflict] = list(session.conflicts)
+    # vibe_phrases are merged across members and never reported as a conflict.
+    conflicts: List[FieldConflict] = [c for c in session.conflicts if c.field_name != "vibe_phrases"]
     # also include field-level conflicts
     for name, state in session.field_states.items():
+        if name == "vibe_phrases":
+            continue
         if state.conflict is not None and all(c.field_name != name for c in conflicts):
             conflicts.append(state.conflict)
     return conflicts
@@ -211,7 +329,7 @@ def build_result(session: SessionState, config: Dict[str, Any]) -> PPEBuildResul
         maybe_set(name)
 
     # list fields
-    for name in ["avoid_tags", "must_include_areas", "exclude_areas", "vibe_phrases"]:
+    for name in ["avoid_tags", "must_include_areas", "exclude_areas"]:
         st = session.field_states.get(name)
         if st is None or not _has_value(st.value):
             continue
@@ -220,6 +338,11 @@ def build_result(session: SessionState, config: Dict[str, Any]) -> PPEBuildResul
             profile_data[name] = val
         elif val is not None:
             profile_data[name] = [val]
+
+    # vibe_phrases: de-duplicated union across members, cap 5, never a conflict
+    vp_values = _collect_vibe_phrases(session.field_states.get("vibe_phrases"))
+    if vp_values:
+        profile_data["vibe_phrases"] = vp_values[:_VIBE_PHRASES_MAX]
 
     # interest_vector not produced by rules/llm in this module (only tags) - leave absent unless known
     iv = session.field_states.get("interest_vector")
@@ -345,8 +468,91 @@ class SessionFlow:
             if msg.member_id not in session.member_ids:
                 session.member_ids.append(msg.member_id)
 
+    def _merge_vibe_phrases_field(self, session: SessionState, field: ExtractedField) -> None:
+        """Merge vibe_phrases across members into a de-duplicated list capped at 5.
+
+        Never sets a conflict for vibe_phrases.
+        """
+        existing = session.field_states.get("vibe_phrases")
+        incoming = _as_phrase_list(field.value)
+        member_values: Dict[str, Any] = (
+            dict(existing.member_values) if existing and isinstance(existing.member_values, dict) else {}
+        )
+        if field.member_id:
+            member_values[field.member_id] = _merge_phrase_lists(
+                member_values.get(field.member_id), incoming
+            )
+
+        if existing is None:
+            merged_value = _merge_phrase_lists(incoming)
+            status = "missing"
+            if merged_value:
+                status = "confident" if field.confidence >= 0.6 else "tentative"
+            session.field_states["vibe_phrases"] = FieldState(
+                field_name="vibe_phrases",
+                value=merged_value,
+                confidence=field.confidence if merged_value else 0.0,
+                status=status,
+                source_message_ids=[field.source_message_id] if field.source_message_id else [],
+                extractor=field.extractor,
+                source_extractors=[field.extractor] if field.extractor else [],
+                evidence_snippet=field.evidence_snippet,
+                evidence_source=field.evidence_source,
+                member_values=member_values,
+                conflict=None,
+            )
+        else:
+            if field.source_message_id and field.source_message_id not in existing.source_message_ids:
+                existing.source_message_ids.append(field.source_message_id)
+            if field.extractor and field.extractor not in existing.source_extractors:
+                existing.source_extractors.append(field.extractor)
+            if field.extractor and not existing.extractor:
+                existing.extractor = field.extractor
+            merged_value = _merge_phrase_lists(existing.value, incoming)
+            existing.value = merged_value
+            existing.member_values = member_values
+            existing.conflict = None
+            if merged_value:
+                existing.confidence = max(float(existing.confidence), float(field.confidence))
+                existing.status = "confident" if existing.confidence >= 0.6 else "tentative"
+            session.field_states["vibe_phrases"] = existing
+
+        session.conflicts = [c for c in session.conflicts if c.field_name != "vibe_phrases"]
+
+    def _normalize_vibe_phrases_state(
+        self,
+        session: SessionState,
+        *,
+        prior_phrases: Optional[List[str]] = None,
+        prior_member_values: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Ensure stored vibe_phrases state is a de-duplicated list capped at 5, no conflict."""
+        st = session.field_states.get("vibe_phrases")
+        if st is None:
+            return
+        if prior_phrases or prior_member_values:
+            combined_members: Dict[str, Any] = {}
+            current_members = st.member_values if isinstance(st.member_values, dict) else {}
+            for source in (prior_member_values or {}, current_members):
+                for member_id, vals in source.items():
+                    combined_members[member_id] = _merge_phrase_lists(
+                        combined_members.get(member_id), vals
+                    )
+            st.member_values = combined_members
+            st.value = _merge_phrase_lists(prior_phrases or [], st.value, *combined_members.values())
+        st.value = _collect_vibe_phrases(st)
+        st.conflict = None
+        if st.status == "conflicted":
+            st.status = "confident" if st.confidence >= 0.6 and st.value else ("tentative" if st.value else "missing")
+        session.field_states["vibe_phrases"] = st
+        session.conflicts = [c for c in session.conflicts if c.field_name != "vibe_phrases"]
+
     def _merge_field_state(self, session: SessionState, field: ExtractedField) -> None:
         """Merge a single extracted field into session state (non-answer source)."""
+        if field.field_name == "vibe_phrases":
+            self._merge_vibe_phrases_field(session, field)
+            return
+
         existing = session.field_states.get(field.field_name)
         # Do not overwrite answer-provided values.
         if existing and (existing.extractor == "answer" or "answer" in existing.source_extractors):
@@ -519,9 +725,16 @@ class SessionFlow:
 
         # Apply merged LLM-origin fuzzy fields only (rules already applied).
         for field in merged.fields:
-            if field.extractor == "llm":
+            if field.extractor == "llm" and field.field_name != "vibe_phrases":
+                self._merge_field_state(session, field)
+        # vibe_phrases: merge every guarded LLM phrase item across members without
+        # conflict semantics (merge_extraction keeps only one per field name).
+        for field in llm_result.fields:
+            if field.field_name == "vibe_phrases":
                 self._merge_field_state(session, field)
         for conflict in merged.conflicts:
+            if conflict.field_name == "vibe_phrases":
+                continue
             # record but do not overwrite answer/rule states beyond merge logic
             session.conflicts = [c for c in session.conflicts if c.field_name != conflict.field_name] + [conflict]
             st = session.field_states.get(conflict.field_name)
@@ -529,6 +742,7 @@ class SessionFlow:
                 st.conflict = conflict
                 st.confidence = max(0.0, min(1.0, st.confidence))
                 session.field_states[conflict.field_name] = st
+        self._normalize_vibe_phrases_state(session)
         session.llm_extracted = True
 
     def _finalize_if_needed(self, session: SessionState) -> Optional[PPEBuildResult]:
@@ -560,9 +774,14 @@ class SessionFlow:
 
     def _next_step(self, session: SessionState) -> StepResult:
         gap = analyze_gaps(session, self.config)
+        next_is_contradiction = (
+            gap.next_question is not None
+            and gap.next_question.field_name in CONTRADICTION_KEYS
+        )
 
-        # Stop when required fields are known and confirmed.
-        if self._required_complete(session, gap.gaps):
+        # Stop when required fields are known and confirmed (unless a consistency
+        # contradiction still needs its single clarifying question first).
+        if not next_is_contradiction and self._required_complete(session, gap.gaps):
             result = self._complete(session, "required_fields_complete")
             return StepResult(session=session, question=None, result=result, complete=True)
 
@@ -655,6 +874,147 @@ class SessionFlow:
 
         return self._next_step(session)
 
+    def _contradiction_answer_updates(
+        self,
+        session: SessionState,
+        key: str,
+        reply: ChatMessage,
+        reference_date: date,
+    ) -> Dict[str, Any]:
+        """Parse a consistency clarification reply into target field updates."""
+        text = reply.original_text or reply.normalised_text or ""
+        n = _norm_reply_text(text)
+        updates: Dict[str, Any] = {}
+
+        group_size_val: Optional[int] = None
+        m_gs = _GROUP_SIZE_EXPLICIT_RE.search(text)
+        if m_gs:
+            group_size_val = int(m_gs.group(1))
+        elif n.isdigit():
+            group_size_val = int(n)
+        elif any(p in n for p in _GROUP_ALONE_PHRASES):
+            group_size_val = 1
+        else:
+            rule_result = extract_rules([reply], self.config, reference_date=reference_date)
+            for rf in rule_result.fields:
+                if rf.field_name == "group_size" and isinstance(rf.value, int) and not isinstance(rf.value, bool):
+                    group_size_val = int(rf.value)
+
+        if group_size_val is not None and not (1 <= group_size_val <= 99):
+            group_size_val = None
+
+        trip_type_val: Optional[str] = None
+        for candidate in sorted(TRIP_TYPE_VALUES):
+            if _ascii_word_in(candidate, n):
+                trip_type_val = candidate
+                break
+        if trip_type_val is None:
+            for si_word, canonical in _TRIP_TYPE_SI_MAP.items():
+                if si_word in n:
+                    trip_type_val = canonical
+                    break
+
+        has_children_val: Optional[bool] = None
+        if any(p in n for p in _NO_CHILDREN_PHRASES) or n in NO_WORDS:
+            has_children_val = False
+        elif key == CONTRADICTION_CHILDREN_GROUP and n in YES_WORDS:
+            has_children_val = True
+        elif any(p in n for p in _YES_CHILDREN_PHRASES):
+            has_children_val = True
+
+        if key == CONTRADICTION_CHILDREN_GROUP:
+            if has_children_val is not None:
+                updates["has_children"] = has_children_val
+            if group_size_val is not None:
+                updates["group_size"] = group_size_val
+        else:
+            if group_size_val is not None:
+                updates["group_size"] = group_size_val
+            if trip_type_val is not None:
+                updates["trip_type"] = trip_type_val
+
+        return updates
+
+    def _set_contradiction_field_answer(
+        self,
+        session: SessionState,
+        field_name: str,
+        value: Any,
+        reply: ChatMessage,
+    ) -> None:
+        """Store an explicit user correction for a profile field from a consistency reply."""
+        q_cfg = self.config.get("questions", {}) if isinstance(self.config, dict) else {}
+        try:
+            conf = float(q_cfg.get("answer_confidence", 0.9))
+        except (TypeError, ValueError):
+            conf = 0.9
+        conf = max(0.0, min(1.0, conf))
+        existing = session.field_states.get(field_name)
+        msg_ids = list(existing.source_message_ids) if existing else []
+        if reply.message_id and reply.message_id not in msg_ids:
+            msg_ids.append(reply.message_id)
+        member_values = {reply.member_id: value} if reply.member_id else {}
+        session.field_states[field_name] = FieldState(
+            field_name=field_name,
+            value=value,
+            confidence=conf,
+            status="confident",
+            source_message_ids=msg_ids,
+            extractor="answer",
+            source_extractors=["answer"],
+            evidence_snippet=None,
+            evidence_source=None,
+            member_values=member_values,
+            conflict=None,
+        )
+        session.conflicts = [c for c in session.conflicts if c.field_name != field_name]
+
+    def _answer_contradiction(self, session: SessionState, reply: ChatMessage, reference_date: date) -> None:
+        """Apply a reply to a pending consistency question (never re-asked)."""
+        pending = session.pending_question
+        if pending is None:
+            return
+        key = pending.field_name
+        text = reply.original_text or reply.normalised_text or ""
+        n = _norm_reply_text(text)
+
+        def _current_summary() -> str:
+            trip_st = session.field_states.get("trip_type")
+            gs_st = session.field_states.get("group_size")
+            hc_st = session.field_states.get("has_children")
+            return (
+                f"trip_type={trip_st.value if trip_st else None}, "
+                f"group_size={gs_st.value if gs_st else None}, "
+                f"has_children={hc_st.value if hc_st else None}"
+            )
+
+        def _keep_values_note(reason: str) -> None:
+            note = f"assumption: consistency check {reason} ({key}); keeping current values ({_current_summary()})"
+            if note not in session.assumptions:
+                session.assumptions.append(note)
+
+        if n in SKIP_WORDS or not n:
+            _keep_values_note("skipped")
+            _mark_bucket(session, key, "skipped")
+        elif n in DONT_KNOW_WORDS:
+            _keep_values_note("dont_know")
+            _mark_bucket(session, key, "dont_know")
+        else:
+            updates = self._contradiction_answer_updates(session, key, reply, reference_date)
+            if updates:
+                for field_name, value in updates.items():
+                    self._set_contradiction_field_answer(session, field_name, value, reply)
+                    _mark_bucket(session, field_name, "answered")
+                _mark_bucket(session, key, "answered")
+            else:
+                _keep_values_note("answer_not_mapped")
+                _mark_bucket(session, key, "skipped")
+
+        session.pending_question = None
+        session.clarification_attempts = 0
+        if pending.question_id and pending.question_id not in session.answered_question_ids:
+            session.answered_question_ids.append(pending.question_id)
+
     def answer(self, session_id: str, reply: ChatMessage, *, reference_date: date) -> StepResult:
         """Apply answer to pending question, then return next question or result."""
         session = self._get_or_create(session_id)
@@ -667,12 +1027,31 @@ class SessionFlow:
             session.messages.append(reply)
         self._ensure_member_ids(session, [reply])
 
+        pending = session.pending_question
+        if pending is not None and pending.field_name in CONTRADICTION_KEYS:
+            self._answer_contradiction(session, reply, reference_date)
+            self._normalize_vibe_phrases_state(session)
+            self._save(session)
+            return self._next_step(session)
+
+        prior_vp = session.field_states.get("vibe_phrases")
+        prior_vp_phrases = _collect_vibe_phrases(prior_vp) if prior_vp is not None else []
+        prior_vp_members = (
+            dict(prior_vp.member_values)
+            if prior_vp is not None and isinstance(prior_vp.member_values, dict)
+            else {}
+        )
         apply_answer(
             session,
             reply,
             self.config,
             reference_date=reference_date,
             llm_client=self.llm_client,
+        )
+        self._normalize_vibe_phrases_state(
+            session,
+            prior_phrases=prior_vp_phrases,
+            prior_member_values=prior_vp_members,
         )
         self._save(session)
         return self._next_step(session)

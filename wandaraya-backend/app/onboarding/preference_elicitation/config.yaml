@@ -55,6 +55,11 @@ confirm_fields:
   llm_only_required:
   - trip_type
   - vibe
+consistency_checks:
+  # Cross-field consistency checks after merge; each contradiction asked once, counted in question limit.
+  enabled: true
+  # si and mixed fixed templates for consistency questions are drafts and need native review.
+  needs_native_review: "needs native review"
 extraction:
   rules_first: true
   llm_enabled: true

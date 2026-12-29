@@ -12,6 +12,16 @@ from .models import FieldState, SessionState
 GapReason = Literal["missing", "low_confidence", "needs_confirmation", "conflict"]
 QuestionKind = Literal["answer", "confirm", "conflict"]
 
+# Cross-field consistency contradiction keys (used as template/field identifiers).
+CONTRADICTION_SOLO_GROUP = "consistency_solo_group_size"
+CONTRADICTION_GROUP_TRIP = "consistency_group_size_trip_type"
+CONTRADICTION_CHILDREN_GROUP = "consistency_children_group_size"
+CONTRADICTION_KEYS: Tuple[str, ...] = (
+    CONTRADICTION_SOLO_GROUP,
+    CONTRADICTION_GROUP_TRIP,
+    CONTRADICTION_CHILDREN_GROUP,
+)
+
 
 @dataclass(frozen=True)
 class GapItem:
@@ -57,6 +67,54 @@ def _has_value(value: Any) -> bool:
     if isinstance(value, (list, tuple, set, dict, str)):
         return len(value) > 0
     return True
+
+
+def _group_size_int(value: Any) -> Optional[int]:
+    """Return group_size as an int when it is a known positive whole number."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isdigit():
+            return int(stripped)
+    return None
+
+
+def detect_contradictions(session: SessionState, config: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Detect cross-field contradictions on merged field values, in stable order.
+
+    Rules:
+    - trip_type == "solo" and group_size > 1
+    - group_size == 1 and trip_type in {"friends", "family", "honeymoon"}
+    - has_children is True and group_size == 1
+    """
+    if isinstance(config, dict):
+        cc_cfg = config.get("consistency_checks")
+        if isinstance(cc_cfg, dict) and cc_cfg.get("enabled") is False:
+            return []
+
+    trip_state = session.field_states.get("trip_type")
+    trip_value = trip_state.value if trip_state is not None else None
+    trip_norm = trip_value.strip().lower() if isinstance(trip_value, str) else None
+
+    gs_state = session.field_states.get("group_size")
+    group_size = _group_size_int(gs_state.value if gs_state is not None else None)
+
+    hc_state = session.field_states.get("has_children")
+    has_children = bool(hc_state is not None and hc_state.value is True)
+
+    found: List[str] = []
+    if trip_norm == "solo" and group_size is not None and group_size > 1:
+        found.append(CONTRADICTION_SOLO_GROUP)
+    if group_size == 1 and trip_norm in {"friends", "family", "honeymoon"}:
+        found.append(CONTRADICTION_GROUP_TRIP)
+    if has_children and group_size == 1:
+        found.append(CONTRADICTION_CHILDREN_GROUP)
+    return found
 
 
 def _ordered_fields(config: Dict[str, Any]) -> List[str]:
@@ -148,6 +206,13 @@ def analyze_gaps(session: SessionState, config: Dict[str, Any]) -> GapAnalysisRe
     excluded = _excluded_fields(session)
 
     gaps: List[GapItem] = []
+    # Consistency contradictions are checked after merging and asked once each
+    # (never repeated once asked, answered, or skipped), ahead of regular gaps.
+    for key in detect_contradictions(session, config):
+        if key in excluded or key in session.asked_fields:
+            continue
+        gaps.append(GapItem(field_name=key, reason="conflict"))
+
     for field_name in _ordered_fields(config):
         if field_name in excluded:
             continue
@@ -157,7 +222,7 @@ def analyze_gaps(session: SessionState, config: Dict[str, Any]) -> GapAnalysisRe
             gaps.append(GapItem(field_name=field_name, reason="missing"))
             continue
 
-        if state.conflict is not None:
+        if state.conflict is not None and field_name != "vibe_phrases":
             gaps.append(
                 GapItem(field_name=field_name, reason="conflict", confirm_value=state.value)
             )

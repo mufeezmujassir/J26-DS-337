@@ -34,7 +34,13 @@ FIELD_LABELS: Dict[str, str] = {
     "interest_vector": "interests",
     "member_top_interests": "member interests",
     "vibe_phrases": "vibe phrases",
+    "consistency_solo_group_size": "solo trip and group size consistency",
+    "consistency_group_size_trip_type": "group size and trip type consistency",
+    "consistency_children_group_size": "children and group size consistency",
 }
+
+# Marker for draft si/mixed wording: needs native review.
+NATIVE_REVIEW_NOTE = "needs native review"
 
 # Templates: template_id -> {en, si, mixed}
 # Sinhala/mixed are drafts and need native review.
@@ -308,6 +314,23 @@ TEMPLATES: Dict[str, Dict[str, str]] = {
         "en": "I heard different vibe descriptions. Should we use {value}? Please answer yes or no.",
         "si": "vibe විස්තර ගැන වෙනස් අදහස් ඇසුණා. {value} භාවිතා කරමුද? කරුණාකර ඔව්/ගැහැ ලෙස පිළිතුරු දෙන්න.",  # si draft, needs native review
         "mixed": "Vibe descriptions gana mismatch ekak thiyenawa. {value} ok da? Yes/No kiyanna.",  # mixed draft, needs native review
+    },
+    # Cross-field consistency templates (fixed wording, no placeholders).
+    # si and mixed wording needs native review.
+    "consistency_solo_group_size.conflict": {
+        "en": "It is marked as a solo trip, but the group size is more than 1. How many people are travelling, or what is the correct trip type (for example friends or family)?",
+        "si": "තනි සංචාරයක් ලෙස තියෙනවා, ඒත් පුද්ගලයින් ගණන 1ට වඩා වැඩි වශයෙන් තියෙනවා. සංචාරය කරන පුද්ගලයින් කී දෙනෙක්ද, නැත්නම් නිවැරදි සංචාර වර්ගය මොකක්ද (උදා: friends හෝ family)?",  # si draft, needs native review
+        "mixed": "Solo trip ekak widihata thiyenawa, eth group size eka 1ta wada. Travel karana kena kiyakda, nethnam hari trip type eka mokakda (udaharanayak: friends hari family)?",  # mixed draft, needs native review
+    },
+    "consistency_group_size_trip_type.conflict": {
+        "en": "It is marked as a friends, family or honeymoon trip, but the group size is 1. How many people are travelling, or what is the correct trip type (for example solo)?",
+        "si": "මිතුරන්, පවුල හෝ හනිමූන් සංචාරයක් ලෙස තියෙනවා, ඒත් පුද්ගලයින් ගණන 1. සංචාරය කරන පුද්ගලයින් කී දෙනෙක්ද, නැත්නම් නිවැරදි සංචාර වර්ගය මොකක්ද (උදා: solo)?",  # si draft, needs native review
+        "mixed": "Friends, family hari honeymoon trip ekak widihata thiyenawa, eth group size eka 1. Travel karana kena kiyakda, nethnam hari trip type eka mokakda (udaharanayak: solo)?",  # mixed draft, needs native review
+    },
+    "consistency_children_group_size.conflict": {
+        "en": "Children are marked as travelling, but the group size is 1. Are children coming (yes or no), or how many people are travelling in total?",
+        "si": "ළමයින් සමඟ යනවා ලෙස තියෙනවා, ඒත් පුද්ගලයින් ගණන 1. ළමයින් යනවාද (ඔව් හෝ ගැහැ), නැත්නම් සම්පූර්ණයෙන් සංචාරය කරන පුද්ගලයින් කී දෙනෙක්ද?",  # si draft, needs native review
+        "mixed": "Lamai yana widihata thiyenawa, eth group size eka 1. Lamai inndada (ow hari naha), nethnam samppurnayen travel karana kena kiyakda?",  # mixed draft, needs native review
     },
 }
 
