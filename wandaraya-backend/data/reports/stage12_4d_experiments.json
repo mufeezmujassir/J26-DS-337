@@ -1,66 +1,8 @@
 {
   "experiment_1_activity_differentiation": {
-    "Galle Dutch Fort": {
-      "cultural_sightseeing": {
-        "top_3_months": [
-          1,
-          2,
-          3
-        ],
-        "bottom_3_months": [
-          11,
-          5,
-          10
-        ],
-        "rank_1_score": 0.8314,
-        "rank_12_score": 0.3558
-      }
-    },
+    "Galle Dutch Fort": {},
     "Anuradhapura": {},
-    "Horton Plains": {
-      "hiking_trekking": {
-        "top_3_months": [
-          7,
-          3,
-          6
-        ],
-        "bottom_3_months": [
-          11,
-          10,
-          12
-        ],
-        "rank_1_score": 0.8058,
-        "rank_12_score": 0.3488
-      },
-      "cultural_sightseeing": {
-        "top_3_months": [
-          3,
-          2,
-          7
-        ],
-        "bottom_3_months": [
-          11,
-          10,
-          12
-        ],
-        "rank_1_score": 0.7934,
-        "rank_12_score": 0.2954
-      },
-      "wildlife_safari": {
-        "top_3_months": [
-          7,
-          6,
-          3
-        ],
-        "bottom_3_months": [
-          11,
-          10,
-          12
-        ],
-        "rank_1_score": 0.7904,
-        "rank_12_score": 0.3369
-      }
-    }
+    "Horton Plains": {}
   },
   "experiment_2_geographic_sensitivity": {
     "Galle_Fort_vs_Galle_District": {
@@ -75,13 +17,7 @@
     }
   },
   "experiment_3_baseline_comparison": {
-    "Galle Dutch Fort": {
-      "cultural_sightseeing": {
-        "spearman_vs_baseline_a": 0.958,
-        "spearman_vs_baseline_b": 0.986,
-        "spearman_vs_baseline_c": 0.881
-      }
-    },
+    "Galle Dutch Fort": {},
     "Anuradhapura": {}
   },
   "experiment_4_feature_ablation": {
@@ -113,7 +49,7 @@
     "abstention_handling": "Water sports (surfing, swimming, snorkeling) and eco-tours (waterfalls, wildlife) strictly flag CLIMATE_ONLY_PARTIAL with missing marine/safety evidence alerts, preventing false safety assertions.",
     "uncertainty_score_range": {
       "min": 0.267,
-      "mean": 0.447,
+      "mean": 0.474,
       "max": 0.76
     }
   },
@@ -124,12 +60,12 @@
     "North_Central_Dry_Zone_Anuradhapura": "Archaeological exploration most favorable during June-July dry season; Northeast monsoon brings peak rain Nov-Dec."
   },
   "experiment_8_coverage_and_abstention": {
-    "total_attraction_activity_month_profiles": 121524,
-    "supported_climate_only_count": 101196,
-    "supported_climate_only_percentage": 83.27,
-    "climate_only_partial_count": 20328,
-    "climate_only_partial_percentage": 16.73,
-    "unsupported_unclassified_attractions": 1648,
-    "unsupported_unclassified_percentage": 26.93
+    "total_attraction_activity_month_profiles": 13200,
+    "supported_climate_only_count": 8904,
+    "supported_climate_only_percentage": 67.45,
+    "climate_only_partial_count": 4296,
+    "climate_only_partial_percentage": 32.55,
+    "unsupported_unclassified_attractions": 290,
+    "unsupported_unclassified_percentage": 27.46
   }
 }

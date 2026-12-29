@@ -1,0 +1,28 @@
+{
+  "schema_version": "graph_no_positive_policy_v1",
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "pool_sha256": "3bd03571e6abc3b0c60492c15b8990f8e611db89fbd9b90822466bd97aef7b3c",
+  "reason": "No positive candidate remained after the frozen base pool and a deeper targeted supplemental pool were independently reviewed by two humans.",
+  "excluded_query_ids": [
+    "q029",
+    "q041",
+    "q051",
+    "q055",
+    "q064",
+    "q067",
+    "q069",
+    "q072",
+    "q073",
+    "q082",
+    "q083",
+    "q088",
+    "q095",
+    "q099",
+    "q103",
+    "q113"
+  ],
+  "exclude_from_pairwise_training": true,
+  "retain_in_final_judgments": true,
+  "retain_for_abstention_evaluation": true,
+  "production_ranking_changed": false
+}

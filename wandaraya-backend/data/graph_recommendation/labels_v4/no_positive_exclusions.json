@@ -1,0 +1,107 @@
+{
+  "schema_version": "graph_no_positive_exclusions_v1",
+  "policy_sha256": "e7b63956130fa716435d4f4561cabcab3a566be29e7ca1b0cb257fd8eeaf9b65",
+  "reason": "no positive candidate after base and targeted supplemental independent human review",
+  "excluded_from_pairwise_training": [
+    "q029",
+    "q041",
+    "q051",
+    "q055",
+    "q064",
+    "q067",
+    "q069",
+    "q072",
+    "q073",
+    "q082",
+    "q083",
+    "q088",
+    "q095",
+    "q099",
+    "q103",
+    "q113"
+  ],
+  "retained_in_final_judgments": true,
+  "retained_for_abstention_evaluation": true,
+  "evidence_counts": {
+    "q029": {
+      "positive": 0,
+      "negative": 72,
+      "cannot_judge": 0
+    },
+    "q041": {
+      "positive": 0,
+      "negative": 65,
+      "cannot_judge": 1
+    },
+    "q051": {
+      "positive": 0,
+      "negative": 73,
+      "cannot_judge": 0
+    },
+    "q055": {
+      "positive": 0,
+      "negative": 76,
+      "cannot_judge": 0
+    },
+    "q064": {
+      "positive": 0,
+      "negative": 79,
+      "cannot_judge": 0
+    },
+    "q067": {
+      "positive": 0,
+      "negative": 73,
+      "cannot_judge": 0
+    },
+    "q069": {
+      "positive": 0,
+      "negative": 76,
+      "cannot_judge": 0
+    },
+    "q072": {
+      "positive": 0,
+      "negative": 78,
+      "cannot_judge": 0
+    },
+    "q073": {
+      "positive": 0,
+      "negative": 79,
+      "cannot_judge": 0
+    },
+    "q082": {
+      "positive": 0,
+      "negative": 78,
+      "cannot_judge": 0
+    },
+    "q083": {
+      "positive": 0,
+      "negative": 75,
+      "cannot_judge": 0
+    },
+    "q088": {
+      "positive": 0,
+      "negative": 66,
+      "cannot_judge": 8
+    },
+    "q095": {
+      "positive": 0,
+      "negative": 50,
+      "cannot_judge": 27
+    },
+    "q099": {
+      "positive": 0,
+      "negative": 62,
+      "cannot_judge": 0
+    },
+    "q103": {
+      "positive": 0,
+      "negative": 77,
+      "cannot_judge": 1
+    },
+    "q113": {
+      "positive": 0,
+      "negative": 66,
+      "cannot_judge": 0
+    }
+  }
+}

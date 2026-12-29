@@ -4,117 +4,117 @@
   "conflicting_date_month_handling": "Pydantic rejects mismatched travel_date/month",
   "database_query_count": {
     "instrument": "SQLAlchemy before_cursor_execute event",
-    "mean_per_request": 10,
-    "total": 30
+    "mean_per_request": 11,
+    "total": 33
   },
   "deterministic_repeat": true,
-  "district_proxy_frequency": 0.6,
+  "district_proxy_frequency": 0.6666666666666666,
   "environment": {
     "container": "wandaraya-api-cutover",
     "database": "PostgreSQL/PostGIS Docker service",
     "embedding_model": "BAAI/bge-large-en-v1.5",
-    "executed_at": "2026-10-21T09:45:32.821613+05:30",
+    "executed_at": "2026-12-15T22:54:31.714989+05:30",
     "vector_store": "http://qdrant-production-replacement:6333"
   },
   "error_rate": 0.0,
-  "fallback_frequency": 0.0,
+  "fallback_frequency": 0.6666666666666666,
   "invalid_month_handling": "Pydantic rejects values outside 1..12",
   "latency_ms": {
-    "max": 18729.49811500075,
-    "mean": 6850.740951998887,
-    "median": 1427.0274249975046
+    "max": 1671644.6957800072,
+    "mean": 557282.7211583353,
+    "median": 105.01554000074975
   },
   "limit_per_request": 5,
   "measurements": [
     {
       "activity_type_id": 8,
       "candidate_count": 5,
-      "database_query_count": 10,
+      "database_query_count": 11,
       "district_proxy": 2,
       "errors": [],
-      "fallback_applied": 0,
+      "fallback_applied": 2,
       "group_emotion_not_available": true,
-      "latency_ms": 18729.49811500075,
+      "latency_ms": 1671644.6957800072,
       "original_order": [
-        1,
-        4727,
-        2281,
-        872,
-        1064
+        235,
+        105,
+        233,
+        245,
+        240
       ],
       "query": "historical heritage place in Galle",
       "ranking_unchanged": true,
       "returned_order": [
-        1,
-        4727,
-        2281,
-        872,
-        1064
+        235,
+        105,
+        233,
+        245,
+        240
       ],
-      "seasonality_available": 3,
-      "seasonality_batch_query_count": 2,
-      "seasonality_latency_ms": 119.45168999955058,
-      "seasonality_unavailable": 2
+      "seasonality_available": 2,
+      "seasonality_batch_query_count": 3,
+      "seasonality_latency_ms": 31.575562999933027,
+      "seasonality_unavailable": 3
     },
     {
       "activity_type_id": 7,
       "candidate_count": 5,
-      "database_query_count": 10,
-      "district_proxy": 4,
+      "database_query_count": 11,
+      "district_proxy": 3,
       "errors": [],
-      "fallback_applied": 0,
+      "fallback_applied": 3,
       "group_emotion_not_available": true,
-      "latency_ms": 1427.0274249975046,
+      "latency_ms": 105.01554000074975,
       "original_order": [
-        1298,
-        1490,
-        1492,
-        1477,
-        4064
+        517,
+        1005,
+        367,
+        116,
+        1009
       ],
       "query": "wildlife safari with elephants",
       "ranking_unchanged": true,
       "returned_order": [
-        1298,
-        1490,
-        1492,
-        1477,
-        4064
+        517,
+        1005,
+        367,
+        116,
+        1009
       ],
-      "seasonality_available": 4,
-      "seasonality_batch_query_count": 2,
-      "seasonality_latency_ms": 41.144916001940146,
-      "seasonality_unavailable": 1
+      "seasonality_available": 3,
+      "seasonality_batch_query_count": 3,
+      "seasonality_latency_ms": 3.4924020001199096,
+      "seasonality_unavailable": 2
     },
     {
       "activity_type_id": 1,
       "candidate_count": 5,
-      "database_query_count": 10,
-      "district_proxy": 3,
+      "database_query_count": 11,
+      "district_proxy": 5,
       "errors": [],
-      "fallback_applied": 0,
+      "fallback_applied": 5,
       "group_emotion_not_available": true,
-      "latency_ms": 395.6973159984045,
+      "latency_ms": 98.45215499808546,
       "original_order": [
-        4226,
-        4218,
-        4115,
-        29,
-        4383
+        1061,
+        981,
+        550,
+        668,
+        726
       ],
       "query": "beach destination near the ocean",
       "ranking_unchanged": true,
       "returned_order": [
-        4226,
-        4218,
-        4115,
-        29,
-        4383
+        1061,
+        981,
+        550,
+        668,
+        726
       ],
-      "seasonality_available": 3,
-      "seasonality_batch_query_count": 2,
-      "seasonality_latency_ms": 56.27563099915278,
-      "seasonality_unavailable": 2
+      "seasonality_available": 5,
+      "seasonality_batch_query_count": 3,
+      "seasonality_latency_ms": 4.3678819929482415,
+      "seasonality_unavailable": 0
     }
   ],
   "missing_mapping_status": "MAPPING_UNSUPPORTED",
@@ -124,8 +124,8 @@
   "requests": 3,
   "seasonality_coverage": 0.6666666666666666,
   "seasonality_latency_ms": {
-    "max": 119.45168999955058,
-    "mean": 72.29074566688116
+    "max": 31.575562999933027,
+    "mean": 13.145282331000393
   },
   "status": "SHADOW_PILOT_COMPLETED"
 }

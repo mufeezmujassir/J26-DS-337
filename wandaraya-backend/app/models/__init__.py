@@ -33,17 +33,19 @@ from app.models.climate import (
     ClimateDistrictMonthlyClimatology,
     ClimateGridCell,
     ClimateIngestionRun,
+    ClimateHistoricalImportCheckpoint,
     ClimateProcessingRun,
     ClimateSeasonalityFeature,
     ClimateSeasonalityQualityAudit,
     ClimateMappingEvidenceAudit,
 )
-from app.models.tourism_sync import AttractionSourceReference, AttractionFieldProvenance, TourismImportBatch, TourismSyncReview, TourismDuplicateCluster
+from app.models.tourism_sync import AttractionSourceReference, AttractionFieldProvenance, TourismImportBatch, TourismSyncReview, TourismDuplicateCluster, TourismSourceStaging
 
 from app.models.roads import Road
-from app.models.transport import BusFare, TrainStation, TrainFare
+from app.models.transport import BusFare, TrainStation, TrainFare, TrainTimetable, MetroBusSchedule
 from app.models.scenic import ScenicPlace
 from app.models.nbro import NBROIncident, NBROInspection, NBROPolygon
+from app.models.fuel import FuelPrice, VehicleFuelEfficiency, VehicleRentalRate
 
 
 # Removed weather models, user_preference, and group_preference per user instruction.
@@ -86,6 +88,7 @@ __all__ = [
     "ClimateSeasonalityFeature",
     "ClimateProcessingRun",
     "ClimateIngestionRun",
+    "ClimateHistoricalImportCheckpoint",
     "ClimateActivityType",
     "ClimateActivityProfile",
     "ClimateAttractionActivityMapping",
@@ -94,13 +97,20 @@ __all__ = [
     "ClimateActivityProcessingRun",
     "ClimateSeasonalityQualityAudit",
     "ClimateMappingEvidenceAudit",
+    "TourismSourceStaging",
 
     "Road",
     "BusFare",
     "TrainStation",
     "TrainFare",
+    "TrainTimetable",
+    "MetroBusSchedule",
     "ScenicPlace",
     "NBROIncident",
     "NBROInspection",
     "NBROPolygon",
+
+    "FuelPrice",
+    "VehicleFuelEfficiency",
+    "VehicleRentalRate",
 ]

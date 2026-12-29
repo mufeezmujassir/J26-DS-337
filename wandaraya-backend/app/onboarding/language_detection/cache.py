@@ -86,7 +86,12 @@ class LanguageDetectionCache:
     def get(self, text: str) -> Optional[Dict[str, Any]]:
         """Return the cached result for the text, or None on a miss."""
 
-        if not self.enabled or not isinstance(text, str) or not text:
+        if (
+            not self.enabled
+            or self.ttl_seconds <= 0
+            or not isinstance(text, str)
+            or not text
+        ):
             return None
 
         key = self._make_key(text)
@@ -116,7 +121,12 @@ class LanguageDetectionCache:
     ) -> None:
         """Store a detection result for the text."""
 
-        if not self.enabled or not isinstance(text, str) or not text:
+        if (
+            not self.enabled
+            or self.ttl_seconds <= 0
+            or not isinstance(text, str)
+            or not text
+        ):
             return
 
         if not isinstance(result, dict):

@@ -1,0 +1,355 @@
+{
+  "alpha_grid": [
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.6522388059701493,
+        "mrr": 0.5296896086369771,
+        "ndcg_at_5": 0.38527671195719504,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.6361566750011917,
+        "precision_at_5": 0.4,
+        "query_count": 13
+      },
+      "alpha": 0.0,
+      "graph_weight": 1.0
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.6738805970149254,
+        "mrr": 0.6258434547908233,
+        "ndcg_at_5": 0.48057070654609435,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.6583378118748892,
+        "precision_at_5": 0.4461538461538461,
+        "query_count": 13
+      },
+      "alpha": 0.05,
+      "graph_weight": 0.95
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.6776119402985075,
+        "mrr": 0.7027665317139001,
+        "ndcg_at_5": 0.5225883828577165,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.6648842478950094,
+        "precision_at_5": 0.46153846153846156,
+        "query_count": 13
+      },
+      "alpha": 0.1,
+      "graph_weight": 0.9
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.6813432835820895,
+        "mrr": 0.7091767881241565,
+        "ndcg_at_5": 0.5367433963830216,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.6689152094829042,
+        "precision_at_5": 0.47692307692307695,
+        "query_count": 13
+      },
+      "alpha": 0.15,
+      "graph_weight": 0.85
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.6888059701492537,
+        "mrr": 0.7219973009446694,
+        "ndcg_at_5": 0.5754149097693155,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.6767515750685107,
+        "precision_at_5": 0.5076923076923077,
+        "query_count": 13
+      },
+      "alpha": 0.2,
+      "graph_weight": 0.8
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.6940298507462687,
+        "mrr": 0.7222222222222222,
+        "ndcg_at_5": 0.5783258157452308,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.6833092321550139,
+        "precision_at_5": 0.5076923076923077,
+        "query_count": 13
+      },
+      "alpha": 0.25,
+      "graph_weight": 0.75
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7,
+        "mrr": 0.7863247863247863,
+        "ndcg_at_5": 0.6111448241603236,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.6914447129700763,
+        "precision_at_5": 0.5076923076923077,
+        "query_count": 13
+      },
+      "alpha": 0.3,
+      "graph_weight": 0.7
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7059701492537314,
+        "mrr": 0.8247863247863247,
+        "ndcg_at_5": 0.6307424517480745,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.6984093242135335,
+        "precision_at_5": 0.5076923076923077,
+        "query_count": 13
+      },
+      "alpha": 0.35,
+      "graph_weight": 0.65
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7156716417910448,
+        "mrr": 0.7863247863247863,
+        "ndcg_at_5": 0.6499340319522322,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.707704661386416,
+        "precision_at_5": 0.5538461538461539,
+        "query_count": 13
+      },
+      "alpha": 0.4,
+      "graph_weight": 0.6
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7305970149253731,
+        "mrr": 0.7863247863247863,
+        "ndcg_at_5": 0.671819309820211,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.7210434764489301,
+        "precision_at_5": 0.5692307692307692,
+        "query_count": 13
+      },
+      "alpha": 0.45,
+      "graph_weight": 0.55
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7440298507462687,
+        "mrr": 0.7863247863247863,
+        "ndcg_at_5": 0.6835373198965183,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.7345252481023647,
+        "precision_at_5": 0.5692307692307692,
+        "query_count": 13
+      },
+      "alpha": 0.5,
+      "graph_weight": 0.5
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7544776119402985,
+        "mrr": 0.7863247863247863,
+        "ndcg_at_5": 0.6830201064425714,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.7440270616482958,
+        "precision_at_5": 0.5692307692307692,
+        "query_count": 13
+      },
+      "alpha": 0.55,
+      "graph_weight": 0.44999999999999996
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7656716417910447,
+        "mrr": 0.7868589743589743,
+        "ndcg_at_5": 0.6772528502881828,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.7597750716511136,
+        "precision_at_5": 0.5692307692307692,
+        "query_count": 13
+      },
+      "alpha": 0.6,
+      "graph_weight": 0.4
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7805970149253731,
+        "mrr": 0.7894230769230769,
+        "ndcg_at_5": 0.6902132222161227,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.7718694436252933,
+        "precision_at_5": 0.5846153846153845,
+        "query_count": 13
+      },
+      "alpha": 0.65,
+      "graph_weight": 0.35
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.7917910447761194,
+        "mrr": 0.7894230769230769,
+        "ndcg_at_5": 0.6933858375880971,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.7837118373426869,
+        "precision_at_5": 0.5846153846153845,
+        "query_count": 13
+      },
+      "alpha": 0.7,
+      "graph_weight": 0.30000000000000004
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.8059701492537313,
+        "mrr": 0.7932692307692307,
+        "ndcg_at_5": 0.7099369693217875,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.7968322932756429,
+        "precision_at_5": 0.6,
+        "query_count": 13
+      },
+      "alpha": 0.75,
+      "graph_weight": 0.25
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.8186567164179105,
+        "mrr": 0.7939560439560439,
+        "ndcg_at_5": 0.7244477062642201,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.8145766454543841,
+        "precision_at_5": 0.6153846153846154,
+        "query_count": 13
+      },
+      "alpha": 0.8,
+      "graph_weight": 0.19999999999999996
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.841044776119403,
+        "mrr": 0.8012820512820512,
+        "ndcg_at_5": 0.7498704862065163,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.8377276651862863,
+        "precision_at_5": 0.6461538461538462,
+        "query_count": 13
+      },
+      "alpha": 0.85,
+      "graph_weight": 0.15000000000000002
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.8574626865671642,
+        "mrr": 0.8916083916083917,
+        "ndcg_at_5": 0.7527713278245668,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.8554659815770348,
+        "precision_at_5": 0.6153846153846154,
+        "query_count": 13
+      },
+      "alpha": 0.9,
+      "graph_weight": 0.09999999999999998
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.8626865671641791,
+        "mrr": 0.8923076923076922,
+        "ndcg_at_5": 0.7677858999907043,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.8630709794888767,
+        "precision_at_5": 0.6307692307692307,
+        "query_count": 13
+      },
+      "alpha": 0.95,
+      "graph_weight": 0.050000000000000044
+    },
+    {
+      "aggregate": {
+        "micro_pairwise_accuracy": 0.8656716417910447,
+        "mrr": 0.9307692307692308,
+        "ndcg_at_5": 0.8009371577901562,
+        "pair_count": 1340,
+        "pairwise_accuracy": 0.8659972396008506,
+        "precision_at_5": 0.6615384615384615,
+        "query_count": 13
+      },
+      "alpha": 1.0,
+      "graph_weight": 0.0
+    }
+  ],
+  "excluded_no_positive_query_count": 16,
+  "generated_at_utc": "2026-12-14T03:05:58.721167+00:00",
+  "platt_negative_candidates": 1323,
+  "platt_positive_candidates": 284,
+  "platt_training_candidates": 1607,
+  "schema_version": "graph_fusion_validation_v1",
+  "selected": {
+    "aggregate": {
+      "micro_pairwise_accuracy": 0.8656716417910447,
+      "mrr": 0.9307692307692308,
+      "ndcg_at_5": 0.8009371577901562,
+      "pair_count": 1340,
+      "pairwise_accuracy": 0.8659972396008506,
+      "precision_at_5": 0.6615384615384615,
+      "query_count": 13
+    },
+    "alpha": 1.0,
+    "graph_weight": 0.0
+  },
+  "selected_bootstrap_95_ci": {
+    "mrr": {
+      "lower_95": 0.7923076923076924,
+      "upper_95": 1.0
+    },
+    "ndcg_at_5": {
+      "lower_95": 0.6521790914962672,
+      "upper_95": 0.9234150171958785
+    },
+    "pairwise_accuracy": {
+      "lower_95": 0.8078363104682372,
+      "upper_95": 0.9220984079774713
+    },
+    "precision_at_5": {
+      "lower_95": 0.49230769230769234,
+      "upper_95": 0.8307692307692308
+    }
+  },
+  "selection_policy": {
+    "guard": "macro_pairwise_accuracy_not_below_semantic_minus_max_pairwise_drop",
+    "max_pairwise_drop": 0.0,
+    "primary": "maximize_macro_ndcg_at_5",
+    "tie_breakers": [
+      "pairwise_accuracy",
+      "mrr",
+      "larger_semantic_alpha"
+    ]
+  },
+  "semantic_baseline": {
+    "micro_pairwise_accuracy": 0.8656716417910447,
+    "mrr": 0.9307692307692308,
+    "ndcg_at_5": 0.8009371577901562,
+    "pair_count": 1340,
+    "pairwise_accuracy": 0.8659972396008506,
+    "precision_at_5": 0.6615384615384615,
+    "query_count": 13
+  },
+  "semantic_bootstrap_95_ci": {
+    "mrr": {
+      "lower_95": 0.7923076923076924,
+      "upper_95": 1.0
+    },
+    "ndcg_at_5": {
+      "lower_95": 0.6521790914962672,
+      "upper_95": 0.9234150171958785
+    },
+    "pairwise_accuracy": {
+      "lower_95": 0.8078363104682372,
+      "upper_95": 0.9220984079774713
+    },
+    "precision_at_5": {
+      "lower_95": 0.49230769230769234,
+      "upper_95": 0.8307692307692308
+    }
+  },
+  "test_split_opened": false,
+  "train_query_count": 59,
+  "validation_query_count": 13,
+  "warning": "Selection uses validation only; test remains sealed. Alpha 1.0 means semantic-only."
+}

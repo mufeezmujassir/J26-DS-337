@@ -14,6 +14,7 @@ class WeatherSuitabilityScorer:
         "openweathermap",
         "monthly_forecast",
         "historical_climatology",
+        "nasa_power_daily_prophet",
     }
     _DAILY_RAIN_PERIODS = {"available_3h_intervals", "daily", "daily_total"}
 
@@ -39,6 +40,7 @@ class WeatherSuitabilityScorer:
             "openweathermap": "high",
             "monthly_forecast": "medium",
             "historical_climatology": "low",
+            "nasa_power_daily_prophet": "medium",
         }[weather_source]
 
     @staticmethod

@@ -10,7 +10,8 @@ ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from app.climate.evaluation.prospective import DATASET_VERSION
 from app.climate.evaluation.prospective_evaluator import validate_protocol,evaluate_verified_rows
 
-OUT=ROOT/"data"/"evaluation"/"stage12_4g";REPORT=ROOT/"data"/"reports"/"stage12_4g_prospective_validation_status.json"
+OUT=Path(os.getenv("STAGE12_4G_OUTPUT_DIR", str(ROOT/"data"/"evaluation"/"stage12_4g")))
+REPORT=Path(os.getenv("STAGE12_4G_VALIDATION_REPORT", str(ROOT/"data"/"reports"/"stage12_4g_prospective_validation_status.json")))
 def dsn():return os.getenv("DATABASE_URL","postgresql+psycopg://postgres:root@localhost:5432/wandaraya").replace("postgresql+psycopg://","postgresql://")
 def main():
  protocol=validate_protocol(OUT/"prospective_protocol_manifest.json")
@@ -40,7 +41,22 @@ def main():
      keys=[(int(r["attraction_id"]),int(r["activity_type_id"]),int(r["calendar_month"])) for r in template.values()]
      scores={}
      for attraction,activity,month in keys:
-      row=conn.execute("""SELECT p.climate_favorability_score,f.baseline_b_multivar_score FROM climate_attraction_activity_seasonality p JOIN climate_seasonality_features f ON f.district_id=p.district_id AND f.dataset_version_id=p.dataset_version_id AND f.month=p.month AND f.feature_version='12.4c_v1' WHERE p.attraction_id=%s AND p.activity_type_id=%s AND p.month=%s AND p.is_active=true""",(attraction,activity,month)).fetchone()
+      # Coordinate-evidence profiles use climate dataset 2, whereas the
+      # district multivariable baseline is authoritative in Stage 12.4C
+      # dataset 3. Resolve the baseline by district so coordinate rows are
+      # not dropped by a dataset-version mismatch.
+      row=conn.execute("""SELECT p.climate_favorability_score,
+                                f.baseline_b_multivar_score
+                         FROM climate_attraction_activity_seasonality p
+                         JOIN climate_seasonality_features f
+                           ON f.district_id=p.district_id
+                          AND f.dataset_version_id=3
+                          AND f.month=p.month
+                          AND f.feature_version='12.4c_v1'
+                         WHERE p.attraction_id=%s
+                           AND p.activity_type_id=%s
+                           AND p.month=%s
+                           AND p.is_active=true""",(attraction,activity,month)).fetchone()
       scores[(attraction,activity,month)]=row
      rows=[]
      for item,meta in template.items():

@@ -6,6 +6,8 @@ and ranks 12 calendar months for an attraction-activity pair.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
+from statistics import median
 from typing import Any, Sequence
 
 from app.climate.activity_taxonomy import ActivityTypeDefinition
@@ -44,8 +46,25 @@ def calculate_activity_suitability_for_year(
     if len(monthly_climate_features) != 12:
         raise ValueError(f"Expected 12 monthly climate profiles, got {len(monthly_climate_features)}")
 
-    # Pre-normalize solar radiation across the 12 months if not already normalized
-    solars = [f.get("solar_radiation_mean_mj", 18.0) for f in monthly_climate_features]
+    # Pre-normalize solar radiation across the 12 months if not already normalized.
+    # Historical climate imports can legitimately contain NULL solar-radiation
+    # aggregates.  Do not let one missing month abort the entire attraction
+    # seasonality build; use the neutral reference value (18 MJ/m²) when no
+    # measured value is available.  If some values are present, use their
+    # median for missing months so the normalization remains data-derived.
+    default_solar = 18.0
+    valid_solars = []
+    for feature in monthly_climate_features:
+        value = feature.get("solar_radiation_mean_mj")
+        if isinstance(value, (int, float)) and math.isfinite(float(value)):
+            valid_solars.append(float(value))
+    solar_fallback = float(median(valid_solars)) if valid_solars else default_solar
+    solars = []
+    for feature in monthly_climate_features:
+        value = feature.get("solar_radiation_mean_mj")
+        if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            value = solar_fallback
+        solars.append(float(value))
     s_min, s_max = min(solars), max(solars)
     s_span = (s_max - s_min) if (s_max - s_min) > 0.01 else 1.0
 
@@ -64,7 +83,10 @@ def calculate_activity_suitability_for_year(
         rf_rel = feat.get("rainfall_reliability_index", 0.5)
         unc_score = feat.get("seasonality_uncertainty_score", 0.3)
 
-        sol_raw = feat.get("solar_radiation_mean_mj", 18.0)
+        sol_raw = feat.get("solar_radiation_mean_mj")
+        if not isinstance(sol_raw, (int, float)) or not math.isfinite(float(sol_raw)):
+            sol_raw = solar_fallback
+        sol_raw = float(sol_raw)
         sol_ctx = feat.get("solar_radiation_context", (sol_raw - s_min) / s_span)
 
         feature_map = {

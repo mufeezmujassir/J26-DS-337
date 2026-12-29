@@ -1,0 +1,693 @@
+{
+  "geographical_validation": [
+    {
+      "corridor": "Colombo -> Negombo",
+      "status": "OPTIMAL",
+      "runtime_ms": 8513.85,
+      "feasible_candidates": 4,
+      "pareto_count": 4,
+      "recommended_id": "objective_scenic",
+      "recommended_name": "Scenic Alternative Route",
+      "modes": [
+        "rail"
+      ],
+      "distance_km": 40.3,
+      "travel_time_min": 75.1,
+      "cost_lkr": 100.0,
+      "transfers": 0,
+      "route_risk": 4.18,
+      "max_segment_risk": 5.65,
+      "safety_score": 95.82,
+      "data_coverage_pct": 88.7,
+      "missing_data_pct": 11.3,
+      "risk_confidence": "HIGH",
+      "regional_regimes": [
+        "GEOTECHNICAL_AND_WEATHER",
+        "HYDRO_METEOROLOGICAL_PLAIN"
+      ],
+      "weighted_score": 0.2721,
+      "categories": {
+        "best_balanced": "objective_scenic",
+        "safest_eligible": "objective_scenic",
+        "fastest": "objective_safety",
+        "cheapest": "ragro_optimized",
+        "shortest": "objective_safety",
+        "min_transfer": "objective_safety"
+      },
+      "explanation": "'Scenic Alternative Route' (Rail) ranked #1 under the 'best_balanced' profile (weights: risk=0.40, time=0.35, cost=0.15, distance=0.10, transfers=0.00; dominant driver: risk). Although 'Safety Alternative Route' is shorter (36.9 km vs 40.3 km), it carries higher assessed geographical risk (9.3/100 vs 4.2/100). Lower-cost alternative 'RAGRO Risk-Aware Optimized Route' (67 LKR vs 100 LKR) ranked lower due to weighted trade-offs in time (114.6 min) or risk (4.24/100). Note: Travel time status is MIXED_ESTIMATED_AND_SCHEDULED; cost status is VERIFIED (live traffic congestion and live transit GPS are unavailable)."
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "status": "OPTIMAL",
+      "runtime_ms": 6152.71,
+      "feasible_candidates": 3,
+      "pareto_count": 3,
+      "recommended_id": "objective_safety",
+      "recommended_name": "Safety Alternative Route",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 76.1,
+      "travel_time_min": 95.4,
+      "cost_lkr": 2250.39,
+      "transfers": 0,
+      "route_risk": 23.29,
+      "max_segment_risk": 23.29,
+      "safety_score": 76.71,
+      "data_coverage_pct": 100.0,
+      "missing_data_pct": 0.0,
+      "risk_confidence": "HIGH",
+      "regional_regimes": [
+        "GEOTECHNICAL_AND_WEATHER"
+      ],
+      "weighted_score": 0.2328,
+      "categories": {
+        "best_balanced": "objective_safety",
+        "safest_eligible": "objective_safety",
+        "fastest": "objective_safety",
+        "cheapest": "objective_shortest",
+        "shortest": "objective_shortest",
+        "min_transfer": "objective_safety"
+      },
+      "explanation": "'Safety Alternative Route' (Car) ranked #1 under the 'best_balanced' profile (weights: risk=0.40, time=0.35, cost=0.15, distance=0.10, transfers=0.00; dominant driver: risk). Although 'Shortest Alternative Route' is shorter (66.0 km vs 76.1 km), it carries higher assessed geographical risk (23.5/100 vs 23.3/100). Lower-cost alternative 'Shortest Alternative Route' (149 LKR vs 2250 LKR) ranked lower due to weighted trade-offs in time (141.4 min) or risk (23.49/100). Note: Travel time status is ESTIMATED; cost status is ESTIMATED (live traffic congestion and live transit GPS are unavailable)."
+    },
+    {
+      "corridor": "Galle -> Matara",
+      "status": "OPTIMAL",
+      "runtime_ms": 4856.72,
+      "feasible_candidates": 5,
+      "pareto_count": 5,
+      "recommended_id": "objective_cheapest",
+      "recommended_name": "Cheapest Alternative Route",
+      "modes": [
+        "rail"
+      ],
+      "distance_km": 43.65,
+      "travel_time_min": 61.4,
+      "cost_lkr": 120.0,
+      "transfers": 0,
+      "route_risk": 6.5,
+      "max_segment_risk": 10.4,
+      "safety_score": 93.5,
+      "data_coverage_pct": 97.3,
+      "missing_data_pct": 2.7,
+      "risk_confidence": "HIGH",
+      "regional_regimes": [
+        "GEOTECHNICAL_AND_WEATHER",
+        "HYDRO_METEOROLOGICAL_PLAIN"
+      ],
+      "weighted_score": 0.1981,
+      "categories": {
+        "best_balanced": "objective_cheapest",
+        "safest_eligible": "objective_cheapest",
+        "fastest": "objective_safety",
+        "cheapest": "modal_bus",
+        "shortest": "objective_shortest",
+        "min_transfer": "objective_safety"
+      },
+      "explanation": "'Cheapest Alternative Route' (Rail) ranked #1 under the 'best_balanced' profile (weights: risk=0.40, time=0.35, cost=0.15, distance=0.10, transfers=0.00; dominant driver: risk). Although 'Shortest Alternative Route' is shorter (42.5 km vs 43.6 km), it carries higher assessed geographical risk (10.6/100 vs 6.5/100). Lower-cost alternative 'NTC Regulated Highway Bus' (97 LKR vs 120 LKR) ranked lower due to weighted trade-offs in time (73.4 min) or risk (7.87/100). Note: Travel time status is MIXED_ESTIMATED_AND_SCHEDULED; cost status is VERIFIED (live traffic congestion and live transit GPS are unavailable)."
+    },
+    {
+      "corridor": "Ella -> Badulla",
+      "status": "OPTIMAL",
+      "runtime_ms": 2770.44,
+      "feasible_candidates": 1,
+      "pareto_count": 1,
+      "recommended_id": "objective_shortest",
+      "recommended_name": "Shortest Alternative Route",
+      "modes": [
+        "bike"
+      ],
+      "distance_km": 14.86,
+      "travel_time_min": 55.7,
+      "cost_lkr": 0.0,
+      "transfers": 0,
+      "route_risk": 22.54,
+      "max_segment_risk": 22.54,
+      "safety_score": 77.46,
+      "data_coverage_pct": 100.0,
+      "missing_data_pct": 0.0,
+      "risk_confidence": "HIGH",
+      "regional_regimes": [
+        "GEOTECHNICAL_AND_WEATHER"
+      ],
+      "weighted_score": 0.0,
+      "categories": {
+        "best_balanced": "objective_shortest",
+        "safest_eligible": "objective_shortest",
+        "fastest": "objective_shortest",
+        "cheapest": "objective_shortest",
+        "shortest": "objective_shortest",
+        "min_transfer": "objective_shortest"
+      },
+      "explanation": "'Shortest Alternative Route' (Bike) ranked #1 under the 'best_balanced' profile (weights: risk=0.40, time=0.35, cost=0.15, distance=0.10, transfers=0.00; dominant driver: risk). Note: Travel time status is ESTIMATED; cost status is ESTIMATED (live traffic congestion and live transit GPS are unavailable)."
+    },
+    {
+      "corridor": "Jaffna -> Kilinochchi",
+      "status": "OPTIMAL",
+      "runtime_ms": 3172.18,
+      "feasible_candidates": 4,
+      "pareto_count": 3,
+      "recommended_id": "objective_safety",
+      "recommended_name": "Safety Alternative Route",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 64.7,
+      "travel_time_min": 74.6,
+      "cost_lkr": 1913.27,
+      "transfers": 0,
+      "route_risk": 0.0,
+      "max_segment_risk": 0.0,
+      "safety_score": 100.0,
+      "data_coverage_pct": 75.0,
+      "missing_data_pct": 25.0,
+      "risk_confidence": "MODERATE",
+      "regional_regimes": [
+        "HYDRO_METEOROLOGICAL_PLAIN"
+      ],
+      "weighted_score": 0.1625,
+      "categories": {
+        "best_balanced": "objective_safety",
+        "safest_eligible": "objective_safety",
+        "fastest": "objective_safety",
+        "cheapest": "objective_slower",
+        "shortest": "objective_safety",
+        "min_transfer": "objective_safety"
+      },
+      "explanation": "'Safety Alternative Route' (Car) ranked #1 under the 'best_balanced' profile (weights: risk=0.40, time=0.35, cost=0.15, distance=0.10, transfers=0.00; dominant driver: risk). Lower-cost alternative 'Slower Alternative Route' (146 LKR vs 1913 LKR) ranked lower due to weighted trade-offs in time (110.6 min) or risk (0.13/100). Note: Travel time status is ESTIMATED; cost status is ESTIMATED (live traffic congestion and live transit GPS are unavailable). Geographical risk-data coverage is 75.0% (25.0% outside NBRO LHZM or missing telemetry)."
+    },
+    {
+      "corridor": "Anuradhapura -> Dambulla",
+      "status": "OPTIMAL",
+      "runtime_ms": 4094.66,
+      "feasible_candidates": 2,
+      "pareto_count": 2,
+      "recommended_id": "objective_safety",
+      "recommended_name": "Safety Alternative Route",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 63.8,
+      "travel_time_min": 79.7,
+      "cost_lkr": 1886.66,
+      "transfers": 0,
+      "route_risk": 2.2,
+      "max_segment_risk": 2.2,
+      "safety_score": 97.8,
+      "data_coverage_pct": 100.0,
+      "missing_data_pct": 0.0,
+      "risk_confidence": "HIGH",
+      "regional_regimes": [
+        "GEOTECHNICAL_AND_WEATHER"
+      ],
+      "weighted_score": 0.15,
+      "categories": {
+        "best_balanced": "objective_safety",
+        "safest_eligible": "objective_safety",
+        "fastest": "objective_safety",
+        "cheapest": "objective_slower",
+        "shortest": "objective_safety",
+        "min_transfer": "objective_safety"
+      },
+      "explanation": "'Safety Alternative Route' (Car) ranked #1 under the 'best_balanced' profile (weights: risk=0.40, time=0.35, cost=0.15, distance=0.10, transfers=0.00; dominant driver: risk). Lower-cost alternative 'Slower Alternative Route' (144 LKR vs 1887 LKR) ranked lower due to weighted trade-offs in time (138.6 min) or risk (2.3/100). Note: Travel time status is ESTIMATED; cost status is ESTIMATED (live traffic congestion and live transit GPS are unavailable)."
+    }
+  ],
+  "algorithm_comparison": [
+    {
+      "corridor": "Colombo -> Kandy",
+      "algorithm": "Dijkstra Fastest",
+      "distance_km": 114.4,
+      "travel_time_min": 130.6,
+      "cost_lkr": 0.0,
+      "risk": 25.2,
+      "transfers": 0,
+      "modes": [
+        "Car"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "algorithm": "Dijkstra Shortest",
+      "distance_km": 114.4,
+      "travel_time_min": 130.6,
+      "cost_lkr": 0.0,
+      "risk": 25.2,
+      "transfers": 0,
+      "modes": [
+        "Car"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "algorithm": "Dijkstra Safety",
+      "distance_km": 121.76,
+      "travel_time_min": 220.6,
+      "cost_lkr": 239.99,
+      "risk": 11.9,
+      "transfers": 0,
+      "modes": [
+        "Rail"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "algorithm": "RAGRO + Segment Risk",
+      "distance_km": 121.76,
+      "travel_time_min": 220.7,
+      "cost_lkr": 217.33,
+      "risk": 12.1,
+      "transfers": 0,
+      "modes": [
+        "rail",
+        "walking"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "algorithm": "RAGRO + BestRouteSelector (Balanced)",
+      "distance_km": 121.76,
+      "travel_time_min": 220.6,
+      "cost_lkr": 239.99,
+      "risk": 11.9,
+      "transfers": 0,
+      "modes": [
+        "rail"
+      ],
+      "pareto_count": 4,
+      "diverse_candidates": 4,
+      "runtime_ms": 7645.79,
+      "feasible": true
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "algorithm": "Dijkstra Fastest",
+      "distance_km": 76.1,
+      "travel_time_min": 95.4,
+      "cost_lkr": 0.0,
+      "risk": 23.0,
+      "transfers": 0,
+      "modes": [
+        "Car"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "algorithm": "Dijkstra Shortest",
+      "distance_km": 65.95,
+      "travel_time_min": 141.4,
+      "cost_lkr": 148.92,
+      "risk": 23.8,
+      "transfers": 3,
+      "modes": [
+        "Bus",
+        "Train"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "algorithm": "Dijkstra Safety",
+      "distance_km": 76.1,
+      "travel_time_min": 95.4,
+      "cost_lkr": 2250.39,
+      "risk": 23.29,
+      "transfers": 0,
+      "modes": [
+        "Car"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "algorithm": "RAGRO + Segment Risk",
+      "distance_km": 65.95,
+      "travel_time_min": 141.4,
+      "cost_lkr": 271.14,
+      "risk": 23.9,
+      "transfers": 0,
+      "modes": [
+        "bus",
+        "rail",
+        "walking"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "algorithm": "RAGRO + BestRouteSelector (Balanced)",
+      "distance_km": 76.1,
+      "travel_time_min": 95.4,
+      "cost_lkr": 2250.39,
+      "risk": 23.29,
+      "transfers": 0,
+      "modes": [
+        "car"
+      ],
+      "pareto_count": 3,
+      "diverse_candidates": 3,
+      "runtime_ms": 2299.07,
+      "feasible": true
+    },
+    {
+      "corridor": "Galle -> Matara",
+      "algorithm": "Dijkstra Fastest",
+      "distance_km": 48.7,
+      "travel_time_min": 49.3,
+      "cost_lkr": 0.0,
+      "risk": 17.5,
+      "transfers": 0,
+      "modes": [
+        "Car"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Galle -> Matara",
+      "algorithm": "Dijkstra Shortest",
+      "distance_km": 42.45,
+      "travel_time_min": 69.8,
+      "cost_lkr": 102.77,
+      "risk": 11.6,
+      "transfers": 3,
+      "modes": [
+        "Bus",
+        "Train"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Galle -> Matara",
+      "algorithm": "Dijkstra Safety",
+      "distance_km": 43.65,
+      "travel_time_min": 61.4,
+      "cost_lkr": 120.0,
+      "risk": 6.5,
+      "transfers": 0,
+      "modes": [
+        "Rail"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Galle -> Matara",
+      "algorithm": "RAGRO + Segment Risk",
+      "distance_km": 43.65,
+      "travel_time_min": 61.3,
+      "cost_lkr": 77.28,
+      "risk": 7.8,
+      "transfers": 0,
+      "modes": [
+        "rail",
+        "walking"
+      ],
+      "feasible": true
+    },
+    {
+      "corridor": "Galle -> Matara",
+      "algorithm": "RAGRO + BestRouteSelector (Balanced)",
+      "distance_km": 43.65,
+      "travel_time_min": 61.4,
+      "cost_lkr": 120.0,
+      "risk": 6.5,
+      "transfers": 0,
+      "modes": [
+        "rail"
+      ],
+      "pareto_count": 5,
+      "diverse_candidates": 5,
+      "runtime_ms": 799.86,
+      "feasible": true
+    }
+  ],
+  "sensitivity_analysis": [
+    {
+      "corridor": "Colombo -> Kandy",
+      "preference": "best_balanced",
+      "weights": {
+        "risk": 0.4,
+        "time": 0.35,
+        "cost": 0.15,
+        "distance": 0.1,
+        "transfers": 0.0
+      },
+      "selected_id": "objective_scenic",
+      "modes": [
+        "rail"
+      ],
+      "distance_km": 121.76,
+      "travel_time_min": 220.6,
+      "cost_lkr": 239.99,
+      "route_risk": 11.9,
+      "transfers": 0,
+      "weighted_score": 0.4007
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "preference": "safest",
+      "weights": {
+        "risk": 0.7,
+        "time": 0.15,
+        "cost": 0.05,
+        "distance": 0.05,
+        "transfers": 0.05
+      },
+      "selected_id": "objective_scenic",
+      "modes": [
+        "rail"
+      ],
+      "distance_km": 121.76,
+      "travel_time_min": 220.6,
+      "cost_lkr": 239.99,
+      "route_risk": 11.9,
+      "transfers": 0,
+      "weighted_score": 0.1789
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "preference": "fastest",
+      "weights": {
+        "risk": 0.15,
+        "time": 0.7,
+        "cost": 0.0,
+        "distance": 0.05,
+        "transfers": 0.1
+      },
+      "selected_id": "objective_safety",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 114.4,
+      "travel_time_min": 130.6,
+      "cost_lkr": 3382.97,
+      "route_risk": 25.78,
+      "transfers": 0,
+      "weighted_score": 0.15
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "preference": "cheapest",
+      "weights": {
+        "risk": 0.15,
+        "time": 0.1,
+        "cost": 0.7,
+        "distance": 0.0,
+        "transfers": 0.05
+      },
+      "selected_id": "objective_scenic",
+      "modes": [
+        "rail"
+      ],
+      "distance_km": 121.76,
+      "travel_time_min": 220.6,
+      "cost_lkr": 239.99,
+      "route_risk": 11.9,
+      "transfers": 0,
+      "weighted_score": 0.086
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "preference": "shortest",
+      "weights": {
+        "risk": 0.15,
+        "time": 0.1,
+        "cost": 0.05,
+        "distance": 0.7,
+        "transfers": 0.0
+      },
+      "selected_id": "objective_slower",
+      "modes": [
+        "bus"
+      ],
+      "distance_km": 114.72,
+      "travel_time_min": 171.7,
+      "cost_lkr": 257.4,
+      "route_risk": 23.33,
+      "transfers": 0,
+      "weighted_score": 0.1935
+    },
+    {
+      "corridor": "Colombo -> Kandy",
+      "preference": "min_transfer",
+      "weights": {
+        "risk": 0.15,
+        "time": 0.15,
+        "cost": 0.0,
+        "distance": 0.05,
+        "transfers": 0.65
+      },
+      "selected_id": "objective_safety",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 114.4,
+      "travel_time_min": 130.6,
+      "cost_lkr": 3382.97,
+      "route_risk": 25.78,
+      "transfers": 0,
+      "weighted_score": 0.15
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "preference": "best_balanced",
+      "weights": {
+        "risk": 0.4,
+        "time": 0.35,
+        "cost": 0.15,
+        "distance": 0.1,
+        "transfers": 0.0
+      },
+      "selected_id": "objective_safety",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 76.1,
+      "travel_time_min": 95.4,
+      "cost_lkr": 2250.39,
+      "route_risk": 23.29,
+      "transfers": 0,
+      "weighted_score": 0.2328
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "preference": "safest",
+      "weights": {
+        "risk": 0.7,
+        "time": 0.15,
+        "cost": 0.05,
+        "distance": 0.05,
+        "transfers": 0.05
+      },
+      "selected_id": "objective_safety",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 76.1,
+      "travel_time_min": 95.4,
+      "cost_lkr": 2250.39,
+      "route_risk": 23.29,
+      "transfers": 0,
+      "weighted_score": 0.0914
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "preference": "fastest",
+      "weights": {
+        "risk": 0.15,
+        "time": 0.7,
+        "cost": 0.0,
+        "distance": 0.05,
+        "transfers": 0.1
+      },
+      "selected_id": "objective_safety",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 76.1,
+      "travel_time_min": 95.4,
+      "cost_lkr": 2250.39,
+      "route_risk": 23.29,
+      "transfers": 0,
+      "weighted_score": 0.0414
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "preference": "cheapest",
+      "weights": {
+        "risk": 0.15,
+        "time": 0.1,
+        "cost": 0.7,
+        "distance": 0.0,
+        "transfers": 0.05
+      },
+      "selected_id": "objective_slower",
+      "modes": [
+        "bus"
+      ],
+      "distance_km": 78.21,
+      "travel_time_min": 150.4,
+      "cost_lkr": 171.22,
+      "route_risk": 23.33,
+      "transfers": 0,
+      "weighted_score": 0.1374
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "preference": "shortest",
+      "weights": {
+        "risk": 0.15,
+        "time": 0.1,
+        "cost": 0.05,
+        "distance": 0.7,
+        "transfers": 0.0
+      },
+      "selected_id": "objective_shortest",
+      "modes": [
+        "rail",
+        "bus"
+      ],
+      "distance_km": 65.95,
+      "travel_time_min": 141.4,
+      "cost_lkr": 148.92,
+      "route_risk": 23.49,
+      "transfers": 1,
+      "weighted_score": 0.2336
+    },
+    {
+      "corridor": "Kandy -> Nuwara Eliya",
+      "preference": "min_transfer",
+      "weights": {
+        "risk": 0.15,
+        "time": 0.15,
+        "cost": 0.0,
+        "distance": 0.05,
+        "transfers": 0.65
+      },
+      "selected_id": "objective_safety",
+      "modes": [
+        "car"
+      ],
+      "distance_km": 76.1,
+      "travel_time_min": 95.4,
+      "cost_lkr": 2250.39,
+      "route_risk": 23.29,
+      "transfers": 0,
+      "weighted_score": 0.0414
+    }
+  ],
+  "consistency_testing": {
+    "segment": "Peradeniya -> Kandy (rail)",
+    "journey_1_risk": 32.85,
+    "journey_2_risk": 32.85,
+    "is_consistent": true,
+    "regime": "GEOTECHNICAL_AND_WEATHER",
+    "h_susceptibility": 76.5,
+    "e_historical_evidence": 67.27,
+    "w_weather_trigger": 34.3
+  }
+}

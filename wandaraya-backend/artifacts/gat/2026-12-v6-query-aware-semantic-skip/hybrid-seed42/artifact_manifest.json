@@ -1,0 +1,23 @@
+{
+  "architecture_version": "query_aware_semantic_skip_v2",
+  "file_sha256": {
+    "graph_embeddings.npy": "b1a23a75bc48027ee28a0dfe3af8061d2f330df5e4d13577b4cbb9a5d19cfd35",
+    "model.pt": "d2ab5ace530660e590622f083f2edce90a03d51c47be974258333f2804b7904c",
+    "node_index_mapping.json": "d15f0f7eea16b7bfd05f9663fe73e28b5413570c4e754d6281c037e77d346798",
+    "query_embeddings.npy": "b4a51638c8b2c19fc54877eb0298b6c2c670029c2908d6691af09cbe6a5ad9b1",
+    "query_index_mapping.json": "f1de883fe3a5549e778d3ec9f756e9da6bfa2c1fed2db3cd5361bb6cc618ba17",
+    "training_config.json": "20dada03f7a9860e60d7171d851056dbee59a4739491387b3e01730bff7a9666",
+    "training_metrics.json": "46cada007bb86679a3a56eddd9e18d2d1085720e61eddd5a5d3ef7d4bfd67b37"
+  },
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "input_bindings": {
+    "graph": "00016b6a070984ffdc321c1858f5ea1819a70570baa1572c10aa5bd43c1aeedd",
+    "label_manifest": "925e909042a6332e5e593f99079a22d873038c3ad2ab0c94b60ac850327c42b3",
+    "node2vec": "af2ac869bf0101560882e3e4155aa8814fa372cf911862b2bca6f3abebb9110e",
+    "preference_pairs": "5a7e94321ac1effb85efe2e15be0882d7fb3e9edc7513cb6257460453db893b8",
+    "review_pool": "6f99e824a13323018925a7413a7df02f9a4b3ef5200576bf631401d4f6a76947",
+    "semantic_vectors": "d46a4867fd1aee1a3a335ad3bbd0a2d16016e2559ed9be8ec666209f3bbdef29"
+  },
+  "schema_version": "query_aware_gat_artifact_v1",
+  "test_evaluated": false
+}

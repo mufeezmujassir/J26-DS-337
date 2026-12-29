@@ -34,6 +34,7 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  material_ui: ^1.7.0
 
   flutter_riverpod: ^3.4.3
   go_router: ^18.1.0
@@ -77,9 +78,21 @@ flutter:
 
   assets:
     - assets/images/
-    - assets/icons/
-    - assets/animations/
+    - assets/brand/
     - .env
+  fonts:
+    - family: Urbanist
+      fonts:
+        - asset: assets/fonts/urbanist.ttf
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter.ttf
+    - family: Sinhala
+      fonts:
+        - asset: assets/fonts/noto-sans-sinhala.ttf
+    - family: Symbols
+      fonts:
+        - asset: assets/fonts/icons.ttf
 
 
   # To add assets to your application, add an assets section, like this:

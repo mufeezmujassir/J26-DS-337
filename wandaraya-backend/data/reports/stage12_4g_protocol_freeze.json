@@ -10,7 +10,7 @@
     "secondary_multiplicity": "Holm-adjusted when inferential p-values are reported; otherwise descriptive and explicitly exploratory",
     "ties": "deterministic month-number tie break for ranked lists; average ranks for Spearman; Kendall tau-b tie correction"
   },
-  "dataset_version": "stage12_4g_prospective_review_v1",
+  "dataset_version": "stage12_4g_prospective_review_v2",
   "decision_rule": {
     "INSUFFICIENT_INDEPENDENT_EVIDENCE": "fewer than 60 complete queries OR fewer than 15 independent clusters OR incomplete verified adjudication",
     "NO_ESTABLISHED_IMPROVEMENT": "minimum data met but supported-improvement rule is not met",
@@ -40,13 +40,13 @@
     "model_error_based_sampling",
     "automatic_disagreement_resolution"
   ],
-  "protocol_hash": "add895cffebcbe0b26089fe8b28ca48a7754ce1018623392b2e377bc3524723a",
+  "protocol_hash": "edf1ed087f1ef1b267a69112587f402732b3d9151b0d3c2b729c01d6aa3cc176",
   "protocol_version": "stage12_4g_prospective_protocol_v1",
   "sampling": {
     "exclude_all_stage12_4e2_queries": true,
     "months_per_query": 12,
     "reviewers_per_item": 2,
-    "seed": "wandaraya-stage12.4g-prospective-v1-20261021",
+    "seed": "wandaraya-stage12.4g-prospective-v2-20261215",
     "selection_uses_predictions": false,
     "strata": [
       "climate_source_identity",
@@ -55,7 +55,7 @@
       "mapping_evidence_tier",
       "geographic_evidence_level"
     ],
-    "target_queries": 72
+    "target_queries": 24
   },
   "secondary_metrics": [
     "ndcg_at_3",

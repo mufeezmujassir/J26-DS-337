@@ -15,6 +15,9 @@ from app.routers.weather_forecasts import router as weather_forecast_router
 from app.routers.weather_context import (
     router as weather_context_router,
 )
+
+from app.routers.fuel import router as fuel_router
+
 from app.routers.weather_suitability import (
     router as weather_suitability_router,
 )
@@ -28,6 +31,9 @@ from app.routers.content_recommendations import router as content_recommendation
 from app.routers.time_aware_recommendations import router as time_aware_recommendations_router
 from app.routers.holiday_events import router as holiday_events_router
 from app.routers.unified_context_research import router as unified_context_research_router
+from app.routers.langgraph_recommendations import router as langgraph_recommendations_router
+
+
 app = FastAPI(
     title=settings.APP_NAME,
     version="1.0.0",
@@ -42,6 +48,7 @@ app.add_middleware(
 )
 
 app.include_router(weather_forecast_router)
+app.include_router(fuel_router)
 
 @app.get("/health")
 async def health_check():
@@ -163,6 +170,10 @@ async def discover_knowledge_base(
 
 from app.routers import route_validation
 from app.routers import routes
+from app.routers import transit
+from app.routers import trip_extras
+app.include_router(transit.router)
+app.include_router(trip_extras.router)
 app.include_router(route_validation.router, prefix="/api")
 app.include_router(routes.router)
 app.include_router(weather_context_router)
@@ -179,6 +190,9 @@ app.include_router(holiday_events_router)
 # Stage 12.5 internal research endpoint. The route remains inert unless all
 # independent feature flags and token authentication are configured.
 app.include_router(unified_context_research_router)
+# Stage 12.6 checkpointed LangGraph research workflow. It has dedicated flags
+# and authentication and remains disconnected from production routing.
+app.include_router(langgraph_recommendations_router)
 # You can include your routers here later:
 # from app.routers import recommend
 # app.include_router(recommend.router, prefix="/api")

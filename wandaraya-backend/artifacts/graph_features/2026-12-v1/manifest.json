@@ -1,0 +1,16 @@
+{
+  "collection": "sri_lanka_attractions_staging",
+  "embedding_model": "BAAI/bge-large-en-v1.5",
+  "generated_at_utc": "2026-12-13T09:15:30.578214+00:00",
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "missing_attraction_ids": [],
+  "point_count": 1056,
+  "postgresql_writes_executed": false,
+  "qdrant_url": "http://qdrant-production-replacement:6333",
+  "qdrant_writes_executed": false,
+  "rejected_points": [],
+  "schema_version": "graph_semantic_vectors_v1",
+  "semantic_vectors_sha256": "f83f683dfa52a7ddf90dbb4d64a7167a08f84e913269e312bccdec299fe26099",
+  "unexpected_point_ids": [],
+  "vector_dimension": 1024
+}

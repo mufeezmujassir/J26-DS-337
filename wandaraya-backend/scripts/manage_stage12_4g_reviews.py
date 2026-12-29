@@ -21,7 +21,7 @@ from app.climate.evaluation.reviewer_agreement import agreement_from_submissions
 from app.climate.evaluation.prospective import DATASET_VERSION
 from app.climate.evaluation.label_validation import SEASONALITY_LABELS
 
-OUT=ROOT/"data"/"evaluation"/"stage12_4g"
+OUT=Path(os.getenv("STAGE12_4G_OUTPUT_DIR", str(ROOT/"data"/"evaluation"/"stage12_4g")))
 TEMPLATE=OUT/"prospective_reviewer_template.csv"
 
 
@@ -65,12 +65,13 @@ def completeness(conn):
         cur.execute("SELECT DISTINCT reviewer_id FROM climate_review_assignments WHERE review_dataset_version=%s ORDER BY 1",(DATASET_VERSION,));reviewers=[r[0] for r in cur.fetchall()]
         cur.execute("SELECT review_item_id,reviewer_id,label FROM climate_reviewer_label_submissions WHERE dataset_version=%s ORDER BY 1,2",(DATASET_VERSION,));raw=cur.fetchall()
         cur.execute("SELECT count(*) FROM climate_adjudicated_labels WHERE dataset_version=%s",(DATASET_VERSION,));adjudicated=cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM climate_review_assignments WHERE review_dataset_version=%s AND task_type='seasonality'",(DATASET_VERSION,));expected=cur.fetchone()[0]
     rows=[{"review_item_id":x,"reviewer_id":r,"decision":label} for x,r,label in raw]
     by_item=defaultdict(list)
     for row in rows:by_item[row["review_item_id"]].append(row["decision"])
     disagreements=sum(len(v)==2 and len(set(v))>1 for v in by_item.values())
-    return {"status":"PENDING_INDEPENDENT_EVIDENCE" if len(raw)<1728 or adjudicated<disagreements else "REVIEWS_AND_ADJUDICATION_COMPLETE",
-        "reviewers":reviewers,"reviewer_count":len(reviewers),"judgments":len(raw),"expected_judgments":1728,
+    return {"status":"PENDING_INDEPENDENT_EVIDENCE" if len(raw)<expected or adjudicated<disagreements else "REVIEWS_AND_ADJUDICATION_COMPLETE",
+        "reviewers":reviewers,"reviewer_count":len(reviewers),"judgments":len(raw),"expected_judgments":expected,
         "items_with_two_reviews":sum(len(v)==2 for v in by_item.values()),"disagreements":disagreements,
         "adjudications":adjudicated,"missing_adjudications":max(0,disagreements-adjudicated),
         "agreement":agreement_from_submissions(rows,weighted=True),"krippendorff_alpha_ordinal":krippendorff_alpha(rows,ordinal=True)}

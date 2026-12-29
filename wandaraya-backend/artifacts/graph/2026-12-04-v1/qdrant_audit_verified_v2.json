@@ -1,0 +1,14 @@
+{
+  "collection": "sri_lanka_attractions_staging",
+  "distance": "Cosine",
+  "embedding_models": {
+    "BAAI/bge-large-en-v1.5": 1056
+  },
+  "extra_qdrant_point_ids": [],
+  "graph_attractions": 1056,
+  "graph_sha256": "0a180c2660612626269723721df056da751ca402469fc0567c6259e866667882",
+  "missing_graph_attraction_ids": [],
+  "payload_id_mismatches": [],
+  "qdrant_points": 1056,
+  "vector_dimension": 1024
+}
