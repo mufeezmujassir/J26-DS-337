@@ -82,7 +82,7 @@ extraction:
 llm:
   provider: gemini
   api_key_env_name: GEMINI_API_KEY
-  model: gemini-3.8-flash  # UNVERIFIED PLACEHOLDER
+  model: gemini-3.5-flash-lite  # UNVERIFIED PLACEHOLDER
   timeout_seconds: 20
   temperature: 0.0
   max_output_tokens: 512
