@@ -43,7 +43,10 @@ from app.onboarding.preference_elicitation.models import ChatMessage  # noqa: E4
 from app.onboarding.preference_elicitation.rule_extractor import (  # noqa: E402
     extract_rules,
 )
-from app.onboarding.preference_elicitation.session_flow import SessionFlow  # noqa: E402
+from app.onboarding.preference_elicitation.session_flow import (  # noqa: E402
+    SessionFlow,
+    _conservative_conflict_value,
+)
 from app.onboarding.preference_elicitation.state_store import (  # noqa: E402
     InMemoryStateStore,
 )
@@ -114,6 +117,44 @@ def _extracted_by_field(fields: Iterable[Any]) -> Dict[str, set]:
     return dict(out)
 
 
+_SCALAR_RULE_FIELDS = {
+    "budget_per_person_per_day",
+    "budget_currency",
+    "budget_tier",
+    "start_date",
+    "end_date",
+    "duration_days",
+    "group_size",
+    "has_children",
+    "has_elderly",
+    "departure_point",
+}
+
+
+def _rule_extracted_by_field(fields: Iterable[Any]) -> Dict[str, set]:
+    """Collect rule-extracted values, resolving scalar fields to one value.
+
+    List/tag fields keep the union of member values. Scalar fields (e.g. budget)
+    use the same conservative conflict resolution as session_flow so conflicting
+    member values are not all counted as predicted values.
+    """
+    out: Dict[str, set] = defaultdict(set)
+    scalar_values: Dict[str, List[Any]] = defaultdict(list)
+    for field in fields:
+        if field.value is None:
+            continue
+        if field.field_name in _SCALAR_RULE_FIELDS:
+            scalar_values[field.field_name].append(field.value)
+        else:
+            out[field.field_name] |= _to_set(field.value)
+    for name, values in scalar_values.items():
+        chosen = _conservative_conflict_value(name, values)
+        chosen_set = _to_set(chosen)
+        if chosen_set:
+            out[name] |= chosen_set
+    return dict(out)
+
+
 def _load_fixtures() -> Dict[str, Any]:
     if not FIXTURES_PATH.is_file():
         raise FileNotFoundError(f"fixture file is missing: {FIXTURES_PATH}")
@@ -136,7 +177,7 @@ def _rule_metrics(chats: Sequence[Mapping[str, Any]], config: Dict[str, Any]) ->
             name: _to_set(value)
             for name, value in (chat.get("expected_fields") or {}).items()
         }
-        extracted = _extracted_by_field(result.fields)
+        extracted = _rule_extracted_by_field(result.fields)
         for name in sorted(set(expected) | set(extracted)):
             exp = expected.get(name, set())
             got = extracted.get(name, set())

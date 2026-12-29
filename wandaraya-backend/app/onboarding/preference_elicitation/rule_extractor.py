@@ -34,8 +34,26 @@ def _is_latin_phrase(phrase: str) -> bool:
     return bool(_LATIN_RE.search(phrase)) and not bool(_SINHALA_RE.search(phrase))
 
 
+def _latin_phrase_pattern(phrase: str, *, allow_plural: bool = False) -> str:
+    """Build a word-bounded regex for a Latin phrase, optionally allowing simple plurals."""
+    words = phrase.split()
+    parts = [re.escape(w) for w in words]
+    if allow_plural and words:
+        last = words[-1]
+        variants = [last, last + "s", last + "es"]
+        if len(last) > 1 and last.lower().endswith("y") and last[-2].lower() not in "aeiou":
+            variants.append(last[:-1] + "ies")
+        ordered = sorted(set(variants), key=lambda v: (-len(v), v))
+        parts[-1] = "(?:" + "|".join(re.escape(v) for v in ordered) + ")"
+    return r"(?<![A-Za-z0-9_])" + r"\s+".join(parts) + r"(?![A-Za-z0-9_])"
+
+
 def _find_phrase_in_text(
-    text: str, phrase: str, exclude_phrases: Sequence[str] = ()
+    text: str,
+    phrase: str,
+    exclude_phrases: Sequence[str] = (),
+    *,
+    allow_plural: bool = False,
 ) -> Optional[str]:
     """Return the matched snippet from the original text, or None.
 
@@ -50,7 +68,7 @@ def _find_phrase_in_text(
         return None
 
     if _is_latin_phrase(needle):
-        pattern = r"(?<![A-Za-z0-9_])" + re.escape(needle) + r"(?![A-Za-z0-9_])"
+        pattern = _latin_phrase_pattern(needle, allow_plural=allow_plural)
         flags = re.IGNORECASE
         m = re.search(pattern, hay, flags)
         if not m:
@@ -88,13 +106,17 @@ def _find_phrase_in_text(
 
 
 def _match_any_text(
-    message: ChatMessage, phrase: str, exclude_phrases: Sequence[str] = ()
+    message: ChatMessage,
+    phrase: str,
+    exclude_phrases: Sequence[str] = (),
+    *,
+    allow_plural: bool = False,
 ) -> Tuple[Optional[str], Optional[str]]:
     """Try original then normalised. Returns (snippet, source)."""
-    snippet = _find_phrase_in_text(message.original_text, phrase, exclude_phrases)
+    snippet = _find_phrase_in_text(message.original_text, phrase, exclude_phrases, allow_plural=allow_plural)
     if snippet:
         return snippet, "original"
-    snippet = _find_phrase_in_text(message.normalised_text, phrase, exclude_phrases)
+    snippet = _find_phrase_in_text(message.normalised_text, phrase, exclude_phrases, allow_plural=allow_plural)
     if snippet:
         return snippet, "normalised"
     return None, None
@@ -141,6 +163,124 @@ def _is_question_text(text: str, config: Dict[str, Any]) -> bool:
     return False
 
 
+_CONTRAST_PIVOTS = (", more", " but ", " however ", " instead ", " rather ", " though ", " prefer ")
+
+
+def _pivot_clip_bounds(clause: str, snippet: str) -> Tuple[int, int]:
+    """Return (start, end) bounds within clause after cutting at contrast pivots."""
+    lower = clause.casefold()
+    idx = lower.find(snippet.casefold())
+    if idx < 0:
+        return 0, len(clause)
+    end_idx = idx + len(snippet)
+    start = 0
+    end = len(clause)
+    for pivot in _CONTRAST_PIVOTS:
+        pidx = lower.rfind(pivot, 0, idx)
+        if pidx >= 0:
+            start = max(start, pidx + len(pivot))
+        aidx = lower.find(pivot, end_idx)
+        if aidx >= 0:
+            end = min(end, aidx)
+    return start, end
+
+
+def _is_instruction_like_text(text: str) -> bool:
+    """Reuse the LLM guard's prompt-injection patterns (local import avoids cycle)."""
+    if not text:
+        return False
+    from .llm_extractor import _is_instruction_like_snippet
+
+    return _is_instruction_like_snippet(text)
+
+
+def _latin_area_aliases_pattern(config: Dict[str, Any]) -> "re.Pattern[str]":
+    latin_aliases = {
+        str(a).strip()
+        for area in config.get("areas", [])
+        for a in area.get("aliases", [])
+        if str(a).strip() and _is_latin_phrase(str(a).strip())
+    }
+    ordered = sorted(latin_aliases, key=lambda s: (-len(s), s))
+    body = "|".join(re.escape(a) for a in ordered) or r"(?!)"
+    return re.compile(r"(?<![A-Za-z0-9_])(?:" + body + r")(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def _is_bare_area_list_text(
+    fragment: str,
+    config: Dict[str, Any],
+    latin_alias_re: Optional["re.Pattern[str]"] = None,
+) -> bool:
+    """True if fragment contains only area names and list connectors (and/or/&/space)."""
+    rest = fragment
+    if latin_alias_re is None:
+        latin_alias_re = _latin_area_aliases_pattern(config)
+    rest = latin_alias_re.sub(" ", rest)
+    non_latin_aliases = {
+        str(a).strip()
+        for area in config.get("areas", [])
+        for a in area.get("aliases", [])
+        if str(a).strip() and not _is_latin_phrase(str(a).strip())
+    }
+    for alias in non_latin_aliases:
+        rest = re.sub(re.escape(alias), " ", rest, flags=re.IGNORECASE)
+    rest = re.sub(r"(?<![A-Za-z0-9_])(?:and|or)(?![A-Za-z0-9_])", " ", rest, flags=re.IGNORECASE)
+    rest = rest.replace("&", " ")
+    return not rest.strip()
+
+
+def _area_scope_for_match(
+    text: str,
+    snippet: str,
+    config: Dict[str, Any],
+    latin_alias_re: Optional["re.Pattern[str]"] = None,
+) -> str:
+    """Clause scope around an area match for intent/negation checks.
+
+    Commas act as clause boundaries, except between items of a bare area list
+    (e.g. "avoid Ella, Kandy and Galle"), and contrast pivots cut both sides.
+    """
+    clause = _clause_for_match(text, snippet)
+    if latin_alias_re is None:
+        latin_alias_re = _latin_area_aliases_pattern(config)
+    idx = clause.casefold().find(snippet.casefold())
+    if idx < 0:
+        s, e = _pivot_clip_bounds(clause, snippet)
+        return clause[s:e]
+    end_idx = idx + len(snippet)
+    left, right = _pivot_clip_bounds(clause, snippet)
+
+    # Walk left across commas only while each segment between is a bare list continuation.
+    cursor = idx
+    while True:
+        rel = clause.rfind(",", left, cursor)
+        if rel < 0:
+            break
+        between = clause[rel + 1 : cursor]
+        if _is_bare_area_list_text(between, config, latin_alias_re):
+            cursor = rel
+            continue
+        left = rel + 1
+        break
+
+    # Walk right across commas only when the segment after the comma is a bare list item.
+    cursor_r = end_idx
+    while True:
+        rel = clause.find(",", cursor_r, right)
+        if rel < 0:
+            break
+        next_comma = clause.find(",", rel + 1, right)
+        seg_end = next_comma if next_comma >= 0 else right
+        after_seg = clause[rel + 1 : seg_end]
+        if _is_bare_area_list_text(after_seg, config, latin_alias_re):
+            cursor_r = rel + 1
+            continue
+        right = rel
+        break
+
+    return clause[left:right]
+
+
 def _has_negation(clause: str, config: Dict[str, Any], snippet: str = "") -> bool:
     """Detect negation in the same clause, scoped to the region before the snippet.
 
@@ -150,19 +290,9 @@ def _has_negation(clause: str, config: Dict[str, Any], snippet: str = "") -> boo
     if snippet:
         idx = c.casefold().find(snippet.casefold())
         if idx >= 0:
-            # same-clause local window around the snippet, so both "no beach"
-            # and "beach epa" are captured while "more hiking" stays positive.
-            before = c[:idx]
-            after = c[idx + len(snippet):]
-            # cut at contrast pivots so "no beach, more hiking" keeps hiking positive
-            pivots = [", more", " but ", " however ", " instead ", " rather ", " though ", " prefer "]
-            for pivot in pivots:
-                pidx = before.casefold().rfind(pivot)
-                if pidx >= 0:
-                    before = before[pidx + len(pivot):]
-                aidx = after.casefold().find(pivot)
-                if aidx >= 0:
-                    after = after[:aidx]
+            start, end = _pivot_clip_bounds(c, snippet)
+            before = c[start:idx]
+            after = c[idx + len(snippet):end]
             c = before + " " + snippet + " " + after[:30]
     hay = " " + c.casefold() + " "
     cues = config.get("negation_cues", {})
@@ -181,7 +311,10 @@ def _has_negation(clause: str, config: Dict[str, Any], snippet: str = "") -> boo
     return False
 
 
-def _has_area_intent(clause: str, config: Dict[str, Any], kind: str) -> bool:
+def _has_area_intent(clause: str, config: Dict[str, Any], kind: str, snippet: str = "") -> bool:
+    if snippet:
+        start, end = _pivot_clip_bounds(clause, snippet)
+        clause = clause[start:end]
     c = " " + clause.casefold() + " "
     cues = config.get("area_intent_cues", {}).get(kind, {})
     for lang in ("en", "si", "mixed"):
@@ -289,7 +422,13 @@ def _extract_tag_interests(messages: Sequence[ChatMessage], config: Dict[str, An
                 else:
                     continue
                 for phrase in phrases:
-                    snippet, source = _match_any_text(msg, str(phrase), excludes)
+                    snippet, source = _match_any_text(msg, str(phrase), excludes, allow_plural=True)
+                    if snippet and source:
+                        cand_text = msg.original_text if source == "original" else msg.normalised_text
+                        cand_clause = _clause_for_match(cand_text, snippet)
+                        if _is_instruction_like_text(cand_clause):
+                            # Skip tag keywords inside prompt-injection / instruction-like sentences.
+                            continue
                     if snippet:
                         matched = True
                         matched_snippet = snippet
@@ -346,6 +485,7 @@ def _extract_tag_interests(messages: Sequence[ChatMessage], config: Dict[str, An
 
 def _extract_areas(messages: Sequence[ChatMessage], config: Dict[str, Any]) -> List[ExtractedField]:
     fields: List[ExtractedField] = []
+    latin_alias_re = _latin_area_aliases_pattern(config)
     for msg in messages:
         for area in config.get("areas", []):
             area_id = area.get("area_id")
@@ -357,9 +497,9 @@ def _extract_areas(messages: Sequence[ChatMessage], config: Dict[str, Any]) -> L
                     continue
 
                 text = msg.original_text if source == "original" else msg.normalised_text
-                clause = _clause_for_match(text, snippet)
-                include_intent = _has_area_intent(clause, config, "include")
-                exclude_intent = _has_area_intent(clause, config, "exclude")
+                clause = _area_scope_for_match(text, snippet, config, latin_alias_re)
+                include_intent = _has_area_intent(clause, config, "include", snippet)
+                exclude_intent = _has_area_intent(clause, config, "exclude", snippet)
                 negated = _has_negation(clause, config, snippet)
                 q_mult, is_question = _question_penalty(msg, source, config)
                 is_ambiguous_alias = snippet.casefold() in ambiguous_aliases or str(alias).casefold() in ambiguous_aliases
@@ -442,7 +582,31 @@ def _extract_group_size(messages: Sequence[ChatMessage]) -> List[ExtractedField]
         (re.compile(r"\b(\d{1,2})\s*(?:people|persons|pax|adults|travellers|travelers|members)\b", re.I), 0.9),
         (re.compile(r"\b(\d{1,2})\s*(?:kiddos|kids|children)\b", re.I), None),  # handled by children+size hints, not group size alone
     ]
+    combined_patterns = [
+        re.compile(r"\b(\d{1,2})\s*adults?\s*(?:\band\b|&|\+)\s*(\d{1,2})\s*(?:kids?|children|child|kiddos)\b", re.I),
+        re.compile(r"\b(\d{1,2})\s*(?:kids?|children|child|kiddos)\s*(?:\band\b|&|\+)\s*(\d{1,2})\s*adults?\b", re.I),
+    ]
     for msg in messages:
+        summed = False
+        for text, source in ((msg.original_text, "original"), (msg.normalised_text, "normalised")):
+            if not text:
+                continue
+            for cp in combined_patterns:
+                m = cp.search(text)
+                if not m:
+                    continue
+                n = int(m.group(1)) + int(m.group(2))
+                if 1 <= n <= 30:
+                    _add_field(fields, field_name="group_size", value=n, confidence=0.85,
+                               message=msg, evidence_snippet=m.group(0), evidence_source=source,
+                               note="sum of adults and children")
+                # Combined adult+child breakdown present: emit only the sum, never a subcount.
+                summed = True
+                break
+            if summed:
+                break
+        if summed:
+            continue
         for text, source in ((msg.original_text, "original"), (msg.normalised_text, "normalised")):
             if not text:
                 continue
@@ -463,18 +627,6 @@ def _extract_group_size(messages: Sequence[ChatMessage]) -> List[ExtractedField]
             else:
                 continue
             break
-        # also handle "2 adults and 2 kids" simple sum
-        for text, source in ((msg.original_text, "original"), (msg.normalised_text, "normalised")):
-            if not text:
-                continue
-            m = re.search(r"\b(\d{1,2})\s*adults?\s*(?:and|&|\+)\s*(\d{1,2})\s*(?:kids|children|child)\b", text, re.I)
-            if m:
-                n = int(m.group(1)) + int(m.group(2))
-                if 1 <= n <= 30:
-                    _add_field(fields, field_name="group_size", value=n, confidence=0.85,
-                               message=msg, evidence_snippet=m.group(0), evidence_source=source,
-                               note="sum of adults and children")
-                break
     return fields
 
 
@@ -668,16 +820,21 @@ def _extract_budget(messages: Sequence[ChatMessage]) -> Tuple[List[ExtractedFiel
             if not text:
                 continue
             for m in amount_pat.finditer(text):
+                # Skip counts with unit nouns right after the number (e.g. "4 people", "5 days").
+                tail = text[m.end(): min(len(text), m.end() + 20)]
+                if re.match(r"\s*(?:people|persons|pax|days?|nights?)\b", tail, re.I):
+                    continue
                 raw_amt = m.group("amt").replace(",", "")
                 try:
                     amount = float(raw_amt)
                 except ValueError:
                     continue
-                # skip obvious non-budget numbers (years, small day counts with no currency)
-                window = text[max(0, m.start() - 20): min(len(text), m.end() + 60)]
-                currency = _detect_currency((m.group("cur1") or "") + " " + (m.group("cur2") or "") + " " + window)
+                # Currency comes from the matched amount itself, not a neighbouring amount.
+                currency = _detect_currency((m.group("cur1") or "") + " " + (m.group("cur2") or ""))
                 if currency is None:
                     continue
+                # skip obvious non-budget numbers (years, small day counts with no currency)
+                window = text[max(0, m.start() - 20): min(len(text), m.end() + 60)]
                 # skip dates/years
                 if 1900 <= amount <= 2100 and re.search(r"\b(19|20)\d{2}\b", m.group(0)):
                     continue
