@@ -1,4 +1,5 @@
-from pydantic import BaseModel, Field, model_validator
+from datetime import datetime
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Any, Dict, Optional, List, Union
 
 class Coordinate(BaseModel):
@@ -148,6 +149,8 @@ class BestRouteSelectionRequest(BaseModel):
                 out[key] = str(name).strip()
                 if lat is not None and lon is not None and not out.get(coord_key):
                     out[coord_key] = {"latitude": float(lat), "longitude": float(lon)}
+            elif isinstance(val, str):
+                out[key] = val.strip()
         if out.get("allowed_modes") is None and out.get("transport_modes") is not None:
             out["allowed_modes"] = out["transport_modes"]
         if out.get("max_budget_lkr") is None and out.get("maximum_budget") is not None:
@@ -159,6 +162,49 @@ class BestRouteSelectionRequest(BaseModel):
         if out.get("max_transfers") is None and out.get("maximum_transfers") is not None:
             out["max_transfers"] = out["maximum_transfers"]
         return out
+
+    @field_validator("travel_date")
+    @classmethod
+    def validate_travel_date(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            raise ValueError("travel_date must be a valid YYYY-MM-DD date")
+        try:
+            datetime.strptime(s, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError(f"travel_date '{v}' must be a valid YYYY-MM-DD date") from exc
+        return s
+
+    @field_validator("optimization_preference")
+    @classmethod
+    def validate_optimization_preference(cls, v: str) -> str:
+        norm = (v or "").strip().lower()
+        allowed = {"best_balanced", "balanced", "safest", "fastest", "cheapest", "shortest", "min_transfer", "custom"}
+        if norm not in allowed:
+            raise ValueError(
+                f"Unsupported optimization_preference '{v}'. Supported: best_balanced, safest, fastest, cheapest, shortest, min_transfer, custom"
+            )
+        return norm
+
+    @model_validator(mode="after")
+    def validate_origin_destination_pair(self) -> "BestRouteSelectionRequest":
+        orig_str = self.origin.strip() if isinstance(self.origin, str) else (self.origin.name or "").strip()
+        dest_str = self.destination.strip() if isinstance(self.destination, str) else (self.destination.name or "").strip()
+        if not orig_str and self.origin_coord is None:
+            raise ValueError("origin must not be empty")
+        if not dest_str and self.destination_coord is None:
+            raise ValueError("destination must not be empty")
+        if self.origin_coord is not None and self.destination_coord is not None:
+            if (
+                abs(self.origin_coord.latitude - self.destination_coord.latitude) < 1e-6
+                and abs(self.origin_coord.longitude - self.destination_coord.longitude) < 1e-6
+            ):
+                raise ValueError("origin and destination must be different")
+        elif orig_str and dest_str and orig_str.casefold() == dest_str.casefold():
+            raise ValueError("origin and destination must be different")
+        return self
 
 
 class BestRouteSelectionResponse(BaseModel):
@@ -185,5 +231,5 @@ class BestRouteSelectionResponse(BaseModel):
 
 class RouteChatRequest(BaseModel):
     session_id: str = Field(default="default", description="Client chat session identifier")
-    message: str = Field(default="", description="User natural-language or quick-reply message")
+    message: str = Field(default="", max_length=4000, description="User natural-language or quick-reply message")
     reset: bool = Field(default=False, description="Whether to restart the guided consultation")
