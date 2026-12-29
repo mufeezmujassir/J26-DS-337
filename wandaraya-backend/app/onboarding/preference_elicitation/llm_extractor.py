@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.onboarding.vibe_destination_mapping.models import TripType, VibeType
 from app.onboarding.vibe_destination_mapping.tags import ALLOWED_TAG_SET
 
-from .llm_client import LLMClient
+from .llm_client import LLMClient, LLMClientError
 from .models import ChatMessage, ExtractedField, FieldConflict
 from .rule_extractor import RuleExtractionResult, extract_rules
 
@@ -99,6 +99,8 @@ class LLMExtractionResult:
     dropped: List[Dict[str, str]] = field(default_factory=list)
     parse_failed: bool = False
     skipped: bool = False
+    error_failed: bool = False
+    failure_count: int = 0
 
 
 @dataclass
@@ -278,7 +280,16 @@ def extract_llm_fields(
         len(selected),
         [m.message_id for m in selected],
     )
-    raw = client.complete(prompt)
+    try:
+        raw = client.complete(prompt)
+    except LLMClientError as exc:
+        result.error_failed = True
+        result.failure_count = 1
+        LOGGER.warning(
+            "llm extraction failed exception=%s; continuing rules-only",
+            type(exc).__name__,
+        )
+        return result
     LOGGER.info("llm extraction response received response_chars=%d", len(raw))
 
     parsed = parse_llm_output(raw)

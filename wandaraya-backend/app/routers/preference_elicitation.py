@@ -130,7 +130,7 @@ def _http_error(exc: Exception) -> HTTPException:
         _log_safe_503(exc)
         return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PPE service unavailable")
     if isinstance(exc, ValueError):
-        return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid PPE request")
+        return HTTPException(status_code=422, detail="Invalid PPE request")
     LOGGER.exception("ppe request failed")
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="PPE request failed")
 

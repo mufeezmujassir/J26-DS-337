@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict, List, Protocol, Sequence, Union
+from typing import Any, Dict, List, Optional, Protocol, Sequence, Union
 
 LOGGER = logging.getLogger(__name__)
 
@@ -23,6 +23,25 @@ class LLMConfigurationError(LLMClientError):
 
 class LLMSDKUnavailable(LLMClientError):
     """Raised when the Gemini SDK is not installed."""
+
+
+def _extract_http_status(exc: Exception) -> Optional[int]:
+    """Return numeric HTTP status from common SDK error attributes, if present."""
+    for candidate in (
+        getattr(exc, "status_code", None),
+        getattr(exc, "code", None),
+        getattr(getattr(exc, "response", None), "status_code", None),
+    ):
+        if isinstance(candidate, bool):
+            continue
+        if isinstance(candidate, int):
+            if 100 <= candidate <= 599:
+                return candidate
+        elif isinstance(candidate, str) and candidate.isdigit():
+            value = int(candidate)
+            if 100 <= value <= 599:
+                return value
+    return None
 
 
 class LLMClient(Protocol):
@@ -93,15 +112,24 @@ class GeminiLLMClient:
                 "Gemini SDK is not installed; install google-genai to use PPE LLM features"
             ) from exc
 
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=self.model_name,
-            contents=prompt,
-            config={
-                "temperature": self.temperature,
-                "max_output_tokens": self.max_output_tokens,
-            },
-        )
+        try:
+            client = genai.Client(api_key=api_key)
+            response = client.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config={
+                    "temperature": self.temperature,
+                    "max_output_tokens": self.max_output_tokens,
+                },
+            )
+        except LLMClientError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - map SDK errors to a safe module error
+            http_status = _extract_http_status(exc)
+            detail = type(exc).__name__
+            if http_status is not None:
+                detail = f"{detail} status={http_status}"
+            raise LLMClientError(detail) from exc
         LOGGER.info(
             "gemini call completed prompt_chars=%d response_chars=%d",
             len(prompt),

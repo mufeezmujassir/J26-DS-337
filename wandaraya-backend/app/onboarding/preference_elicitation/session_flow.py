@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Dict, List, Optional, Sequence
@@ -13,8 +14,8 @@ from app.onboarding.vibe_destination_mapping.ppe_adapter import PPEAdapter
 from .adaptive_question import AdaptiveCounters, adapt_question_text
 from .answer_handler import apply_answer
 from .gap_analysis import analyze_gaps
-from .llm_client import LLMClient
-from .llm_extractor import extract_all, extract_llm_fields, merge_extraction
+from .llm_client import LLMClient, LLMClientError
+from .llm_extractor import LLMExtractionResult, extract_all, extract_llm_fields, merge_extraction
 from .models import (
     ChatMessage,
     ExtractedField,
@@ -27,6 +28,8 @@ from .models import (
 from .question_templates import choose_language, render_question
 from .rule_extractor import RuleExtractionResult, extract_rules
 from .state_store import StateStore, purge_evidence_snippets, purge_raw_messages
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -295,6 +298,8 @@ class SessionFlow:
         self.llm_client = llm_client
         # Phrasing counters only: calls, fallback reasons, and durations.
         self.adaptive_counters = AdaptiveCounters()
+        # Extraction failure count only (no prompt or message text).
+        self.llm_failure_count = 0
 
     @property
     def llm_active(self) -> bool:
@@ -485,7 +490,17 @@ class SessionFlow:
             return
         # run over configured recent window (llm_extractor selects window)
         rule_result = extract_rules(session.messages, self.config, reference_date=reference_date)
-        llm_result = extract_llm_fields(session.messages, self.config, self.llm_client)
+        try:
+            llm_result = extract_llm_fields(session.messages, self.config, self.llm_client)
+        except LLMClientError as exc:
+            self.llm_failure_count += 1
+            LOGGER.warning(
+                "session llm extraction failed exception=%s; continuing rules-only",
+                type(exc).__name__,
+            )
+            llm_result = LLMExtractionResult(skipped=True, error_failed=True, failure_count=1)
+        else:
+            self.llm_failure_count += int(llm_result.failure_count or 0)
         merged = merge_extraction(rule_result, llm_result, self.config)
 
         # Apply merged LLM-origin fuzzy fields only (rules already applied).

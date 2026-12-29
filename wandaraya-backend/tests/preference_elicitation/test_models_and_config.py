@@ -150,7 +150,8 @@ def test_load_config_model_name_marked_placeholder_in_file() -> None:
     config_path = Path("app/onboarding/preference_elicitation/config.yaml")
     text = config_path.read_text(encoding="utf-8")
     assert "UNVERIFIED PLACEHOLDER" in text
-    assert "gemini-2.0-flash" in text
+    assert "gemini-3.8-flash" in text
+    assert load_config()["llm"]["model"] == "gemini-3.8-flash"
 
 
 def test_load_config_rejects_missing_top_level_key(tmp_path: Path) -> None:
