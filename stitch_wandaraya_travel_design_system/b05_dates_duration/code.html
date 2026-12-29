@@ -1,0 +1,213 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>B05 Dates &amp; Duration — WANDARAYA</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'deep-navy': '#073B66',
+        'ocean-blue': '#146C94',
+        'ai-accent': '#19A7A0',
+        'on-ai-accent': '#0F172A',
+        'ai-accent-text': '#006A65',
+        'light-cyan': '#DDF5F6',
+        'on-light-cyan': '#073B66',
+        'warm-ivory': '#FFF9F0',
+        'dark-navy': '#0F172A',
+        'slate-grey': '#64748B',
+        'light-grey': '#E2E8F0',
+        'success': '#22C55E',
+        'on-success': '#0F172A',
+        'success-text': '#166534',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#166534',
+        'warning': '#F59E0B',
+        'on-warning': '#0F172A',
+        'warning-text': '#92400E',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#92400E',
+        'coral': '#E85D5D',
+        'on-coral': '#0F172A',
+        'primary': '#073B66',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#D2E4FF',
+        'on-primary-container': '#001C37',
+        'secondary': '#146C94',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#C6E7FF',
+        'on-secondary-container': '#001E2D',
+        'soft-accent': '#DDF5F6',
+        'on-soft-accent': '#073B66',
+        'background': '#FFF9F0',
+        'on-background': '#0F172A',
+        'surface': '#FFFFFF',
+        'on-surface': '#0F172A',
+        'surface-variant': '#F8FAFC',
+        'on-surface-variant': '#475569',
+        'text': '#0F172A',
+        'muted': '#64748B',
+        'outline': '#64748B',
+        'border': '#E2E8F0',
+        'alert': '#E85D5D',
+        'on-alert': '#0F172A',
+        'error': '#E85D5D',
+        'on-error': '#0F172A',
+        'error-text': '#B42318',
+        'error-container': '#FFEDEB',
+        'on-error-container': '#B42318',
+        'primary-95': '#EAF1FF',
+        'primary-90': '#D2E4FF',
+        'primary-30': '#1C4974',
+        'secondary-95': '#E4F3FF',
+        'tertiary-95': '#B1FFF8',
+        'tertiary-40': '#006A65',
+        'tertiary-30': '#00504C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'section': '48px',
+        'touch-target': '48px',
+      },
+      fontFamily: {
+        'display': ['"Urbanist"', 'sans-serif'],
+        'headline': ['"Urbanist"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-brand': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '800' }],
+        'headline-lg': ['26px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '500' }],
+        'sinhala-body': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+        'sheet-expand': '280ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'sheet-expand': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'sheet-expand': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@600;700;800&amp;family=Inter:wght@400;500;600&amp;family=Noto+Sans+Sinhala:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-background text-on-background font-body antialiased">
+  <main class="min-h-[884px] w-full max-w-[390px] mx-auto px-page-margin py-lg flex flex-col justify-between bg-background" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <div class="flex flex-col gap-xl">
+      <header class="flex items-center justify-between gap-md">
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Go back" class="inline-flex items-center justify-center w-touch-target h-touch-target rounded-full bg-surface text-on-surface border border-border hover:bg-soft-accent">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">arrow_back</span>
+        </button>
+        <div class="flex-1 flex flex-col gap-xs">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-primary">Step 5 of 11</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-muted">Schedule</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-border overflow-hidden">
+            <div class="w-[45%] h-full bg-ai-accent rounded-full"></div>
+          </div>
+        </div>
+        <button type="button" data-design-text-token="label-md" class="font-label text-label-md text-muted hover:text-primary min-h-touch-target px-sm">Skip</button>
+      </header>
+
+      <section class="flex flex-col gap-xs">
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-primary">When &amp; where from?</h1>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-muted">
+          Dates help us check Poya holidays, regional weather, and realistic travel times.
+        </p>
+      </section>
+
+      <section class="bg-surface rounded-lg border border-border p-lg flex flex-col gap-lg">
+        <div class="grid grid-cols-2 gap-sm p-xs bg-background rounded-md border border-border">
+          <button type="button" class="min-h-touch-target rounded-sm bg-primary text-on-primary font-label text-label-md">Specific dates</button>
+          <button type="button" class="min-h-touch-target rounded-sm bg-transparent text-muted font-label text-label-md hover:text-primary">Flexible dates</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-md">
+          <label class="flex flex-col gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Start date</span>
+            <input type="text" value="10 Jan 2027" class="min-h-touch-target w-full rounded-md border border-border bg-surface px-md py-sm text-body-md text-on-surface focus:border-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary">
+          </label>
+          <label class="flex flex-col gap-xs">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">End date</span>
+            <input type="text" value="14 Jan 2027" class="min-h-touch-target w-full rounded-md border border-border bg-surface px-md py-sm text-body-md text-on-surface focus:border-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary">
+          </label>
+        </div>
+
+        <div class="flex items-center justify-between pt-xs border-t border-border">
+          <div class="flex flex-col">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Trip length</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">5 days · 4 nights</span>
+          </div>
+          <div class="flex items-center gap-sm">
+            <button type="button" aria-label="Decrease days" class="w-11 h-11 rounded-full border border-border bg-surface text-primary flex items-center justify-center hover:bg-soft-accent">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">remove</span>
+            </button>
+            <span data-design-text-token="headline-sm" class="font-headline text-headline-sm text-primary w-6 text-center tabular-nums">5</span>
+            <button type="button" aria-label="Increase days" class="w-11 h-11 rounded-full border border-border bg-surface text-primary flex items-center justify-center hover:bg-soft-accent">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">add</span>
+            </button>
+          </div>
+        </div>
+
+        <label class="flex flex-col gap-xs pt-xs border-t border-border">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Starting location</span>
+          <div class="relative flex items-center">
+            <span aria-hidden="true" class="material-symbols-outlined text-[20px] text-secondary absolute left-md pointer-events-none">location_on</span>
+            <input type="text" value="Colombo" class="min-h-touch-target w-full rounded-md border border-border bg-surface pl-10 pr-lg py-sm text-body-md text-on-surface focus:border-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary">
+          </div>
+        </label>
+      </section>
+    </div>
+
+    <footer class="pt-xl">
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center min-h-touch-target px-xl py-md rounded-md bg-primary text-on-primary font-label hover:bg-primary-30 transition-colors duration-state-change">
+        <span data-design-text-token="label-lg" class="font-label text-label-lg">Continue</span>
+      </button>
+    </footer>
+  </main>
+
+
+</body></html>

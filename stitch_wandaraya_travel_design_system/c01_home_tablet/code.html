@@ -1,0 +1,250 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>C01 Home (Tablet) — WANDARAYA</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'deep-navy': '#073B66',
+        'ocean-blue': '#146C94',
+        'ai-accent': '#19A7A0',
+        'on-ai-accent': '#0F172A',
+        'ai-accent-text': '#006A65',
+        'light-cyan': '#DDF5F6',
+        'on-light-cyan': '#073B66',
+        'warm-ivory': '#FFF9F0',
+        'dark-navy': '#0F172A',
+        'slate-grey': '#64748B',
+        'light-grey': '#E2E8F0',
+        'success': '#22C55E',
+        'on-success': '#0F172A',
+        'success-text': '#166534',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#166534',
+        'warning': '#F59E0B',
+        'on-warning': '#0F172A',
+        'warning-text': '#92400E',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#92400E',
+        'coral': '#E85D5D',
+        'on-coral': '#0F172A',
+        'primary': '#073B66',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#D2E4FF',
+        'on-primary-container': '#001C37',
+        'secondary': '#146C94',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#C6E7FF',
+        'on-secondary-container': '#001E2D',
+        'soft-accent': '#DDF5F6',
+        'on-soft-accent': '#073B66',
+        'background': '#FFF9F0',
+        'on-background': '#0F172A',
+        'surface': '#FFFFFF',
+        'on-surface': '#0F172A',
+        'surface-variant': '#F8FAFC',
+        'on-surface-variant': '#475569',
+        'text': '#0F172A',
+        'muted': '#64748B',
+        'outline': '#64748B',
+        'border': '#E2E8F0',
+        'alert': '#E85D5D',
+        'on-alert': '#0F172A',
+        'error': '#E85D5D',
+        'on-error': '#0F172A',
+        'error-text': '#B42318',
+        'error-container': '#FFEDEB',
+        'on-error-container': '#B42318',
+        'primary-95': '#EAF1FF',
+        'primary-90': '#D2E4FF',
+        'primary-30': '#1C4974',
+        'secondary-95': '#E4F3FF',
+        'tertiary-95': '#B1FFF8',
+        'tertiary-40': '#006A65',
+        'tertiary-30': '#00504C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'page-margin': '20px',
+        'xl': '24px',
+        '2xl': '32px',
+        'section': '48px',
+        'touch-target': '48px',
+      },
+      fontFamily: {
+        'display': ['"Urbanist"', 'sans-serif'],
+        'headline': ['"Urbanist"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-brand': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '800' }],
+        'headline-lg': ['26px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '500' }],
+        'sinhala-body': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'surface-exit': '160ms',
+        'sheet-expand': '280ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'sheet-expand': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'sheet-expand': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@600;700;800&amp;family=Inter:wght@400;500;600&amp;family=Noto+Sans+Sinhala:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-background text-on-background font-body antialiased">
+  <div class="min-h-[1024px] w-full max-w-[768px] mx-auto bg-background flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Shared Tablet Traveler Top Navigation -->
+    <header class="sticky top-0 z-20 bg-surface border-b border-border px-xl py-sm flex items-center justify-between gap-md">
+      <div class="flex items-center gap-sm shrink-0">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrARATZTO2Z3ywUR9LFrPwNAodjnUcutKfYpLsg-aCVNvGgZTY5RpGaIdIoDKC3T5EzVUE9ArP_YFTdsFkjiLGuXRPb5UP_akTL8DNlQPDV8BoQbMGafju2rnXlJoCOBUl-gvbyi6KNyIC-yPt_p1lwVLD3e9WOUR7lLa6Gv9t1xMEQed4NHCwa38991eV735Y_VmMcbeF2_JDjlFjFZCXls0UmBNswZxN8j8XP7YSrHLMtz8qisp9CZ0igI" alt="WANDARAYA logo" class="w-8 h-7 object-contain">
+        <span data-design-text-token="headline-sm" class="font-headline text-headline-sm text-primary">WANDARAYA</span>
+      </div>
+
+      <nav aria-label="Primary navigation" class="flex items-center gap-xs">
+        <button type="button" aria-current="page" class="min-h-touch-target px-md rounded-md bg-soft-accent text-on-soft-accent font-label text-label-md inline-flex items-center gap-xs">
+          <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">home</span>
+          <span data-design-text-token="label-md">Home</span>
+        </button>
+        <button type="button" class="min-h-touch-target px-md rounded-md text-on-surface hover:bg-soft-accent font-label text-label-md inline-flex items-center gap-xs">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">explore</span>
+          <span data-design-text-token="label-md">Explore</span>
+        </button>
+        <button type="button" class="min-h-touch-target px-md rounded-md text-on-surface hover:bg-soft-accent font-label text-label-md inline-flex items-center gap-xs">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">forum</span>
+          <span data-design-text-token="label-md">Chats</span>
+        </button>
+        <button type="button" class="min-h-touch-target px-md rounded-md text-on-surface hover:bg-soft-accent font-label text-label-md inline-flex items-center gap-xs">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">luggage</span>
+          <span data-design-text-token="label-md">Trips</span>
+        </button>
+        <button type="button" class="min-h-touch-target px-md rounded-md text-on-surface hover:bg-soft-accent font-label text-label-md inline-flex items-center gap-xs">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">person</span>
+          <span data-design-text-token="label-md">Profile</span>
+        </button>
+      </nav>
+    </header>
+
+    <main class="flex-1 px-xl py-xl flex flex-col gap-xl">
+      <!-- Hero Card -->
+      <section class="bg-surface border border-border rounded-xl p-xl flex flex-col gap-lg">
+        <div class="grid grid-cols-12 gap-lg items-center">
+          <div class="col-span-7 flex flex-col gap-sm">
+            <span class="inline-flex self-start items-center gap-xs px-md py-xs rounded-full bg-soft-accent text-on-soft-accent border border-ai-accent">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">auto_awesome</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md">Explore Sri Lanka. Intelligently.</span>
+            </span>
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-primary text-balance">Ayubowan, Kasun! Plan your next Sri Lanka trip in one chat.</h1>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">
+              Write in English, Sinhala, or Singlish—WANDARAYA coordinates places, trains, weather, and stays.
+            </p>
+          </div>
+          <div class="col-span-5 rounded-lg overflow-hidden border border-border h-44">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrCxk7QKRdsLBY-pEAflX7TwDPwdhUKu3B8xAQLzKOiCfHM3wS0Fj9Bu2uEyUf-Ywc1w3OUauktNOJ668gAL7iQoHYR25CWxNaI-1Jl8MdwXs1hKE7eKJz0uAlljqwmtoWFgc8RtGbmZHoQp1g5K9J5BSq_JyBb8l2nkmni2yl_Qf4ufeInydfbU2GBw__5JkArrJS14_ZiFfUFC621p5hvaE4j_lP7Mb6fIM43dEPwNjAPCCu-NeFwq_fq6gCYLzkyQ" alt="Sri Lanka tea country hills" class="w-full h-full object-cover">
+          </div>
+        </div>
+        <div class="flex items-center gap-sm">
+          <input type="text" placeholder="e.g., 5 days in Kandy, Ella &amp; Weligama for 3 friends..." class="flex-1 min-h-touch-target px-lg rounded-md bg-background border border-border text-body-md text-on-surface placeholder:text-muted focus:border-secondary focus:ring-secondary">
+          <button type="button" class="min-h-touch-target px-xl rounded-md bg-primary text-on-primary font-label text-label-lg hover:bg-primary-30 shrink-0">
+            <span data-design-text-token="label-lg">Start Trip Chat</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Active Trip + Advisories -->
+      <section class="grid grid-cols-2 gap-lg items-stretch">
+        <article class="bg-surface border border-border rounded-lg p-lg flex flex-col justify-between gap-md">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-ai-accent-text">Active Trip · Plan v1.1</span>
+              <span class="px-sm py-xs rounded-full bg-success-container text-on-success-container font-label text-label-sm">Confirmed</span>
+            </div>
+            <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-primary">Hill Country &amp; Coast</h2>
+            <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant tabular-nums">10–14 Jan 2026 · LKR 114,300</span>
+          </div>
+          <button type="button" class="min-h-touch-target w-full rounded-md bg-soft-accent text-on-soft-accent font-label text-label-lg">
+            <span data-design-text-token="label-lg">Open Trip Explorer</span>
+          </button>
+        </article>
+
+        <article class="bg-surface border border-border rounded-lg p-lg flex flex-col justify-between gap-md">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-warning-text">Poya &amp; Weather Watch</span>
+              <span class="material-symbols-outlined text-[20px] text-secondary" aria-hidden="true">partly_cloudy_day</span>
+            </div>
+            <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-primary">Duruthu Poya · 13 Jan</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-balance">Clear Ella mornings; holiday transit schedules apply on 13 Jan.</p>
+          </div>
+          <button type="button" class="min-h-touch-target w-full rounded-md bg-surface text-primary border border-border font-label text-label-lg">
+            <span data-design-text-token="label-lg">View Context</span>
+          </button>
+        </article>
+      </section>
+
+      <!-- Featured Places -->
+      <section class="flex flex-col gap-md">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-primary">Featured Sri Lanka Stops</h2>
+        <div class="grid grid-cols-2 gap-lg">
+          <article class="bg-surface border border-border rounded-lg overflow-hidden flex flex-col">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAAPOGUP3L_QebS1SHAfmHymLOKNVIb1q6XB8VCRb1RwPTU6EkbQP_ld6KTFiGSz7ei7zrBeUffb0BscJsv2_sPlGuNfZ9LW1pftHSXs4z920MPbw4XsyXjk1U0F9wYiGGe_Yml4TpMGs03AzUxq03B4vvLl5EYYGWuMegmhi7yFBT1YlV26ptgxgRSPp-t7L1moAvBtQLmIvCkn_q9G9sGjMa4cAs9IdarZsj-vpmitVpCspk4uD7F4T-wYA" alt="Temple of the Tooth Relic in Kandy" class="w-full h-36 object-cover">
+            <div class="p-lg flex flex-col gap-xs">
+              <h3 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-primary">Temple of the Tooth Relic</h3>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">Kandy · Cultural Heritage</span>
+            </div>
+          </article>
+          <article class="bg-surface border border-border rounded-lg overflow-hidden flex flex-col">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrADewWhrQnVey75PmlLXOcEuWKv-CC7rGvNhmTkNOj2bfQJzHtHgqKkCDjXhrNmc8MZs9etx4AbLfiQyLs4E9Ss-0XmcPkN-gYfBlgxxhqjAPQHXHgBrtW5K-6JHILRyHOau4x6GtvpR7N-vqe7LOx1EcXb2ZuBpqPVQrzZDGd2Ay953JAdQVM6UEl3snAVlR31AHBkdSZ0alfX61RnTO-AUqX5az-pU6KYRfHk6sJwCqICQQ1djfMCL8c" alt="Galle Dutch Fort ramparts" class="w-full h-36 object-cover">
+            <div class="p-lg flex flex-col gap-xs">
+              <h3 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-primary">Galle Dutch Fort</h3>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">Southern Coast · UNESCO Heritage</span>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+
+</body></html>

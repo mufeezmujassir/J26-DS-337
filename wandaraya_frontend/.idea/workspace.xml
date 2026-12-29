@@ -1,5 +1,188 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="NONE" />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="58212c84-e269-4155-bca2-4fbbfd1b2b66" name="Changes" comment="">
+      <change afterPath="$PROJECT_DIR$/android/build/reports/problems/problems-report.html" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/brand/logo.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/fonts/icons.ttf" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/fonts/icons.txt" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/fonts/inter.ttf" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/fonts/inter.txt" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/fonts/noto-sans-sinhala.ttf" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/fonts/noto-sans-sinhala.txt" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/fonts/urbanist.ttf" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/fonts/urbanist.txt" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/bridge.svg" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/coast.svg" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/fort.svg" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/k16.svg" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/kandy.svg" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/onboarding_tea_country.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i01_admin_login_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i02_admin_overview_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i03_destination_management_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i04_destination_editor_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i05_data_source_registry_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i06_ingestion_monitoring_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i08_context_configuration_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i11_group_research_dashboard_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i14_agent_orchestration_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i15_research_evaluation_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i16_user_management_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i17_consent_administration_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i18_feedback_issue_queue_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/admin/presentation/i19_audit_logs_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/app.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/routing/screens.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/routing/session.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/theme/app_colors.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/theme/app_theme.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/theme/tokens.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/design_system/travel.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/design_system/widgets/controls.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a01_splash_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a02_welcome_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a03_language_selection_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a04_login_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a05_register_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a06_email_verification_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a07_forgot_password_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a08_reset_password_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a09_permissions_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/presentation/a10_session_expired_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/chats/presentation/k01_chats_inbox_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/chats/presentation/k02_new_trip_chat_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/chats/presentation/k03_group_chat_entry_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/chats/presentation/k04_mixed_language_conversation_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/chats/presentation/k05_agent_trigger_acknowledgement_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/chats/presentation/k06_missing_information_request_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/chats/presentation/k07_conflicting_information_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/chats/presentation/k37_chat_permissions_privacy_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c01_home_desktop_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c01_home_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c01_home_tablet_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c02_explore_places_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c05_category_directory_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c07_filter_sheet_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c08_map_discovery_desktop_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c08_map_discovery_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c08_map_discovery_tablet_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c09_destination_detail_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c10_why_recommended_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c11_weather_context_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c12_poya_event_calendar_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/discovery/presentation/c14_saved_destinations_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/notifications/presentation/h04_notifications_inbox_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b01_onboarding_introduction_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b02_conversational_language_detection_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b03_travel_intent_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b04_interests_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b05_dates_duration_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b06_budget_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b07_travel_preferences_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b08_mood_vibe_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b09_ai_extracted_preferences_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b10_consent_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/onboarding/presentation/b11_completion_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/profile/presentation/h05_profile_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/ready_made_trips/presentation/j01_ready_made_trips_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/ready_made_trips/presentation/j07_ready_made_trip_details_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/ready_made_trips/presentation/j15_adapted_itinerary_review_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/settings/presentation/h07_travel_preferences_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/settings/presentation/h08_language_settings_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/settings/presentation/h09_notification_settings_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/settings/presentation/h10_privacy_consent_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/settings/presentation/h11_security_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/settings/presentation/h12_data_controls_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/settings/presentation/h13_help_center_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/settings/presentation/h14_about_wandaraya_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/sharing/presentation/l01_shared_plans_discovery_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/sharing/presentation/l02_shared_itinerary_detail_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/sharing/presentation/l04_publish_trip_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/sharing/presentation/l05_share_link_preview_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/sharing/presentation/l06_my_published_plans_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/sharing/presentation/l08_report_shared_plan_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/sharing/presentation/l09_unauthorized_or_revoked_link_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k08_pinned_editable_trip_brief_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k09_group_vibe_processing_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k10_joint_recommendation_progress_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k11_chat_workspace_desktop_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k11_chat_workspace_tablet_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k11_inline_destination_recommendations_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k12_destination_shortlist_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k13_group_disagreement_vote_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k14_finalize_selected_places_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k15_route_optimization_progress_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k16_inline_optimized_route_options_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k17_no_feasible_route_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k18_confirm_route_transport_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k19_overnight_stay_detection_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k20_night_by_night_hotel_suggestions_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k21_accommodation_comparison_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k22_hotel_detail_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k23_stay_selection_summary_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k24_lodging_route_budget_revalidation_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k25_complete_itinerary_card_in_chat_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k26_final_approval_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k27_confirmed_trip_pinned_in_chat_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k28_chat_monitoring_card_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k29_proactive_disruption_message_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k30_replan_clarification_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k31_replan_replacement_selection_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k32_reoptimized_route_lodging_impacts_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k33_inline_before_after_replan_approval_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k34_updated_plan_history_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k35_chat_failure_offline_state_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trip_planning/presentation/k36_concurrent_updates_superseded_card_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trips/presentation/h01_my_trips_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trips/presentation/h02_trip_detail_explorer_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trips/presentation/h02_trip_explorer_desktop_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trips/presentation/h02_trip_explorer_tablet_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trips/presentation/h03_trip_history_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trips/presentation/h16_resume_planning_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trips/presentation/h19_planned_places_checklist_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/trips/presentation/h20_duplicate_trip_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/shared/layouts/travel_page.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/test/screens_test.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/tool/stitch/README.md" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/tool/stitch/native.cjs" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/tool/stitch/package-lock.json" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/tool/stitch/package.json" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/tool/stitch/routes.js" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/tool/stitch/scenery.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.flutter-plugins-dependencies" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.gitignore" beforeDir="false" afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/libraries/Dart_SDK.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/libraries/Dart_SDK.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/.gradle/9.3.1/checksums/checksums.lock" beforeDir="false" afterPath="$PROJECT_DIR$/android/.gradle/9.3.1/checksums/checksums.lock" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/.gradle/9.3.1/checksums/md5-checksums.bin" beforeDir="false" afterPath="$PROJECT_DIR$/android/.gradle/9.3.1/checksums/md5-checksums.bin" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/.gradle/9.3.1/checksums/sha1-checksums.bin" beforeDir="false" afterPath="$PROJECT_DIR$/android/.gradle/9.3.1/checksums/sha1-checksums.bin" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/.gradle/9.3.1/fileHashes/fileHashes.bin" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/.gradle/9.3.1/fileHashes/fileHashes.lock" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/.gradle/9.3.1/fileHashes/resourceHashesCache.bin" beforeDir="false" afterPath="$PROJECT_DIR$/android/.gradle/9.3.1/fileHashes/resourceHashesCache.bin" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/.gradle/buildOutputCleanup/buildOutputCleanup.lock" beforeDir="false" afterPath="$PROJECT_DIR$/android/.gradle/buildOutputCleanup/buildOutputCleanup.lock" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/gradle.properties" beforeDir="false" afterPath="$PROJECT_DIR$/android/gradle.properties" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/local.properties" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/settings.gradle.kts" beforeDir="false" afterPath="$PROJECT_DIR$/android/settings.gradle.kts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Flutter/Generated.xcconfig" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Flutter/Generated.xcconfig" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Flutter/ephemeral/flutter_native_integration.env" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Flutter/ephemeral/flutter_native_integration.env" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Flutter/flutter_export_environment.sh" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Flutter/flutter_export_environment.sh" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/main.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/main.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/pubspec.lock" beforeDir="false" afterPath="$PROJECT_DIR$/pubspec.lock" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/pubspec.yaml" beforeDir="false" afterPath="$PROJECT_DIR$/pubspec.yaml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/wandaraya_frontend.iml" beforeDir="false" afterPath="$PROJECT_DIR$/wandaraya_frontend.iml" afterDir="false" />
+    </list>
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="ClangdSettings">
+    <option name="formatViaClangd" value="false" />
+  </component>
   <component name="FileEditorManager">
     <leaf>
       <file leaf-file-name="main.dart" pinned="false" current-in-tab="true">
@@ -13,24 +196,60 @@
       </file>
     </leaf>
   </component>
-  <component name="ToolWindowManager">
-    <editor active="true" />
-    <layout>
-      <window_info id="Project" active="false" anchor="left" auto_hide="false" internal_type="DOCKED" type="DOCKED" visible="true" show_stripe_button="true" weight="0.25" sideWeight="0.5" order="0" side_tool="false" content_ui="combo" />
-    </layout>
+  <component name="Git.Settings">
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$/.." />
   </component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 4,
+  &quot;fromUser&quot;: false
+}</component>
+  <component name="ProjectId" id="3O5OXVze1gRWuTTgeUJhlbZ2f0b" />
   <component name="ProjectView">
-    <navigator currentView="ProjectPane" proportions="" version="1">
-    </navigator>
+    <navigator currentView="ProjectPane" proportions="" version="1" />
     <panes>
       <pane id="ProjectPane">
         <option name="show-excluded-files" value="false" />
       </pane>
     </panes>
   </component>
-  <component name="PropertiesComponent">
-    <property name="last_opened_file_path" value="$PROJECT_DIR$" />
-    <property name="dart.analysis.tool.window.force.activate" value="true" />
-    <property name="show.migrate.to.gradle.popup" value="false" />
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "CidrDebugProfileConversion": "true",
+    "Flutter.main.dart.executor": "Run",
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.cidr.known.project.marker": "true",
+    "RunOnceActivity.git.unshallow": "true",
+    "RunOnceActivity.readMode.enableVisualFormatting": "true",
+    "cf.first.check.clang-format": "false",
+    "cidr.known.project.marker": "true",
+    "dart.analysis.tool.window.visible": "false",
+    "git-widget-placeholder": "feature/frontend-prototype-init",
+    "io.flutter.project.isFirstOpen": "true",
+    "kotlin-language-version-configured": "true",
+    "last_opened_file_path": "D:/restore/Research_2027/wandaraya_frontend",
+    "settings.editor.selected.configurable": "AndroidSdkUpdater",
+    "show.migrate.to.gradle.popup": "false"
+  }
+}]]></component>
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="Default task">
+      <changelist id="58212c84-e269-4155-bca2-4fbbfd1b2b66" name="Changes" comment="" />
+      <created>1798430003314</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1798430003314</updated>
+    </task>
+    <servers />
+  </component>
+  <component name="ToolWindowManager">
+    <editor active="true" />
+    <layout>
+      <window_info id="Project" active="false" anchor="left" auto_hide="false" internal_type="DOCKED" type="DOCKED" visible="true" show_stripe_button="true" weight="0.25" sideWeight="0.5" order="0" side_tool="false" content_ui="combo" />
+    </layout>
   </component>
 </project>
