@@ -19,11 +19,17 @@ def test_coordinate_validation():
 
 @pytest.mark.asyncio
 async def test_route_api_timeout(monkeypatch):
+    import app.services.component2.routing_optimization.route_api_client as rac
+    rac._ORS_COOLDOWN_UNTIL = 0.0
     async def mock_post(*args, **kwargs):
         raise httpx.TimeoutException("Timeout")
+    async def no_osrm(*args, **kwargs):
+        return None
     monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
     
     client = RouteAPIClient()
+    client.api_key = "dummy_key"
+    monkeypatch.setattr(client, "_try_osrm", no_osrm)
     req = RouteRequest(
         origin=Coordinate(latitude=6.9271, longitude=79.8612),
         destination=Coordinate(latitude=7.2906, longitude=80.6337)
@@ -34,6 +40,8 @@ async def test_route_api_timeout(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_route_api_success_and_validation(monkeypatch):
+    import app.services.component2.routing_optimization.route_api_client as rac
+    rac._ORS_COOLDOWN_UNTIL = 0.0
     from unittest.mock import MagicMock
     mock_response = MagicMock()
     mock_response.status_code = 200
@@ -51,6 +59,7 @@ async def test_route_api_success_and_validation(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
     
     validator = RouteValidationService()
+    validator.api_client.api_key = "dummy_key"
     req = RouteRequest(
         origin=Coordinate(latitude=6.9271, longitude=79.8612),
         destination=Coordinate(latitude=7.2906, longitude=80.6337)
@@ -64,11 +73,17 @@ async def test_route_api_success_and_validation(monkeypatch):
     
 @pytest.mark.asyncio
 async def test_route_api_fallback(monkeypatch):
+    import app.services.component2.routing_optimization.route_api_client as rac
+    rac._ORS_COOLDOWN_UNTIL = 0.0
     async def mock_post(*args, **kwargs):
         raise httpx.ConnectError("No connection")
+    async def no_osrm(*args, **kwargs):
+        return None
     monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
     
     validator = RouteValidationService()
+    validator.api_client.api_key = "dummy_key"
+    monkeypatch.setattr(validator.api_client, "_try_osrm", no_osrm)
     req = RouteRequest(
         origin=Coordinate(latitude=6.0, longitude=80.0),
         destination=Coordinate(latitude=7.0, longitude=81.0)

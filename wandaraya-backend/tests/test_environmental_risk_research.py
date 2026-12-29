@@ -53,10 +53,10 @@ def test_postgis_hazard_zone_spatial_matching():
     assert susc_score >= 40.0
     assert hazard_class in ("HIGH_HAZARD", "VERY_HIGH_HAZARD", "MODEST_HAZARD")
 
-    # Colombo (low-lying coastal, no hazard zone)
+    # Colombo (low-lying coastal, outside NBRO mapped zonation)
     susc_colombo, class_colombo = landslide_service.get_susceptibility_score(6.9271, 79.8612)
     assert susc_colombo == 0.0
-    assert class_colombo == "NO_HAZARD_ZONE"
+    assert class_colombo == "OUTSIDE_NBRO_ZONATION"
 
 
 def test_spatial_route_corridor_postgis_query():

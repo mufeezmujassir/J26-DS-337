@@ -39,13 +39,90 @@ async def get_multimodal_graph(session: AsyncSession = Depends(get_db_session)) 
     if g.nodes:
         return g
     if _LOCAL_FALLBACK_GRAPH is None or not _LOCAL_FALLBACK_GRAPH.nodes:
+        import os
+        from datetime import datetime, timezone
         from app.services.rail_graph_loader import rail_graph_loader
         from app.services.bus_graph_loader import bus_graph_loader
+        from app.services.road_distance_service import road_distance_service
         from app.services.transfer_loader import build_transfers
-        fb = MultimodalGraph()
+        from app.services.graph import Node, Edge, GraphMode
+
+        ds_ts: Dict[str, str] = {}
+        for lbl, loader_obj in (("rail_csv", rail_graph_loader), ("bus_csv", bus_graph_loader), ("road_csv", road_distance_service)):
+            p = getattr(loader_obj, "csv_path", None) or getattr(loader_obj, "fares_path", None)
+            if p and os.path.exists(p):
+                ds_ts[lbl] = datetime.fromtimestamp(os.path.getmtime(p), tz=timezone.utc).isoformat()
+
+        fb = MultimodalGraph(
+            graph_source="LOCAL_CSV_FALLBACK",
+            data_version="local-csv-v1",
+            dataset_timestamps=ds_ts,
+        )
         rail_graph_loader.load_into_graph(fb)
         bus_graph_loader.load_into_graph(fb)
+
+        # Load inter-city road/car edges from empirical Sri Lanka road distance matrix
+        road_distance_service._ensure_loaded()
+        for city_k, (clat, clon) in road_distance_service._hub_coords.items():
+            nid = f"ROAD_HUB_{city_k.upper().replace(' ', '_')}"
+            if nid not in fb.nodes:
+                fb.add_node(Node(node_id=nid, lat=clat, lon=clon, properties={"node_type": "road_hub", "name": city_k.title()}))
+        for (c1, c2), (dkm, dmin) in road_distance_service._pairs.items():
+            if dkm > 90.0:
+                continue
+            n1 = f"ROAD_HUB_{c1.upper().replace(' ', '_')}"
+            n2 = f"ROAD_HUB_{c2.upper().replace(' ', '_')}"
+            if n1 in fb.nodes and n2 in fb.nodes:
+                # ~26.27 LKR/km (Petrol 92 @ 394 LKR/L, 15 km/L)
+                fuel_lkr = round((dkm / 15.0) * 394.0, 2)
+                fb.add_edge(Edge(
+                    from_node=n1,
+                    to_node=n2,
+                    mode=GraphMode.CAR,
+                    attributes={
+                        "distance_km": round(dkm, 2),
+                        "travel_time_min": round(dmin, 1),
+                        "cost_lkr": fuel_lkr,
+                        "source_dataset": "sri_lanka_island_wide_distances.csv",
+                        "is_estimated": True,
+                        "label": f"Car/Road ({c1.title()} -> {c2.title()})",
+                    },
+                ))
+
         build_transfers(fb)
+
+        # Bridge ROAD_HUB_* nodes to nearest bus/rail stop within 5.0 km so road hubs form one connected component
+        from app.services.spatial import haversine_km
+        transit_nodes = [
+            n for nid, n in fb.nodes.items()
+            if not nid.startswith("ROAD_HUB_") and n.lat is not None and n.lon is not None
+        ]
+        for nid, node in list(fb.nodes.items()):
+            if not nid.startswith("ROAD_HUB_") or node.lat is None or node.lon is None:
+                continue
+            best_t = None
+            best_d = 5.01
+            for tn in transit_nodes:
+                d_km = haversine_km(node.lat, node.lon, tn.lat, tn.lon)
+                if d_km < best_d:
+                    best_d = d_km
+                    best_t = tn
+            if best_t is not None:
+                w_min = round((best_d / 4.5) * 60.0, 1)
+                fb.add_edge(Edge(
+                    from_node=nid,
+                    to_node=best_t.node_id,
+                    mode=GraphMode.WALKING,
+                    directed=False,
+                    attributes={
+                        "distance_km": round(best_d, 2),
+                        "travel_time_min": max(1.0, w_min),
+                        "cost_lkr": 0.0,
+                        "transfer_type": "road_hub_to_transit",
+                        "is_estimated": True,
+                    },
+                ))
+
         _LOCAL_FALLBACK_GRAPH = fb
     return _LOCAL_FALLBACK_GRAPH
 
@@ -223,7 +300,9 @@ async def calculate_dijkstra_route(
             for e in result.edges
         ],
         environmental_assessment=env_assessment,
-        source="local_dijkstra"
+        source="local_dijkstra",
+        graph_source=getattr(graph, "graph_source", "CUSTOM"),
+        graph_metadata=graph.get_metadata() if hasattr(graph, "get_metadata") else {},
     )
 
 
@@ -264,74 +343,63 @@ async def select_best_multimodal_route(
     if not graph.nodes:
         raise HTTPException(status_code=503, detail="Transport graph is empty or not yet loaded.")
 
-    origin_node, _ = find_nearest_routable_node(graph, lat=s_lat, lon=s_lon, direction="outgoing", max_radius_km=35.0)
-    dest_node, _ = find_nearest_routable_node(graph, lat=e_lat, lon=e_lon, direction="incoming", max_radius_km=35.0)
-    if origin_node is None or dest_node is None:
-        raise HTTPException(status_code=422, detail="Origin or destination is outside graph coverage area (35 km).")
-
     allowed = set(m.lower().strip() for m in payload.allowed_modes) if payload.allowed_modes else None
     excluded = set(m.lower().strip() for m in payload.excluded_modes) if payload.excluded_modes else None
     eff_modes = (allowed - excluded) if (allowed and excluded) else allowed
 
-    candidates_raw: List[Dict[str, Any]] = []
-    for obj in ("shortest", "fastest", "cheapest", "slower", "scenic", "safety", "min_transfer"):
+    # Priority 1: For car/road-only requests, build exact PostGIS corridor road graph via GiST spatial index
+    active_graph = graph
+    if eff_modes and eff_modes.issubset({"car", "road", "driving"}) and getattr(graph, "graph_source", "") != "POSTGIS_DATABASE":
         try:
-            res = DijkstraRouter(graph, objective=obj, allowed_modes=eff_modes).route(origin_node, dest_node)
-            segs = []
-            for e in res.edges:
-                fn = graph.get_node(e.from_node)
-                tn = graph.get_node(e.to_node)
-                segs.append({
-                    "from_node": e.from_node,
-                    "to_node": e.to_node,
-                    "from_name": (fn.properties.get("name") if fn else None) or e.from_node,
-                    "to_name": (tn.properties.get("name") if tn else None) or e.to_node,
-                    "mode": e.mode.value if hasattr(e.mode, "value") else str(e.mode),
-                    "distance_km": e.attributes.get("distance_km"),
-                    "travel_time_min": e.attributes.get("travel_time_min"),
-                    "fare_lkr": e.attributes.get("cost_lkr"),
-                    "coords": [[fn.lat, fn.lon], [tn.lat, tn.lon]] if (fn and tn and fn.lat and tn.lat) else [],
-                    "is_estimated": e.attributes.get("is_estimated", False),
-                })
-            candidates_raw.append({
-                "route_id": f"dijkstra_{obj}",
-                "route_name": f"{obj.replace('_', ' ').title()} Dijkstra Baseline",
-                "source_algorithm": "DIJKSTRA",
-                "nodes": res.nodes,
-                "segments": segs,
-            })
-        except Exception:
-            continue
+            from app.services.postgis_road_router import postgis_road_router
+            pg_graph, pg_diag = postgis_road_router.build_corridor_graph(s_lat, s_lon, e_lat, e_lon, buffer_deg=0.06)
+            if pg_graph is not None and pg_graph.nodes:
+                pg_o, _ = find_nearest_routable_node(pg_graph, lat=s_lat, lon=s_lon, direction="outgoing", max_radius_km=10.0, allowed_modes=eff_modes)
+                pg_d, _ = find_nearest_routable_node(pg_graph, lat=e_lat, lon=e_lon, direction="incoming", max_radius_km=10.0, allowed_modes=eff_modes)
+                if pg_o is not None and pg_d is not None and pg_o != pg_d:
+                    active_graph = pg_graph
+        except Exception as pg_exc:
+            logger.warning(f"PostGIS corridor routing unavailable, keeping {graph.graph_source}: {pg_exc}")
 
-    try:
-        ragro_res = RAGROOptimizer(
-            graph,
-            config=RAGROConfig(population_size=16, max_generations=12, max_detour_ratio=payload.max_detour_ratio),
-            allowed_modes=eff_modes,
-        ).optimize(origin_node, dest_node)
-        for idx_c, chrom in enumerate(ragro_res.get("distinct_alternatives", [])):
-            segs = []
-            for s in chrom.segments:
-                segs.append({
-                    "from_node": s.from_node,
-                    "to_node": s.to_node,
-                    "from_name": s.from_node,
-                    "to_name": s.to_node,
-                    "mode": s.mode,
-                    "distance_km": s.distance_km,
-                    "travel_time_min": s.travel_time_min,
-                    "fare_lkr": s.cost_lkr,
-                    "coords": [[pt[0], pt[1]] for pt in s.coordinates],
-                })
-            candidates_raw.append({
-                "route_id": f"ragro_alt_{idx_c + 1}",
-                "route_name": f"RAGRO Optimized Route #{idx_c + 1}",
-                "source_algorithm": "RAGRO",
-                "nodes": chrom.nodes,
-                "segments": segs,
-            })
-    except Exception:
-        pass
+    origin_node, _ = find_nearest_routable_node(active_graph, lat=s_lat, lon=s_lon, direction="outgoing", max_radius_km=35.0, allowed_modes=eff_modes)
+    dest_node, _ = find_nearest_routable_node(active_graph, lat=e_lat, lon=e_lon, direction="incoming", max_radius_km=35.0, allowed_modes=eff_modes)
+    if origin_node is None or dest_node is None:
+        raise HTTPException(status_code=422, detail="Origin or destination is outside graph coverage area (35 km).")
+
+    # Resolve optional intermediate stopover waypoints
+    stopover_meta: List[Dict[str, Any]] = []
+    waypoint_nodes: List[str] = [origin_node]
+    for idx_s, st in enumerate(payload.stopovers or []):
+        st_name = st.name if hasattr(st, "name") else str(st)
+        st_lat = getattr(st, "latitude", None) if hasattr(st, "latitude") else None
+        st_lon = getattr(st, "longitude", None) if hasattr(st, "longitude") else None
+        if st_lat is None or st_lon is None:
+            st_lat, st_lon, resolved_lbl = geocoder.resolve(st_name, allow_network=True)
+            st_name = resolved_lbl or st_name
+        if st_lat is None or st_lon is None:
+            raise HTTPException(status_code=422, detail=f"Could not resolve stopover '{st_name}'.")
+        st_node, _ = find_nearest_routable_node(active_graph, lat=st_lat, lon=st_lon, direction="outgoing", max_radius_km=35.0, allowed_modes=eff_modes)
+        if st_node is None:
+            raise HTTPException(status_code=422, detail=f"Stopover '{st_name}' is outside graph coverage area (35 km).")
+        waypoint_nodes.append(st_node)
+        stopover_meta.append({"order": idx_s + 1, "name": st_name, "lat": st_lat, "lon": st_lon, "node_id": st_node})
+    waypoint_nodes.append(dest_node)
+
+    def _edge_to_seg(e: Any) -> Dict[str, Any]:
+        fn = active_graph.get_node(e.from_node)
+        tn = active_graph.get_node(e.to_node)
+        return {
+            "from_node": e.from_node,
+            "to_node": e.to_node,
+            "from_name": (fn.properties.get("name") if fn else None) or e.from_node,
+            "to_name": (tn.properties.get("name") if tn else None) or e.to_node,
+            "mode": e.mode.value if hasattr(e.mode, "value") else str(e.mode),
+            "distance_km": e.attributes.get("distance_km"),
+            "travel_time_min": e.attributes.get("travel_time_min"),
+            "fare_lkr": e.attributes.get("cost_lkr"),
+            "coords": [[fn.lat, fn.lon], [tn.lat, tn.lon]] if (fn and tn and fn.lat and tn.lat) else [],
+            "is_estimated": e.attributes.get("is_estimated", False),
+        }
 
     t_date = None
     if payload.travel_date:
@@ -339,6 +407,80 @@ async def select_best_multimodal_route(
             t_date = dt_date.fromisoformat(payload.travel_date[:10])
         except Exception:
             t_date = None
+
+    candidates_raw: List[Dict[str, Any]] = []
+    for obj in ("shortest", "fastest", "cheapest", "slower", "scenic", "safety", "min_transfer"):
+        try:
+            d_router = DijkstraRouter(
+                active_graph,
+                objective=obj,
+                allowed_modes=eff_modes,
+                departure_time=payload.departure_time,
+                travel_date=t_date,
+            )
+            all_nodes: List[str] = []
+            segs: List[Dict[str, Any]] = []
+            leg_ok = True
+            for leg_i in range(len(waypoint_nodes) - 1):
+                u_n, v_n = waypoint_nodes[leg_i], waypoint_nodes[leg_i + 1]
+                if u_n == v_n:
+                    continue
+                res = d_router.route(u_n, v_n)
+                if not all_nodes:
+                    all_nodes.extend(res.nodes)
+                else:
+                    all_nodes.extend(res.nodes[1:])
+                segs.extend(_edge_to_seg(e) for e in res.edges)
+            if not segs:
+                leg_ok = False
+            if leg_ok:
+                candidates_raw.append({
+                    "route_id": f"dijkstra_{obj}",
+                    "route_name": f"{obj.replace('_', ' ').title()} Dijkstra Baseline",
+                    "source_algorithm": "DIJKSTRA",
+                    "nodes": all_nodes,
+                    "segments": segs,
+                })
+        except Exception:
+            continue
+
+    if not stopover_meta:
+        try:
+            ragro_res = RAGROOptimizer(
+                active_graph,
+                config=RAGROConfig(
+                    population_size=16,
+                    max_generations=12,
+                    max_detour_ratio=payload.max_detour_ratio,
+                    max_acceptable_risk=payload.max_acceptable_risk,
+                    max_acceptable_segment_risk=payload.max_acceptable_segment_risk,
+                ),
+                allowed_modes=eff_modes,
+            ).optimize(origin_node, dest_node)
+            for idx_c, chrom in enumerate(ragro_res.get("distinct_alternatives", [])):
+                segs = [
+                    {
+                        "from_node": s.from_node,
+                        "to_node": s.to_node,
+                        "from_name": s.from_node,
+                        "to_name": s.to_node,
+                        "mode": s.mode,
+                        "distance_km": s.distance_km,
+                        "travel_time_min": s.travel_time_min,
+                        "fare_lkr": s.cost_lkr,
+                        "coords": [[pt[0], pt[1]] for pt in s.coordinates],
+                    }
+                    for s in chrom.segments
+                ]
+                candidates_raw.append({
+                    "route_id": f"ragro_alt_{idx_c + 1}",
+                    "route_name": f"RAGRO Optimized Route #{idx_c + 1}",
+                    "source_algorithm": "RAGRO",
+                    "nodes": chrom.nodes,
+                    "segments": segs,
+                })
+        except Exception:
+            pass
 
     prefs = RouteSelectionPreferences(
         optimization_preference=payload.optimization_preference,
@@ -351,6 +493,8 @@ async def select_best_multimodal_route(
         max_walking_km=payload.max_walking_km,
         max_transfers=payload.max_transfers,
         max_detour_ratio=payload.max_detour_ratio,
+        max_acceptable_risk=payload.max_acceptable_risk,
+        max_acceptable_segment_risk=payload.max_acceptable_segment_risk,
         allowed_modes=allowed,
         excluded_modes=excluded,
         safety_preferences=SafetyPreferences(
@@ -361,6 +505,47 @@ async def select_best_multimodal_route(
         ),
     )
     sel = best_route_selector.select_best_routes(candidates_raw, prefs)
+
+    scenic_places: List[Dict[str, Any]] = []
+    if payload.include_scenic_stopovers:
+        try:
+            from app.services.scenic_service import scenic_service
+            rec_route = sel.get("recommended_route") or (sel["ranked_routes"][0] if sel.get("ranked_routes") else None)
+            route_pts: List[tuple] = []
+            if rec_route:
+                for seg in rec_route.get("segments", []):
+                    for pt in seg.get("coords", []):
+                        if len(pt) >= 2:
+                            route_pts.append((float(pt[0]), float(pt[1])))
+            if not route_pts:
+                route_pts = [(s_lat, s_lon), (e_lat, e_lon)]
+            raw_scenic = scenic_service.find_scenic_places_along_nodes(
+                route_pts,
+                corridor_radius_km=payload.scenic_corridor_radius_km,
+            )
+            for sp in raw_scenic[:10]:
+                detour_km = round(float(sp.get("distance_km", 0.0)) * 2.0, 2)
+                extra_travel_min = round((detour_km / 30.0) * 60.0, 1)
+                cat = str(sp.get("category", "")).lower()
+                visit_min = 45 if ("waterfall" in cat or "reserve" in cat or "peak" in cat) else 30
+                scenic_places.append({
+                    **sp,
+                    "detour_distance_km": detour_km,
+                    "estimated_extra_travel_min": extra_travel_min,
+                    "recommended_visit_duration_min": visit_min,
+                })
+        except Exception as e:
+            logger.warning(f"Scenic stopover enrichment skipped: {e}")
+
+    telemetry_status = {
+        "weather_telemetry": "OpenWeatherMap + Station Climatology Fallback",
+        "flood_telemetry": "GloFAS Live / GDACS Alerts (Google Flood Hub when configured)",
+        "official_warnings": "DMC / NBRO / Met Bulletins (WarningService)",
+        "dmc_cap_flood_feed": "NOT_INTEGRATED",
+        "live_traffic_feed": "NOT_INTEGRATED",
+        "road_condition_and_accidents": "NOT_INTEGRATED",
+    }
+
     return {
         "status": sel["status"],
         "origin": {"name": s_lbl or payload.origin, "lat": s_lat, "lon": s_lon},
@@ -376,6 +561,11 @@ async def select_best_multimodal_route(
         "safest_withheld_reason": sel["safest_withheld_reason"],
         "feasibility_diagnostics": sel["feasibility_diagnostics"],
         "scope_and_assumptions": sel["scope_and_assumptions"],
+        "stopovers": stopover_meta,
+        "scenic_places": scenic_places,
+        "telemetry_and_coverage_status": telemetry_status,
+        "graph_source": getattr(active_graph, "graph_source", "CUSTOM"),
+        "graph_metadata": active_graph.get_metadata() if hasattr(active_graph, "get_metadata") else {},
     }
 
 

@@ -372,20 +372,26 @@ async def test_g_external_api_failure_handling():
         destination=Coordinate(latitude=7.2906, longitude=80.6337)
     )
 
-    # 1. Timeout simulation
+    # 1. Timeout simulation (with OSRM fallback also unavailable)
+    import app.services.component2.routing_optimization.route_api_client as rac
+    rac._ORS_COOLDOWN_UNTIL = 0.0
+    async def _no_osrm(_req):
+        return None
     with patch("httpx.AsyncClient.post", side_effect=httpx.TimeoutException("Mock ORS Timeout")):
         client = RouteAPIClient()
         client.api_key = "secret_ors_key_xyz_123"
-        result = await client.get_route(req)
+        with patch.object(client, "_try_osrm", side_effect=_no_osrm):
+            result = await client.get_route(req)
         assert result.source == "route_api_timeout"
         assert result.distance is None
 
-    # 2. HTTP 500 error simulation
+    # 2. HTTP 500 error simulation (with OSRM fallback also unavailable)
     mock_resp = httpx.Response(status_code=500, request=httpx.Request("POST", "https://api.openrouteservice.org"))
     with patch("httpx.AsyncClient.post", side_effect=httpx.HTTPStatusError("500 Internal", request=mock_resp.request, response=mock_resp)):
         client = RouteAPIClient()
         client.api_key = "secret_ors_key_xyz_123"
-        result = await client.get_route(req)
+        with patch.object(client, "_try_osrm", side_effect=_no_osrm):
+            result = await client.get_route(req)
         assert result.source == "route_api_http_error"
 
     # 3. Graceful fallback in RouteValidationService
