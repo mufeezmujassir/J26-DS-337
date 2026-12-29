@@ -38,7 +38,14 @@ def get_ppe_service() -> PPEService:
     """Return the cached PPE service (built once per app)."""
     global _service
     if _service is None:
-        _service = PPEService()
+        try:
+            _service = PPEService()
+        except Exception as exc:
+            _log_safe_503(exc, fallback_step="config load")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="PPE service unavailable",
+            ) from exc
     return _service
 
 
@@ -106,10 +113,21 @@ def _session_response(session: SessionState, service: PPEService, *, step: Optio
     )
 
 
+def _log_safe_503(exc: Exception, *, fallback_step: str = "ppe request") -> None:
+    """Log one safe line for a 503: step, exception class and message only."""
+    LOGGER.error(
+        "ppe 503 step=%s exception=%s message=%s",
+        getattr(exc, "ppe_step", fallback_step),
+        type(exc).__name__,
+        str(exc),
+    )
+
+
 def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, PPESessionNotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     if isinstance(exc, (PPEConfigError, LLMClientError, PPESessionNotFoundError)):
+        _log_safe_503(exc)
         return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PPE service unavailable")
     if isinstance(exc, ValueError):
         return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid PPE request")

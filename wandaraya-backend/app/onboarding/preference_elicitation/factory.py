@@ -60,9 +60,9 @@ def _build_llm_client(
     if not environ.get(key_name):
         raise LLMConfigurationError(f"{key_name} is not set")
 
-    if importlib.util.find_spec("google.generativeai") is None:
+    if importlib.util.find_spec("google.genai") is None:
         raise LLMSDKUnavailable(
-            f"Gemini SDK is not installed (required when LLM is enabled; {key_name} is configured)"
+            f"Gemini SDK is not installed (install google-genai; required when LLM is enabled; {key_name} is configured)"
         )
 
     return GeminiLLMClient(config)

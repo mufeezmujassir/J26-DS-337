@@ -87,19 +87,21 @@ class GeminiLLMClient:
             raise LLMConfigurationError(f"{self.api_key_env_name} is not set")
 
         try:
-            import google.generativeai as genai  # type: ignore[import-not-found]
+            from google import genai  # type: ignore[import-not-found]
         except ImportError as exc:
             raise LLMSDKUnavailable(
-                "Gemini SDK is not installed; install google-generativeai before using --live"
+                "Gemini SDK is not installed; install google-genai to use PPE LLM features"
             ) from exc
 
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(self.model_name)
-        generation_config: Dict[str, Any] = {
-            "temperature": self.temperature,
-            "max_output_tokens": self.max_output_tokens,
-        }
-        response = model.generate_content(prompt, generation_config=generation_config)
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=self.model_name,
+            contents=prompt,
+            config={
+                "temperature": self.temperature,
+                "max_output_tokens": self.max_output_tokens,
+            },
+        )
         LOGGER.info(
             "gemini call completed prompt_chars=%d response_chars=%d",
             len(prompt),

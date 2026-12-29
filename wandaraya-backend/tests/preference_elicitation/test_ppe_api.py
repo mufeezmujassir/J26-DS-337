@@ -1,14 +1,17 @@
 ﻿from __future__ import annotations
 
 from copy import deepcopy
+import logging
 
 import pytest
 from fastapi import FastAPI
 
-from app.onboarding.preference_elicitation.config import load_config
-from app.onboarding.preference_elicitation.llm_client import FakeLLMClient
+from app.onboarding.preference_elicitation import factory as ppe_factory
+from app.onboarding.preference_elicitation.config import PPEConfigError, load_config
+from app.onboarding.preference_elicitation.llm_client import FakeLLMClient, LLMSDKUnavailable
 from app.onboarding.preference_elicitation.session_flow import SessionFlow
 from app.onboarding.preference_elicitation.state_store import InMemoryStateStore
+from app.routers import preference_elicitation as ppe_router_module
 from app.routers.preference_elicitation import (
     add_messages,
     answer_question,
@@ -205,3 +208,112 @@ def test_app_starts_with_router_registered() -> None:
     assert "/ppe/sessions/{session_id}/trigger" in paths
     assert "/ppe/sessions/{session_id}/answers" in paths
     assert "/ppe/sessions/{session_id}" in paths
+
+
+FAKE_KEY_VALUE = "fake-key-value-9f8e7d"
+
+
+def _assert_safe_503_log(caplog, step: str, class_name: str) -> None:
+    lines = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+    assert any(f"step={step}" in line and f"exception={class_name}" in line for line in lines), lines
+    assert FAKE_KEY_VALUE not in caplog.text
+
+
+def test_config_load_failure_returns_503_with_step_log(monkeypatch, caplog) -> None:
+    monkeypatch.setenv("FAKE_TEST_API_KEY", FAKE_KEY_VALUE)
+    monkeypatch.setattr(ppe_router_module, "_service", None)
+
+    def boom():
+        raise PPEConfigError("config read failed")
+
+    monkeypatch.setattr("app.services.preference_elicitation_service.load_config", boom)
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(Exception) as exc:
+            get_ppe_service()
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "PPE service unavailable"
+    _assert_safe_503_log(caplog, "config load", "PPEConfigError")
+
+
+def test_llm_client_build_failure_returns_503_with_step_log(monkeypatch, caplog) -> None:
+    monkeypatch.setenv("FAKE_TEST_API_KEY", FAKE_KEY_VALUE)
+    cfg = deepcopy(CFG)
+    cfg["llm"]["provider"] = "gemini"
+    cfg["llm"]["api_key_env_name"] = "FAKE_TEST_API_KEY"
+    cfg["extraction"]["llm_enabled"] = True
+    cfg["questions"]["adaptive_phrasing"] = False
+    cfg["session"]["store"] = "memory"
+
+    real_find_spec = ppe_factory.importlib.util.find_spec
+
+    def fake_find_spec(name, *args, **kwargs):
+        if name == "google.genai":
+            return None
+        return real_find_spec(name, *args, **kwargs)
+
+    monkeypatch.setattr(ppe_factory.importlib.util, "find_spec", fake_find_spec)
+    service = PPEService(config=cfg)
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(Exception) as exc:
+            create_session(
+                CreateSessionRequest(group_id="g1", session_id="s-llm"), service=service
+            )
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "PPE service unavailable"
+    _assert_safe_503_log(caplog, "llm client build", "LLMSDKUnavailable")
+
+
+def test_store_build_failure_returns_503_with_step_log(monkeypatch, caplog) -> None:
+    monkeypatch.setenv("FAKE_TEST_API_KEY", FAKE_KEY_VALUE)
+    monkeypatch.delenv("FAKE_TEST_REDIS_URL", raising=False)
+    cfg = deepcopy(CFG)
+    cfg["session"]["store"] = "redis"
+    cfg["session"]["redis_url_env_name"] = "FAKE_TEST_REDIS_URL"
+    service = PPEService(config=cfg)
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(Exception) as exc:
+            create_session(
+                CreateSessionRequest(group_id="g1", session_id="s-store"), service=service
+            )
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "PPE service unavailable"
+    _assert_safe_503_log(caplog, "store build", "LLMConfigurationError")
+
+
+def test_session_create_failure_returns_503_with_step_log(monkeypatch, caplog) -> None:
+    monkeypatch.setenv("FAKE_TEST_API_KEY", FAKE_KEY_VALUE)
+    cfg = deepcopy(CFG)
+    cfg["extraction"]["llm_enabled"] = False
+    cfg["questions"]["adaptive_phrasing"] = False
+    cfg["session"]["store"] = "memory"
+    flow = SessionFlow(config=cfg, store=InMemoryStateStore(), llm_client=FakeLLMClient(""))
+    service = PPEService(config=cfg, flow=flow)
+
+    def fail_save(session):
+        raise PPEConfigError("store save failed")
+
+    monkeypatch.setattr(flow.store, "save", fail_save)
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(Exception) as exc:
+            create_session(
+                CreateSessionRequest(group_id="g1", session_id="s-create"), service=service
+            )
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "PPE service unavailable"
+    _assert_safe_503_log(caplog, "session create", "PPEConfigError")
+
+
+def test_404_does_not_emit_503_log(monkeypatch, caplog) -> None:
+    monkeypatch.setenv("FAKE_TEST_API_KEY", FAKE_KEY_VALUE)
+    service = _make_service()
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(Exception) as exc:
+            get_session("missing", service=service)
+    assert exc.value.status_code == 404
+    assert "ppe 503" not in caplog.text
+

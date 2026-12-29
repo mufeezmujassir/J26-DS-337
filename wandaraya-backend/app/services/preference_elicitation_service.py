@@ -11,10 +11,38 @@ from uuid import uuid4
 
 from app.onboarding.preference_elicitation.config import PPEConfigError, load_config
 from app.onboarding.preference_elicitation.factory import build_session_flow
+from app.onboarding.preference_elicitation.llm_client import LLMClientError
 from app.onboarding.preference_elicitation.models import ChatMessage, SessionState
 from app.onboarding.preference_elicitation.session_flow import SessionFlow, StepResult, build_result
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _tag_step(exc: Exception, step: str) -> None:
+    """Attach a safe step label for 503 logging without changing the exception."""
+    if not hasattr(exc, "ppe_step"):
+        try:
+            exc.ppe_step = step
+        except Exception:
+            pass
+
+
+def _flow_build_step(exc: Exception, config: Dict[str, Any]) -> str:
+    """Best-effort step label for a failure raised while building the flow."""
+    session_cfg = config.get("session", {}) if isinstance(config, dict) else {}
+    store_name = str(session_cfg.get("store", "memory")).strip().lower()
+    url_name = str(session_cfg.get("redis_url_env_name", "PPE_REDIS_URL"))
+    message = str(exc)
+    if store_name == "redis" and url_name and url_name in message:
+        return "store build"
+    if isinstance(exc, PPEConfigError):
+        if "session.store" in message or "redis" in message:
+            return "store build"
+        if "llm" in message or "api_key" in message:
+            return "llm client build"
+    if isinstance(exc, LLMClientError):
+        return "llm client build"
+    return "flow build"
 
 
 class PPESessionNotFoundError(KeyError):
@@ -47,7 +75,11 @@ class PPEService:
         config: Optional[Dict[str, Any]] = None,
         flow: Optional[SessionFlow] = None,
     ) -> None:
-        self.config = config or load_config()
+        try:
+            self.config = config or load_config()
+        except Exception as exc:
+            _tag_step(exc, "config load")
+            raise
         self._flow = flow
         self._lock = Lock()
 
@@ -57,7 +89,11 @@ class PPEService:
             with self._lock:
                 if self._flow is None:
                     # Built once per service/app; no test double is constructed here.
-                    self._flow = build_session_flow(self.config)
+                    try:
+                        self._flow = build_session_flow(self.config)
+                    except Exception as exc:
+                        _tag_step(exc, _flow_build_step(exc, self.config))
+                        raise
         return self._flow
 
     def _load_existing(self, session_id: str) -> SessionState:
@@ -67,18 +103,22 @@ class PPEService:
         return session
 
     def create_session(self, *, group_id: str, session_id: Optional[str] = None) -> SessionState:
-        resolved_id = session_id or f"ppe-{group_id}-{uuid4().hex}"
-        existing = self.flow.store.load(resolved_id)
-        if existing is not None:
-            return existing
-        session = SessionState(session_id=resolved_id)
-        if group_id not in session.member_ids:
-            # Store group id as a neutral member marker? No - member_ids mean members.
-            # Keep session creation minimal; group id is tracked by caller/session id.
-            pass
-        self.flow.store.save(session)
-        LOGGER.info("ppe session created session_id=%s", resolved_id)
-        return session
+        try:
+            resolved_id = session_id or f"ppe-{group_id}-{uuid4().hex}"
+            existing = self.flow.store.load(resolved_id)
+            if existing is not None:
+                return existing
+            session = SessionState(session_id=resolved_id)
+            if group_id not in session.member_ids:
+                # Store group id as a neutral member marker? No - member_ids mean members.
+                # Keep session creation minimal; group id is tracked by caller/session id.
+                pass
+            self.flow.store.save(session)
+            LOGGER.info("ppe session created session_id=%s", resolved_id)
+            return session
+        except Exception as exc:
+            _tag_step(exc, "session create")
+            raise
 
     def add_messages(
         self,
