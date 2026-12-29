@@ -697,3 +697,310 @@ def test_technical_audit_walking_transfers_continuity_fare_status_and_risk_denom
     assert ev["data_quality"]["cost_status"] == "SCHEDULED_TARIFF"
     assert "timetable_compatibility_status" in ev["timetable_info"]
     assert len(ev["timetable_info"]["legs_checked"]) == 2
+
+    # 4. Excessive walking warning (>5 km) & TripBudgetService SCHEDULED_TARIFF status
+    from app.services.trip_budget_service import trip_budget_service
+    ev_walk = sel.evaluate_candidate_route(
+        route_id="ev_walk",
+        route_name="Long Connector Walk",
+        source_algorithm="DIJKSTRA",
+        nodes=["n1", "n2", "n3"],
+        prefs=prefs,
+        segments_raw=[
+            {"from_node": "n1", "to_node": "n2", "from_name": "Ranna", "to_name": "Tangalle Bus Stand", "mode": "walking", "distance_km": 12.06, "travel_time_min": 160.8, "fare_lkr": 0.0},
+            {"from_node": "n2", "to_node": "n3", "from_name": "Tangalle Bus Stand", "to_name": "Hambantota Bus Stand", "mode": "bus", "distance_km": 37.0, "travel_time_min": 50.0, "fare_lkr": 83.25},
+        ],
+    )
+    assert ev_walk["walking_warning"] is not None
+    assert "EXCESSIVE_CONNECTOR_WALKING_WARNING" in ev_walk["walking_warning"]
+    b_res = trip_budget_service.compute_complete_budget(
+        transport_cost_lkr=9677.3,
+        accommodation_cost_lkr=None,
+        food_cost_lkr=43000.0,
+        daily_food_lkr=10750.0,
+        days=4,
+        guests=5,
+        transport_is_estimated=False,
+    )
+    assert b_res["scheduled_fare_status"] == "SCHEDULED_TARIFF"
+
+
+def test_p1_p2_p4_p6_p10_final_defect_regressions(monkeypatch):
+    """Regression tests for Galle car-only mode, all 6 preferences, 0-km risk weighting, incidental 75 min, and ORS->OSRM fallbacks."""
+    import asyncio
+    import httpx
+    from app.schemas.route import RouteRequest
+    from app.services.route_chat_service import RouteChatbotService
+    from app.services.environmental_risk_service import EnvironmentalRiskService
+    from app.services import route_api_client as rac
+
+    svc = RouteChatbotService()
+    # P1 & P2: "Galle" must NOT match substring "all"; "car only" must restrict to ["car"] and preserve "fastest"
+    t_ga = svc.process_message(
+        "reg_galle_car_only",
+        "Plan a trip from Galle to Anuradhapura for 2 travellers, 2027-03-10, car only, fastest route.",
+        reset=True,
+    )
+    ci_ga = t_ga["collected_inputs"]
+    assert ci_ga["allowed_modes"] == ["car"]
+    assert "bus" in ci_ga["excluded_modes"]
+    assert "train" in ci_ga["excluded_modes"]
+    assert ci_ga["optimization_preference"] == "fastest"
+
+    # P2: All 6 optimization preferences preserved
+    for phrase, expected in [
+        ("Colombo to Kandy by car safest", "safest"),
+        ("Colombo to Kandy by car fastest", "fastest"),
+        ("Colombo to Kandy by car cheapest", "cheapest"),
+        ("Colombo to Kandy by car shortest", "shortest"),
+        ("Colombo to Kandy by car balanced", "best_balanced"),
+        ("Colombo to Kandy by car minimum transfer", "min_transfer"),
+    ]:
+        tp = svc.process_message(f"reg_pref_{expected}", phrase, reset=True)
+        assert tp["collected_inputs"]["optimization_preference"] == expected
+
+    # P6: Incidental "75 min walking" must NOT set max_duration_min = 75.0
+    t_dur = svc.process_message(
+        "reg_no_75min",
+        "Plan a trip from Ranna to Trincomalee for 5 travellers, 2027-03-18 to 2027-03-21, bus and train, safest, avoid exceeding 75 min walking.",
+        reset=True,
+    )
+    assert t_dur["collected_inputs"]["max_duration_min"] is None
+
+    # P4: 0.0 km point connector must not distort length-weighted route_risk
+    agg0 = EnvironmentalRiskService.aggregate_route_risk_by_length([
+        {"distance_km": 0.0, "segment_risk": 55.1, "q_coverage_pct": 100.0},
+        {"distance_km": 100.0, "segment_risk": 20.0, "q_coverage_pct": 100.0},
+    ])
+    assert agg0["route_risk_score"] == 20.0
+
+    # P10: RouteAPIClient ORS 410 -> OSRM success, and ORS 410 + OSRM failure -> route_api_http_error
+    rac._ORS_COOLDOWN_UNTIL = 0.0
+    client = rac.RouteAPIClient()
+    client.api_key = "dummy_key"
+    req = RouteRequest(origin={"latitude": 6.05, "longitude": 80.22}, destination={"latitude": 8.31, "longitude": 80.40}, mode="car")
+
+    async def _osrm_ok(_req):
+        from app.schemas.route import RouteResult
+        return RouteResult(distance=310.5, duration=18000.0, geometry="abc", source="route_api")
+
+    class _FakeResp:
+        def __init__(self, code):
+            self.status_code = code
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("err", request=None, response=self)
+
+    class _FakeAsyncClient:
+        def __init__(self, *a, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, *a, **kw): return _FakeResp(410)
+
+    monkeypatch.setattr(rac.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(client, "_try_osrm", _osrm_ok)
+    res_ok = asyncio.run(client.get_route(req))
+    assert res_ok.source == "route_api"
+    assert res_ok.distance == 310.5
+
+    async def _osrm_none(_req):
+        return None
+    monkeypatch.setattr(client, "_try_osrm", _osrm_none)
+    res_fail = asyncio.run(client.get_route(req))
+    assert res_fail.source == "route_api_http_error"
+    rac._ORS_COOLDOWN_UNTIL = 0.0
+
+
+def test_best_route_selection_and_chat_schema_validation_regressions():
+    """Verify invalid date, unsupported preference, empty/same origin-dest, and >4000-char chat fail validation (422)."""
+    import pytest
+    from pydantic import ValidationError
+    from app.schemas.route import BestRouteSelectionRequest, RouteChatRequest
+
+    # 1. Unsupported optimization_preference -> ValidationError (HTTP 422)
+    with pytest.raises(ValidationError):
+        BestRouteSelectionRequest(
+            origin="Colombo",
+            destination="Kandy",
+            optimization_preference="teleport",
+        )
+
+    # 2. Invalid travel_date -> ValidationError (HTTP 422)
+    with pytest.raises(ValidationError):
+        BestRouteSelectionRequest(
+            origin="Colombo",
+            destination="Kandy",
+            travel_date="2027-99-99",
+        )
+
+    # 3. Empty origin -> ValidationError (HTTP 422)
+    with pytest.raises(ValidationError):
+        BestRouteSelectionRequest(
+            origin={"name": ""},
+            destination="Kandy",
+        )
+
+    # 4. Same origin and destination -> ValidationError (HTTP 422)
+    with pytest.raises(ValidationError):
+        BestRouteSelectionRequest(
+            origin="Kandy",
+            destination="kandy",
+        )
+
+    # 5. Chat message > 4000 chars -> ValidationError (HTTP 422)
+    with pytest.raises(ValidationError):
+        RouteChatRequest(session_id="test", message="x " * 2500)
+
+    # Valid past date and standard profiles still succeed
+    ok_req = BestRouteSelectionRequest(
+        origin="Colombo",
+        destination="Kandy",
+        travel_date="2020-01-01",
+        optimization_preference="fastest",
+    )
+    assert ok_req.travel_date == "2020-01-01"
+    assert ok_req.optimization_preference == "fastest"
+
+
+def test_query_database_hazards_cache_isolation_and_equivalence():
+    """Verify PostGIS hazard cache returns equivalent matches on warm hit and isolates distinct corridors/buffers."""
+    from app.services.component2.environmental_risk.landslide_service import (
+        _DB_HAZARDS_CACHE,
+        landslide_service,
+    )
+
+    _DB_HAZARDS_CACHE.clear()
+    corridor_kandy = [(7.2906, 80.6337), (7.1000, 80.7000), (6.9497, 80.7891)]
+    corridor_colombo = [(6.9271, 79.8612), (6.9500, 79.8800)]
+
+    r_cold = landslide_service.query_database_hazards(corridor_kandy, buffer_meters=1000.0)
+    r_warm = landslide_service.query_database_hazards(corridor_kandy, buffer_meters=1000.0)
+    r_buf2 = landslide_service.query_database_hazards(corridor_kandy, buffer_meters=500.0)
+    r_other = landslide_service.query_database_hazards(corridor_colombo, buffer_meters=1000.0)
+
+    assert r_cold is not None and r_warm is not None
+    assert [m.record.record_id for m in r_cold] == [m.record.record_id for m in r_warm]
+    assert [m.distance_meters for m in r_cold] == [m.distance_meters for m in r_warm]
+    assert len(_DB_HAZARDS_CACHE) == 3
+    assert r_other is not None
+    assert [m.record.record_id for m in r_other] != [m.record.record_id for m in r_cold]
+    assert r_buf2 is not None
+
+
+def test_db_hazards_cache_ttl_expiry_eviction_mutation_failure_and_singleflight(monkeypatch):
+    """Verify 900s TTL expiry, 512-entry cap, mutation safety, DB error non-caching, and singleflight concurrency."""
+    from concurrent.futures import ThreadPoolExecutor
+    import app.services.component2.environmental_risk.landslide_service as ls_mod
+
+    svc = ls_mod.landslide_service
+    ls_mod._DB_HAZARDS_CACHE.clear()
+    ls_mod._DB_HAZARDS_INFLIGHT.clear()
+
+    # 1. Controllable clock for 900s TTL expiration
+    fake_now = [1000.0]
+    monkeypatch.setattr(ls_mod.time, "monotonic", lambda: fake_now[0])
+
+    corridor = [(7.2906, 80.6337), (7.1000, 80.7000)]
+    r1 = svc.query_database_hazards(corridor, buffer_meters=1000.0)
+    assert r1 is not None and len(r1) > 0
+    orig_dist = r1[0].distance_meters
+
+    # Mutation safety: mutating returned list/element must not corrupt cache
+    r1[0].distance_meters = 999999.0
+    r1.clear()
+    fake_now[0] = 1899.0  # Just before 900s TTL
+    r2 = svc.query_database_hazards(corridor, buffer_meters=1000.0)
+    assert r2 is not None and len(r2) > 0
+    assert r2[0].distance_meters == orig_dist
+
+    # Expired at t=1901.0 (> 900s): must miss cache and re-fetch fresh data
+    fake_now[0] = 1901.0
+    r3 = svc.query_database_hazards(corridor, buffer_meters=1000.0)
+    assert r3 is not None and len(r3) == len(r2)
+
+    # 2. Max 512-entry eviction cap
+    ls_mod._DB_HAZARDS_CACHE.clear()
+    for i in range(520):
+        ls_mod._DB_HAZARDS_CACHE[(("k", i), 1000.0)] = (float(i), [])
+    # Trigger one real insert via query_database_hazards
+    svc.query_database_hazards([(7.2906, 80.6337)], buffer_meters=750.0)
+    assert len(ls_mod._DB_HAZARDS_CACHE) <= 512
+
+    # 3. DB failure transparency: errors return None and are never cached
+    ls_mod._DB_HAZARDS_CACHE.clear()
+    def _boom():
+        raise RuntimeError("Simulated PostgreSQL connection drop")
+    monkeypatch.setattr(ls_mod, "get_sync_engine", _boom)
+    r_err = svc.query_database_hazards([(7.2906, 80.6337)], buffer_meters=1000.0)
+    assert r_err is None
+    assert len(ls_mod._DB_HAZARDS_CACHE) == 0
+
+    # Restore engine and test 4. Singleflight concurrent misses (10 threads, 1 DB execution)
+    monkeypatch.undo()
+    ls_mod._DB_HAZARDS_CACHE.clear()
+    ls_mod._DB_HAZARDS_INFLIGHT.clear()
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        futs = [ex.submit(svc.query_database_hazards, corridor, 1000.0) for _ in range(10)]
+        outs = [f.result() for f in futs]
+    assert all(o is not None and len(o) == len(r2) for o in outs)
+    assert len(ls_mod._DB_HAZARDS_CACHE) == 1
+
+
+def test_priority0_budget_status_ranking_rank_pos_and_unmodelled_access_walk():
+    """Verify OVER_BUDGET vs UNCONFIRMED_INCOMPLETE_ESTIMATE, rank_pos in explanations, and 0km walking disclosure."""
+    from app.services.component2.trip_budget_chat.trip_budget_service import trip_budget_service
+    from app.services.component2.routing_optimization.best_route_selector import best_route_selector
+
+    # 1. Transport within budget (1422 <= 15000), but total trip (1422 + 16000 food = 17422) -> OVER_BUDGET
+    b_over = trip_budget_service.compute_complete_budget(
+        transport_cost_lkr=1422.0,
+        accommodation_cost_lkr=None,
+        food_cost_lkr=16000.0,
+        daily_food_lkr=5333.33,
+        max_budget_lkr=15000.0,
+        days=3,
+        guests=2,
+    )
+    assert b_over["transport_only_within_budget"] is True
+    assert b_over["transport_budget_status"] == "WITHIN_TRANSPORT_BUDGET"
+    assert b_over["budget_exceeded"] is True
+    assert b_over["budget_status"] == "OVER_BUDGET"
+
+    # 2. Within known+estimated budget, but accommodation/parking unknown -> UNCONFIRMED_INCOMPLETE_ESTIMATE
+    b_inc = trip_budget_service.compute_complete_budget(
+        transport_cost_lkr=1422.0,
+        accommodation_cost_lkr=None,
+        food_cost_lkr=8000.0,
+        daily_food_lkr=2666.67,
+        max_budget_lkr=15000.0,
+        days=3,
+        guests=2,
+    )
+    assert b_inc["budget_exceeded"] is False
+    assert b_inc["budget_status"] == "UNCONFIRMED_INCOMPLETE_ESTIMATE"
+
+    # 3. Alternative routes must not falsely claim 'ranked #1'
+    w = {"risk": 0.15, "time": 0.10, "cost": 0.70, "distance": 0.00, "transfers": 0.05}
+    r_alt = {
+        "route_id": "alt_2",
+        "route_name": "Safety Alternative Route",
+        "modes": ["bus"],
+        "distance_km": 215.4,
+        "travel_time_min": 310.0,
+        "total_cost_lkr": 969.3,
+        "route_risk": 22.0,
+        "data_coverage_pct": 55.0,
+        "missing_data_pct": 45.0,
+        "data_quality": {"travel_time_status": "ESTIMATED", "cost_status": "SCHEDULED_TARIFF"},
+    }
+    expl = best_route_selector.generate_explanation(r_alt, [r_alt], "cheapest", w, rank_pos=2)
+    assert "ranked #2 under the 'cheapest' profile" in expl
+    assert "ranked #1" not in expl
+
+    # 4. Accommodation benchmark reference stays excluded from confirmed totals
+    bench = b_inc.get("accommodation_benchmark_range_lkr")
+    assert bench is not None
+    assert bench["nights"] == 2
+    assert bench["excluded_from_confirmed_total"] is True
+    assert b_inc["accommodation_cost_lkr"] is None
+    assert b_inc["total_estimated_trip_cost_lkr"] == 9422.0

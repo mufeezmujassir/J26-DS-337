@@ -56,8 +56,13 @@ def test_best_select_with_stopovers_scenic_and_telemetry(monkeypatch):
     monkeypatch.setattr(
         warning_service,
         "check_official_landslide_warnings",
-        lambda coords: WarningAssessmentResult(
-            warning_status=STATUS_NONE_FOUND, active_warnings=[], checked_districts=[],
+        lambda coords, **kwargs: WarningAssessmentResult(
+            warning_status=STATUS_NONE_FOUND,
+            official_source="NBRO_MOCK",
+            retrieval_time_utc="2026-01-01T00:00:00Z",
+            data_freshness_seconds=0.0,
+            source_status="MOCK_VERIFIED",
+            active_warnings=[],
         ),
     )
     app = FastAPI()

@@ -223,12 +223,9 @@ def test_jaccard_deduplication_collapses_near_identical_routes():
 
 
 def _run_coro_sync(coro):
-    """Drives an async coroutine without spawning a Windows socketpair event loop."""
-    try:
-        while True:
-            coro.send(None)
-    except StopIteration as stop:
-        return stop.value
+    """Runs an async coroutine cleanly with an active event loop (required by asyncio.to_thread)."""
+    import asyncio
+    return asyncio.run(coro)
 
 
 def test_run_swagger_best_select_endpoint(monkeypatch):

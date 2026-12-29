@@ -13,12 +13,9 @@ from app.schemas.route import RouteChatRequest, RouteResult
 
 
 def _run_coro_sync(coro):
-    """Drives an async coroutine without spawning a Windows socketpair event loop."""
-    try:
-        while True:
-            coro.send(None)
-    except StopIteration as stop:
-        return stop.value
+    """Runs an async coroutine cleanly with an active event loop (required by asyncio.to_thread)."""
+    import asyncio
+    return asyncio.run(coro)
 
 
 def test_guided_multi_turn_qa_slot_flow():
@@ -162,3 +159,30 @@ def test_chat_endpoint_wired_to_real_best_route_selector(monkeypatch):
     assert res5["optimization_result"]["status"] == "NO_FEASIBLE_ROUTE"
     assert res5["optimization_result"]["recommended_route"] is None
     assert "no feasible" in res5["bot_message"].lower()
+
+
+def test_preference_parsing_preserves_balanced_and_all_six_profiles():
+    """Priority 2: Ensure explicit balanced preference is never overwritten by hazard/risk factor nouns."""
+    from app.services.component2.trip_budget_chat.route_chat_service import route_chat_service
+    svc = route_chat_service
+
+    cases = [
+        (
+            "Plan a 5-day trip from Weligama to Ella for 2 travellers, budget LKR 25,000, prefer public transport, choose a balanced route considering travel time, transport cost, landslide risk, flood risk, and safety.",
+            "best_balanced",
+        ),
+        ("Colombo to Kandy by bus best overall route considering safety", "best_balanced"),
+        ("Colombo to Kandy by bus balanced route", "best_balanced"),
+        ("Colombo to Kandy by bus prioritize safest route", "safest"),
+        ("Colombo to Kandy by bus fastest route", "fastest"),
+        ("Colombo to Kandy by bus cheapest route", "cheapest"),
+        ("Colombo to Kandy by bus shortest route", "shortest"),
+        ("Colombo to Kandy by bus minimum transfers", "min_transfer"),
+        # Conflicting explicit instructions: last explicit preference wins
+        ("Colombo to Kandy by bus fastest route, actually switch to balanced route", "best_balanced"),
+        ("Colombo to Kandy by bus balanced route, actually prefer safest", "safest"),
+    ]
+    for msg, expected_pref in cases:
+        sess = {"optimization_preference": None}
+        svc._apply_preference_answer(sess, msg)
+        assert sess["optimization_preference"] == expected_pref, f"Failed for: {msg}"

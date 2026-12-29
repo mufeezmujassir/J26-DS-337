@@ -109,18 +109,18 @@ def test_susceptibility_score_service_method():
     assert susc > 0.0
     assert h_class in ("LOW_HAZARD", "MODERATE_HAZARD", "HIGH_HAZARD", "VERY_HIGH_HAZARD")
 
-    # Coastal flat plains (Colombo Galle Face): should be outside hazard zonation
+    # Coastal flat plains (Colombo Galle Face): outside NBRO mapped zonation
     c_susc, c_class = landslide_service.get_susceptibility_score(6.9271, 79.8431)
     assert c_susc == 0.0
-    assert c_class == "NO_HAZARD_ZONE"
+    assert c_class == "OUTSIDE_NBRO_ZONATION"
 
 
 def test_location_outside_coverage_handling():
-    """Verify that coordinates outside Sri Lanka return safe fallback without errors."""
+    """Verify that coordinates outside Sri Lanka return OUTSIDE_NBRO_ZONATION without errors."""
     out_lat, out_lon = 25.0, 55.0  # Outside Sri Lanka
     susc, h_class = landslide_service.get_susceptibility_score(out_lat, out_lon)
     assert susc == 0.0
-    assert h_class == "NO_HAZARD_ZONE"
+    assert h_class == "OUTSIDE_NBRO_ZONATION"
 
 
 def test_database_records_not_modified(db_engine):
