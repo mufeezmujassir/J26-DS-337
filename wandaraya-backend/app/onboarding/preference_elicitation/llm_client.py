@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
+import threading
 import time
-from typing import Any, Dict, List, Optional, Protocol, Sequence, Union
+from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple, TypeVar, Union
 
 LOGGER = logging.getLogger(__name__)
 
@@ -24,6 +26,38 @@ class LLMConfigurationError(LLMClientError):
 
 class LLMSDKUnavailable(LLMClientError):
     """Raised when the Gemini SDK is not installed."""
+
+
+class LLMDeadlineExceededError(LLMClientError):
+    """Raised when the total LLM time budget (calls, retries, fallback) is exhausted."""
+
+
+_T = TypeVar("_T")
+
+
+def run_with_deadline(func: Callable[[], _T], timeout_s: float) -> _T:
+    """Run ``func`` on a daemon thread with a hard wall-clock timeout in seconds.
+
+    Does not block on a slow worker after timeout; the daemon thread is abandoned
+    and its eventual result discarded.
+    """
+    result_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue(maxsize=1)
+
+    def worker() -> None:
+        try:
+            result_queue.put(("ok", func()))
+        except Exception as exc:  # noqa: BLE001 - re-raised on caller thread
+            result_queue.put(("error", exc))
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(max(0.0, float(timeout_s)))
+    if thread.is_alive():
+        raise LLMDeadlineExceededError("llm total deadline exceeded")
+    kind, payload = result_queue.get_nowait()
+    if kind == "error":
+        raise payload
+    return payload
 
 
 def _extract_http_status(exc: Exception) -> Optional[int]:
@@ -106,7 +140,13 @@ class GeminiLLMClient:
         self.max_output_tokens = int(llm_cfg.get("max_output_tokens", 512))
         self.timeout_seconds = float(llm_cfg.get("timeout_seconds", 20))
         max_retries = llm_cfg.get("max_retries", 1)
-        self.max_retries = int(max_retries) if isinstance(max_retries, int) else 1
+        self.max_retries = int(max_retries) if isinstance(max_retries, int) and not isinstance(max_retries, bool) else 1
+        deadline_raw = llm_cfg.get("total_deadline_seconds", 8)
+        try:
+            deadline_val = float(deadline_raw)
+        except (TypeError, ValueError):
+            deadline_val = 8.0
+        self.total_deadline_seconds = deadline_val if deadline_val > 0 else 8.0
         # Counters only (no prompt/key/text).
         self.llm_calls = 0
         self.llm_failures = 0
@@ -152,7 +192,16 @@ class GeminiLLMClient:
         status = _extract_http_status(exc)
         return status in _RETRYABLE_STATUS_CODES
 
-    def _call_model_once(self, prompt: str, *, model_name: str, genai: Any) -> str:
+    def _call_model_once(
+        self,
+        prompt: str,
+        *,
+        model_name: str,
+        genai: Any,
+        deadline: Optional[float] = None,
+    ) -> str:
+        if deadline is not None and time.perf_counter() >= deadline:
+            raise LLMDeadlineExceededError("gemini total deadline exceeded")
         self.llm_calls += 1
         self.last_model_used = model_name
         api_key = os.environ.get(self.api_key_env_name)
@@ -161,14 +210,24 @@ class GeminiLLMClient:
             raise LLMConfigurationError(f"{self.api_key_env_name} is not set")
         try:
             client = genai.Client(api_key=api_key, http_options=self._http_options())
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config={
-                    "temperature": self.temperature,
-                    "max_output_tokens": self.max_output_tokens,
-                },
-            )
+
+            def _invoke() -> Any:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config={
+                        "temperature": self.temperature,
+                        "max_output_tokens": self.max_output_tokens,
+                    },
+                )
+
+            if deadline is not None:
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    raise LLMDeadlineExceededError("gemini total deadline exceeded")
+                response = run_with_deadline(_invoke, remaining)
+            else:
+                response = _invoke()
         except LLMClientError:
             raise
         except Exception as exc:  # noqa: BLE001 - map SDK errors to a safe module error
@@ -182,17 +241,31 @@ class GeminiLLMClient:
         )
         return str(getattr(response, "text", "") or "")
 
-    def _call_with_retries(self, prompt: str, *, model_name: str, max_retries: int, genai: Any) -> str:
+    def _call_with_retries(
+        self,
+        prompt: str,
+        *,
+        model_name: str,
+        max_retries: int,
+        genai: Any,
+        deadline: Optional[float] = None,
+    ) -> str:
         attempts = max(1, int(max_retries) + 1)
         for attempt in range(1, attempts + 1):
+            if deadline is not None and time.perf_counter() >= deadline:
+                raise LLMDeadlineExceededError("gemini total deadline exceeded")
             try:
-                return self._call_model_once(prompt, model_name=model_name, genai=genai)
+                return self._call_model_once(
+                    prompt, model_name=model_name, genai=genai, deadline=deadline
+                )
+            except LLMDeadlineExceededError:
+                raise
             except LLMClientError as exc:
                 status = getattr(exc, "status_code", None)
                 retryable = status in _RETRYABLE_STATUS_CODES
                 if not retryable or attempt >= attempts:
                     raise
-                # Short backoff; total waiting stays small and within configured timeout.
+                # Short backoff; capped so retries share one total budget.
                 delay = min(0.5, max(0.1, self.timeout_seconds * 0.01))
                 LOGGER.warning(
                     "gemini call retrying model=%s attempt=%d/%d error=%s",
@@ -201,11 +274,19 @@ class GeminiLLMClient:
                     attempts,
                     str(exc),
                 )
-                time.sleep(delay)
+                if deadline is not None:
+                    remaining = deadline - time.perf_counter()
+                    if remaining <= 0:
+                        raise LLMDeadlineExceededError("gemini total deadline exceeded") from exc
+                    time.sleep(min(delay, remaining))
+                    if time.perf_counter() >= deadline:
+                        raise LLMDeadlineExceededError("gemini total deadline exceeded") from exc
+                else:
+                    time.sleep(delay)
         raise LLMClientError("Gemini call failed")  # pragma: no cover
 
     def complete(self, prompt: str) -> str:
-        """Call Gemini. Imports SDK only here; reads key by name from environment."""
+        """Call Gemini within one total deadline covering main call, retries, and fallback."""
         api_key = os.environ.get(self.api_key_env_name)
         if not api_key:
             # Log the variable NAME only, never the value.
@@ -218,19 +299,25 @@ class GeminiLLMClient:
                 "Gemini SDK is not installed; install google-genai to use PPE LLM features"
             ) from exc
 
+        deadline = time.perf_counter() + self.total_deadline_seconds
         try:
             return self._call_with_retries(
                 prompt,
                 model_name=self.model_name,
                 max_retries=self.max_retries,
                 genai=genai,
+                deadline=deadline,
             )
+        except LLMDeadlineExceededError:
+            LOGGER.warning("gemini total deadline exceeded on primary model; stopping")
+            raise
         except LLMClientError as exc:
             status = getattr(exc, "status_code", None)
             can_fallback = (
                 self.fallback_model_name
                 and self.fallback_model_name != self.model_name
                 and status in _RETRYABLE_STATUS_CODES
+                and time.perf_counter() < deadline
             )
             if not can_fallback:
                 self.llm_failures += 1
@@ -246,7 +333,11 @@ class GeminiLLMClient:
                     model_name=self.fallback_model_name,
                     max_retries=0,
                     genai=genai,
+                    deadline=deadline,
                 )
+            except LLMDeadlineExceededError:
+                LOGGER.warning("gemini total deadline exceeded during fallback; stopping")
+                raise
             except LLMClientError:
                 self.llm_failures += 1
                 raise

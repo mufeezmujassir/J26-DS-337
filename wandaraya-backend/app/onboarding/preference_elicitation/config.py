@@ -103,6 +103,20 @@ def load_config(path: Path | None = None) -> Dict[str, Any]:
     max_retries = llm.get("max_retries", 1)
     if not isinstance(max_retries, int) or isinstance(max_retries, bool) or max_retries < 0:
         raise PPEConfigError("llm.max_retries must be a non-negative integer")
+    max_input_chars = llm.get("max_input_chars", 6000)
+    if (
+        not isinstance(max_input_chars, int)
+        or isinstance(max_input_chars, bool)
+        or max_input_chars < 1
+    ):
+        raise PPEConfigError("llm.max_input_chars must be a positive integer")
+    total_deadline = llm.get("total_deadline_seconds", 8)
+    if (
+        not isinstance(total_deadline, (int, float))
+        or isinstance(total_deadline, bool)
+        or not 0 < float(total_deadline) <= 3600
+    ):
+        raise PPEConfigError("llm.total_deadline_seconds must be a positive number <= 3600")
     fallback_model = llm.get("fallback_model")
     if fallback_model is not None and (
         not isinstance(fallback_model, str) or not fallback_model.strip()

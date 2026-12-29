@@ -97,6 +97,10 @@ llm:
   paraphrase_templates: false
   # Number of most-recent messages sent to the LLM; both texts are included.
   message_window: 50
+  # Max chat text characters sent to the LLM; oldest messages dropped first.
+  max_input_chars: 6000
+  # Total wall-clock budget (seconds) for main call, retries, and fallback together.
+  total_deadline_seconds: 8
 # LLM-derived confidence cap. Default 0.7: the LLM alone is never "certain".
 llm_max_confidence: 0.7
 evidence_guard:

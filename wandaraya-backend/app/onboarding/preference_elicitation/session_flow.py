@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from app.onboarding.vibe_destination_mapping.models import PPEProfile
 from app.onboarding.vibe_destination_mapping.ppe_adapter import PPEAdapter
@@ -26,8 +28,14 @@ from .gap_analysis import (
     CONTRADICTION_KEYS,
     analyze_gaps,
 )
-from .llm_client import LLMClient, LLMClientError
-from .llm_extractor import LLMExtractionResult, extract_all, extract_llm_fields, merge_extraction
+from .llm_client import LLMClient, LLMClientError, LLMDeadlineExceededError
+from .llm_extractor import (
+    LLMExtractionResult,
+    compute_messages_hash,
+    extract_all,
+    extract_llm_fields,
+    merge_extraction,
+)
 from .models import (
     ChatMessage,
     ExtractedField,
@@ -427,6 +435,29 @@ class SessionFlow:
         self.llm_calls = 0
         self.llm_failures = 0
         self.llm_fallback_used = 0
+        # LLM efficiency/safety counters (numbers only; never prompt or message text).
+        self.llm_skipped_unchanged = 0
+        self.llm_input_chars = 0
+        self.llm_latency_ms = 0.0
+        self.llm_latency_ms_last = 0.0
+        self.llm_latency_ms_total = 0.0
+        self.llm_deadline_exceeded = 0
+        # session_id -> (messages_hash, last LLM result); never stores message text.
+        self._llm_last_runs: Dict[str, Tuple[str, LLMExtractionResult]] = {}
+
+    def llm_counters(self) -> Dict[str, Any]:
+        """Return numbers-only LLM extraction counters for reporting."""
+        last_ms = round(float(self.llm_latency_ms_last), 3)
+        total_ms = round(float(self.llm_latency_ms_total), 3)
+        return {
+            "llm_calls": int(self.llm_calls),
+            "llm_skipped_unchanged": int(self.llm_skipped_unchanged),
+            "llm_input_chars": int(self.llm_input_chars),
+            "llm_latency_ms": {"last": last_ms, "total": total_ms},
+            "llm_latency_ms_last": last_ms,
+            "llm_latency_ms_total": total_ms,
+            "llm_deadline_exceeded": int(self.llm_deadline_exceeded),
+        }
 
     @property
     def llm_active(self) -> bool:
@@ -691,37 +722,15 @@ class SessionFlow:
         self._apply_rule_result(session, rule_result)
         session.rules_extracted = True
 
-    def _run_llm(self, session: SessionState, reference_date: date) -> None:
-        if self.llm_client is None:
-            # No LLM client configured; skip silently (no live call).
-            session.llm_extracted = True
-            return
-        if session.llm_extracted:
-            return
-        # run over configured recent window (llm_extractor selects window)
+    def _apply_llm_result(
+        self,
+        session: SessionState,
+        reference_date: date,
+        llm_result: LLMExtractionResult,
+    ) -> None:
+        """Merge a (fresh or cached) guarded LLM result into session state."""
         rule_result = extract_rules(session.messages, self.config, reference_date=reference_date)
-        try:
-            llm_result = extract_llm_fields(session.messages, self.config, self.llm_client)
-        except LLMClientError as exc:
-            self.llm_failure_count += 1
-            model_name = getattr(self.llm_client, "last_model_used", None) or getattr(self.llm_client, "model_name", None)
-            LOGGER.warning(
-                "session llm extraction failed exception=%s error=%s model=%s; continuing rules-only",
-                type(exc).__name__,
-                str(exc),
-                model_name,
-            )
-            llm_result = LLMExtractionResult(skipped=True, error_failed=True, failure_count=1)
-        else:
-            self.llm_failure_count += int(llm_result.failure_count or 0)
-        self.llm_calls = int(getattr(self.llm_client, "llm_calls", self.llm_calls) or 0)
-        self.llm_failures = int(getattr(self.llm_client, "llm_failures", self.llm_failures) or 0)
-        self.llm_fallback_used = int(getattr(self.llm_client, "llm_fallback_used", self.llm_fallback_used) or 0)
         merged = merge_extraction(rule_result, llm_result, self.config)
-        # Sync counters from client (counts only).
-        self.llm_calls = int(getattr(self.llm_client, "llm_calls", self.llm_calls) or 0)
-        self.llm_failures = int(getattr(self.llm_client, "llm_failures", self.llm_failures) or 0)
-        self.llm_fallback_used = int(getattr(self.llm_client, "llm_fallback_used", self.llm_fallback_used) or 0)
 
         # Apply merged LLM-origin fuzzy fields only (rules already applied).
         for field in merged.fields:
@@ -743,6 +752,67 @@ class SessionFlow:
                 st.confidence = max(0.0, min(1.0, st.confidence))
                 session.field_states[conflict.field_name] = st
         self._normalize_vibe_phrases_state(session)
+
+    def _run_llm(self, session: SessionState, reference_date: date) -> None:
+        if self.llm_client is None:
+            # No LLM client configured; skip silently (no live call).
+            session.llm_extracted = True
+            return
+
+        messages_hash = compute_messages_hash(session.messages)
+        cached = self._llm_last_runs.get(session.session_id)
+        if cached is not None and cached[0] == messages_hash:
+            # Unchanged chat: reuse stored LLM result and make no call.
+            self.llm_skipped_unchanged += 1
+            self._apply_llm_result(session, reference_date, deepcopy(cached[1]))
+            session.llm_extracted = True
+            return
+        if session.llm_extracted and cached is None:
+            # Already extracted outside this flow instance (e.g. restored state).
+            return
+
+        # Run over configured recent window and input cap (llm_extractor selects).
+        start = time.perf_counter()
+        try:
+            llm_result = extract_llm_fields(session.messages, self.config, self.llm_client)
+        except LLMDeadlineExceededError:
+            llm_result = LLMExtractionResult(deadline_exceeded=True, calls_made=1)
+            calls_made = 1
+        except LLMClientError as exc:
+            self.llm_failure_count += 1
+            model_name = getattr(self.llm_client, "last_model_used", None) or getattr(self.llm_client, "model_name", None)
+            LOGGER.warning(
+                "session llm extraction failed exception=%s error=%s model=%s; continuing rules-only",
+                type(exc).__name__,
+                str(exc),
+                model_name,
+            )
+            llm_result = LLMExtractionResult(skipped=True, error_failed=True, failure_count=1, calls_made=1)
+            calls_made = 1
+        else:
+            self.llm_failure_count += int(llm_result.failure_count or 0)
+            calls_made = int(llm_result.calls_made or 0) or (0 if llm_result.skipped else 1)
+
+        elapsed_ms = float(llm_result.latency_ms or 0.0)
+        if elapsed_ms <= 0.0:
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+
+        # Update numbers-only counters.
+        self.llm_calls += calls_made
+        self.llm_input_chars = int(llm_result.input_chars or 0)
+        self.llm_latency_ms = elapsed_ms
+        self.llm_latency_ms_last = elapsed_ms
+        self.llm_latency_ms_total += elapsed_ms
+        if llm_result.deadline_exceeded:
+            self.llm_deadline_exceeded += 1
+        self.llm_failures = int(getattr(self.llm_client, "llm_failures", self.llm_failures) or 0)
+        self.llm_fallback_used = int(getattr(self.llm_client, "llm_fallback_used", self.llm_fallback_used) or 0)
+
+        # Store only the hash and result, never message or prompt text.
+        if calls_made > 0:
+            self._llm_last_runs[session.session_id] = (messages_hash, deepcopy(llm_result))
+
+        self._apply_llm_result(session, reference_date, llm_result)
         session.llm_extracted = True
 
     def _finalize_if_needed(self, session: SessionState) -> Optional[PPEBuildResult]:

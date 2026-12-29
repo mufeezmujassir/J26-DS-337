@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -15,7 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.onboarding.vibe_destination_mapping.models import TripType, VibeType
 from app.onboarding.vibe_destination_mapping.tags import ALLOWED_TAG_SET
 
-from .llm_client import LLMClient, LLMClientError
+from .llm_client import (
+    LLMClient,
+    LLMClientError,
+    LLMDeadlineExceededError,
+    run_with_deadline,
+)
 from .models import ChatMessage, ExtractedField, FieldConflict
 from .rule_extractor import RuleExtractionResult, extract_rules
 
@@ -101,6 +108,10 @@ class LLMExtractionResult:
     skipped: bool = False
     error_failed: bool = False
     failure_count: int = 0
+    deadline_exceeded: bool = False
+    input_chars: int = 0
+    latency_ms: float = 0.0
+    calls_made: int = 0
 
 
 @dataclass
@@ -131,13 +142,60 @@ def _is_instruction_like_snippet(snippet: str) -> bool:
     return any(pattern.search(snippet) for pattern in _INSTRUCTION_PATTERNS)
 
 
+def _message_input_chars(msg: ChatMessage) -> int:
+    """Character count of both text forms sent for one message."""
+    return len(msg.original_text or "") + len(msg.normalised_text or "")
+
+
+def _max_input_chars(config: Dict[str, Any]) -> int:
+    llm_cfg = config.get("llm", {}) if isinstance(config, dict) else {}
+    raw = llm_cfg.get("max_input_chars", 6000)
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw < 1:
+        return 6000
+    return raw
+
+
+def _total_deadline_seconds(config: Dict[str, Any]) -> float:
+    llm_cfg = config.get("llm", {}) if isinstance(config, dict) else {}
+    raw = llm_cfg.get("total_deadline_seconds", 8)
+    if not isinstance(raw, (int, float)) or isinstance(raw, bool) or float(raw) <= 0:
+        return 8.0
+    return float(raw)
+
+
+def compute_messages_hash(messages: Sequence[ChatMessage]) -> str:
+    """SHA-256 hex digest over message ids and text forms (digest only, never text)."""
+    hasher = hashlib.sha256()
+    for msg in messages:
+        packed = json.dumps(
+            [msg.message_id, msg.original_text or "", msg.normalised_text or ""],
+            ensure_ascii=False,
+        ).encode("utf-8")
+        hasher.update(len(packed).to_bytes(8, "big"))
+        hasher.update(packed)
+    return hasher.hexdigest()
+
+
 def _selected_messages(messages: Sequence[ChatMessage], config: Dict[str, Any]) -> List[ChatMessage]:
     llm_cfg = config.get("llm", {}) if isinstance(config, dict) else {}
     window = llm_cfg.get("message_window", 50)
     if not isinstance(window, int) or isinstance(window, bool) or window < 1:
         window = 50
     all_messages = list(messages)
-    return all_messages[-window:]
+    windowed = all_messages[-window:]
+
+    # Keep newest whole messages whose text fits max_input_chars; drop oldest first.
+    budget = _max_input_chars(config)
+    kept: List[ChatMessage] = []
+    used = 0
+    for msg in reversed(windowed):
+        cost = _message_input_chars(msg)
+        if used + cost > budget:
+            break
+        used += cost
+        kept.append(msg)
+    kept.reverse()
+    return kept
 
 
 def build_prompt(messages: Sequence[ChatMessage], config: Dict[str, Any]) -> str:
@@ -273,18 +331,34 @@ def extract_llm_fields(
         result.skipped = True
         return result
 
+    start = time.perf_counter()
     selected = _selected_messages(messages, config)
+    input_chars = sum(_message_input_chars(m) for m in selected)
+    result.input_chars = input_chars
     prompt = build_prompt(messages, config)
     LOGGER.info(
-        "llm extraction call message_count=%d message_ids=%s",
+        "llm extraction call message_count=%d input_chars=%d dropped_message_count=%d",
         len(selected),
-        [m.message_id for m in selected],
+        input_chars,
+        max(0, len(messages) - len(selected)),
     )
+    deadline_s = _total_deadline_seconds(config)
+    result.calls_made = 1
     try:
-        raw = client.complete(prompt)
+        raw = run_with_deadline(lambda: client.complete(prompt), deadline_s)
+    except LLMDeadlineExceededError:
+        result.deadline_exceeded = True
+        result.latency_ms = (time.perf_counter() - start) * 1000.0
+        LOGGER.warning(
+            "llm extraction deadline exceeded deadline_seconds=%.3f input_chars=%d; continuing rules-only",
+            deadline_s,
+            input_chars,
+        )
+        return result
     except LLMClientError as exc:
         result.error_failed = True
         result.failure_count = 1
+        result.latency_ms = (time.perf_counter() - start) * 1000.0
         model_name = getattr(client, "last_model_used", None) or getattr(client, "model_name", None)
         LOGGER.warning(
             "llm extraction failed exception=%s error=%s model=%s; continuing rules-only",
@@ -293,6 +367,7 @@ def extract_llm_fields(
             model_name,
         )
         return result
+    result.latency_ms = (time.perf_counter() - start) * 1000.0
     LOGGER.info("llm extraction response received response_chars=%d", len(raw))
 
     parsed = parse_llm_output(raw)
