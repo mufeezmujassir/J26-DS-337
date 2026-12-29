@@ -1147,8 +1147,17 @@ class EnvironmentalRiskService:
             }
 
         sum_w_len = sum(w_len for _, w_len, _, _ in valid_segs)
+        # Zero-distance point connectors must not distort length-weighted route risk when real segments exist
+        if total_len_all > 0.0:
+            real_segs = [(s, float(s.get("distance_km") or 0.0), r, cov) for s, _, r, cov in valid_segs if float(s.get("distance_km") or 0.0) > 0.0]
+            if real_segs:
+                sum_real_len = sum(l_km for _, l_km, _, _ in real_segs)
+                route_risk = round(sum(l_km * r for _, l_km, r, _ in real_segs) / sum_real_len, 2)
+            else:
+                route_risk = round(sum(w_len * r for _, w_len, r, _ in valid_segs) / sum_w_len, 2)
+        else:
+            route_risk = round(sum(w_len * r for _, w_len, r, _ in valid_segs) / sum_w_len, 2)
         sum_cov_len = sum(w_l for w_l, _ in all_cov_segs) or sum_w_len
-        route_risk = round(sum(w_len * r for _, w_len, r, _ in valid_segs) / sum_w_len, 2)
         cov_pct = round(sum(w_l * cov for w_l, cov in all_cov_segs) / sum_cov_len, 1)
         miss_pct = round(max(0.0, 100.0 - cov_pct), 1)
 

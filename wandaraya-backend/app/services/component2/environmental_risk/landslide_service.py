@@ -14,9 +14,11 @@ Key Principles:
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -26,6 +28,12 @@ import pandas as pd
 from scipy.spatial import cKDTree
 
 logger = logging.getLogger(__name__)
+
+_DB_HAZARDS_LOCK = threading.Lock()
+_DB_HAZARDS_CACHE: Dict[Tuple[Any, ...], Tuple[float, List["LandslideHazardMatch"]]] = {}
+_DB_HAZARDS_INFLIGHT: Dict[Tuple[Any, ...], threading.Event] = {}
+_DB_HAZARDS_CACHE_TTL_S = 900.0
+_DB_HAZARDS_CACHE_MAX = 512
 
 EARTH_RADIUS_M = 6371008.8  # WGS-84 mean radius in meters
 SRI_LANKA_BOUNDS = {
@@ -509,6 +517,36 @@ class LandslideService:
         if not valid_coords:
             return []
 
+        cache_key = (
+            tuple((round(lat, 5), round(lon, 5)) for lat, lon in valid_coords),
+            round(float(buffer_meters), 1),
+        )
+        while True:
+            now_m = time.monotonic()
+            wait_ev: Optional[threading.Event] = None
+            is_leader = False
+            with _DB_HAZARDS_LOCK:
+                hit = _DB_HAZARDS_CACHE.get(cache_key)
+                if hit is not None:
+                    if (now_m - hit[0]) < _DB_HAZARDS_CACHE_TTL_S:
+                        return [copy.copy(m) for m in hit[1]]
+                    _DB_HAZARDS_CACHE.pop(cache_key, None)
+                wait_ev = _DB_HAZARDS_INFLIGHT.get(cache_key)
+                if wait_ev is None:
+                    wait_ev = threading.Event()
+                    _DB_HAZARDS_INFLIGHT[cache_key] = wait_ev
+                    is_leader = True
+            if is_leader:
+                break
+            wait_ev.wait(timeout=15.0)
+            # Leader finished; loop once to read populated cache (or retry if leader failed)
+            with _DB_HAZARDS_LOCK:
+                hit = _DB_HAZARDS_CACHE.get(cache_key)
+                if hit is not None and (time.monotonic() - hit[0]) < _DB_HAZARDS_CACHE_TTL_S:
+                    return [copy.copy(m) for m in hit[1]]
+            # If leader failed or timed out without caching, avoid infinite loop by becoming direct caller
+            break
+
         try:
             from sqlalchemy import text
             engine = get_sync_engine()
@@ -527,11 +565,15 @@ class LandslideService:
             with engine.connect() as conn:
                 # 1. Official 1:50,000 Landslide Hazard Zonation Map (194,016 points)
                 hz_rows = conn.execute(text("""
+                    WITH route AS (
+                        SELECT ST_SetSRID(ST_GeomFromText(:wkt), 4326) AS g,
+                               ST_SetSRID(ST_GeomFromText(:wkt), 4326)::geography AS gg
+                    )
                     SELECT hz.id, hz.hazard_range, hz.hazard_class, hz.susceptibility_score,
                            hz.latitude, hz.longitude,
-                           ST_Distance(hz.geom::geography, ST_SetSRID(ST_GeomFromText(:wkt), 4326)::geography) AS dist_m
-                    FROM nbro_hazard_zones hz
-                    WHERE ST_DWithin(hz.geom, ST_SetSRID(ST_GeomFromText(:wkt), 4326), :deg_buffer)
+                           ST_Distance(hz.geom::geography, route.gg) AS dist_m
+                    FROM nbro_hazard_zones hz, route
+                    WHERE ST_DWithin(hz.geom, route.g, :deg_buffer)
                     ORDER BY hz.susceptibility_score DESC, dist_m ASC
                     LIMIT 30;
                 """), {"wkt": wkt, "deg_buffer": deg_buf}).fetchall()
@@ -574,12 +616,16 @@ class LandslideService:
 
                 # 2. Historical Recorded Incidents (20,438 records)
                 inc_rows = conn.execute(text("""
+                    WITH route AS (
+                        SELECT ST_SetSRID(ST_GeomFromText(:wkt), 4326) AS g,
+                               ST_SetSRID(ST_GeomFromText(:wkt), 4326)::geography AS gg
+                    )
                     SELECT inc.id, inc.case_id, inc.inc_type, inc.district, inc.ds_name,
                            inc.date, inc.cause, inc.rain_1h, inc.rain_24h, inc.rain_cum,
                            inc.latitude, inc.longitude,
-                           ST_Distance(inc.geom::geography, ST_SetSRID(ST_GeomFromText(:wkt), 4326)::geography) AS dist_m
-                    FROM nbro_incidents inc
-                    WHERE ST_DWithin(inc.geom, ST_SetSRID(ST_GeomFromText(:wkt), 4326), :deg_buffer)
+                           ST_Distance(inc.geom::geography, route.gg) AS dist_m
+                    FROM nbro_incidents inc, route
+                    WHERE ST_DWithin(inc.geom, route.g, :deg_buffer)
                     ORDER BY dist_m ASC
                     LIMIT 30;
                 """), {"wkt": wkt, "deg_buffer": deg_buf}).fetchall()
@@ -639,12 +685,16 @@ class LandslideService:
 
                 # 3. NBRO Mapped Hazard Polygons (1,967 polygons)
                 poly_rows = conn.execute(text("""
+                    WITH route AS (
+                        SELECT ST_SetSRID(ST_GeomFromText(:wkt), 4326) AS g,
+                               ST_SetSRID(ST_GeomFromText(:wkt), 4326)::geography AS gg
+                    )
                     SELECT p.id, p.name, p.district, p.layer_name, p.centroid_latitude, p.centroid_longitude,
-                           ST_Distance(p.wkt_geometry::geography, ST_SetSRID(ST_GeomFromText(:wkt), 4326)::geography) AS dist_m,
-                           ST_Intersects(p.wkt_geometry, ST_SetSRID(ST_GeomFromText(:wkt), 4326)) AS is_intersect,
+                           ST_Distance(p.wkt_geometry::geography, route.gg) AS dist_m,
+                           ST_Intersects(p.wkt_geometry, route.g) AS is_intersect,
                            ST_AsGeoJSON(p.wkt_geometry) AS geojson
-                    FROM nbro_polygons p
-                    WHERE ST_DWithin(p.wkt_geometry, ST_SetSRID(ST_GeomFromText(:wkt), 4326), :deg_buffer)
+                    FROM nbro_polygons p, route
+                    WHERE ST_DWithin(p.wkt_geometry, route.g, :deg_buffer)
                     ORDER BY dist_m ASC
                     LIMIT 20;
                 """), {"wkt": wkt, "deg_buffer": deg_buf}).fetchall()
@@ -690,12 +740,24 @@ class LandslideService:
 
             results = list(hazard_map.values())
             results.sort(key=lambda m: m.distance_meters)
+            with _DB_HAZARDS_LOCK:
+                if cache_key not in _DB_HAZARDS_CACHE:
+                    while len(_DB_HAZARDS_CACHE) >= _DB_HAZARDS_CACHE_MAX:
+                        oldest_k = min(_DB_HAZARDS_CACHE, key=lambda k: _DB_HAZARDS_CACHE[k][0])
+                        _DB_HAZARDS_CACHE.pop(oldest_k, None)
+                _DB_HAZARDS_CACHE[cache_key] = (time.monotonic(), [copy.copy(m) for m in results])
             return results
 
         except Exception as e:
             mark_db_unavailable()
             logger.warning(f"PostGIS direct hazard query encountered error (falling back to KDTree): {e}")
             return None
+        finally:
+            if is_leader:
+                with _DB_HAZARDS_LOCK:
+                    ev = _DB_HAZARDS_INFLIGHT.pop(cache_key, None)
+                    if ev is not None:
+                        ev.set()
 
     def _load_and_index(self) -> None:
         """Loads and validates NBRO master records and hazard polygons, constructing spatial KDTrees."""
