@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Dict, Optional
 
 import requests
@@ -29,7 +30,7 @@ VOLUME_HEAVY_MIN = 7.6
 RAIN_DURATION_HOURS = {
     "none": 0.0,
     "light": 1.0,
-    "heavy": 3.5,
+    "heavy": 3.5,   # was 2.5; >3h so heavy rain fires rain_3h_outdoor
     "storm": 4.0,
 }
 
@@ -54,6 +55,7 @@ class WeatherMonitor:
         self.volume_heavy_min = weather_config.get(
             "volume_heavy_min_mm", VOLUME_HEAVY_MIN
         )
+        self.max_retries = weather_config.get("max_retries", 1)
 
     def monitor(
         self,
@@ -65,9 +67,8 @@ class WeatherMonitor:
         api_key = get_env_api_key(self.api_key_env)
 
         if not api_key:
-            LOGGER.warning(
-                "Weather monitor skipped: %s not set", self.api_key_env
-            )
+            # get_env_api_key already logged a warning; avoid duplicate noise.
+            LOGGER.debug("Weather monitor skipped: API key unavailable")
             return signal
         if latitude is None or longitude is None:
             LOGGER.warning("Weather monitor skipped: no location provided")
@@ -87,20 +88,53 @@ class WeatherMonitor:
             "units": self.units,
         }
 
-        try:
-            response = requests.get(
-                WEATHER_URL, params=params, timeout=self.timeout
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except (requests.RequestException, ValueError) as exc:
-            LOGGER.error("Weather API request failed: %s", exc)
+        started = time.perf_counter()
+        payload = self._request_with_retry(params)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if payload is None:
             return signal
 
-        LOGGER.debug(
-            "Weather API returned payload for %s, %s", latitude, longitude
+        parsed = self._parse(payload)
+
+        LOGGER.info(
+            "Weather signal: lat=%.4f lon=%.4f intensity=%s duration=%.1fh "
+            "temp=%.1fC heat=%s elapsed_ms=%.1f",
+            float(latitude),
+            float(longitude),
+            parsed["rain_intensity"],
+            parsed["rain_duration_hours"],
+            parsed["temperature_celsius"],
+            parsed["heat_warning"],
+            elapsed_ms,
         )
-        return self._parse(payload)
+        return parsed
+
+    def _request_with_retry(
+        self, params: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """GET the weather endpoint, retrying once on transient failures."""
+        attempts = 1 + max(0, int(self.max_retries))
+        for attempt in range(1, attempts + 1):
+            try:
+                response = requests.get(
+                    WEATHER_URL, params=params, timeout=self.timeout
+                )
+                response.raise_for_status()
+                return response.json()
+            except (requests.RequestException, ValueError) as exc:
+                if attempt >= attempts:
+                    LOGGER.error(
+                        "Weather API request failed after %d attempt(s): %s",
+                        attempt,
+                        exc,
+                    )
+                    return None
+                LOGGER.warning(
+                    "Weather API attempt %d failed (%s); retrying",
+                    attempt,
+                    exc,
+                )
+        return None
 
     @staticmethod
     def _valid_coordinates(latitude: float, longitude: float) -> bool:
@@ -125,14 +159,6 @@ class WeatherMonitor:
             (payload.get("main") or {}).get("temp", 0.0) or 0.0
         )
         heat_warning = temperature >= self.heat_threshold_celsius
-
-        LOGGER.info(
-            "Weather signal: intensity=%s duration=%.1fh temp=%.1fC heat=%s",
-            intensity,
-            RAIN_DURATION_HOURS[intensity],
-            temperature,
-            heat_warning,
-        )
 
         return {
             "rain_duration_hours": RAIN_DURATION_HOURS[intensity],
