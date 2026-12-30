@@ -4,6 +4,8 @@ weather:
   api_key_env: OPENWEATHER_API_KEY
   rain_threshold_hours: 3
   heat_threshold_celsius: 35
+  volume_light_max_mm: 2.5
+  volume_heavy_min_mm: 7.6
   units: metric
   timeout_seconds: 10
 

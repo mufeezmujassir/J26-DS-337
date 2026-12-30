@@ -20,7 +20,8 @@ STORM_TERMS = frozenset({"thunderstorm", "storm", "extreme", "tornado"})
 HEAVY_TERMS = frozenset({"heavy"})
 LIGHT_TERMS = frozenset({"light", "drizzle", "shower", "damp"})
 
-#: Rainfall volume thresholds (mm) used to classify intensity.
+#: Default rainfall volume thresholds (mm) used to classify intensity.
+#: Overridable via config.yaml under weather.volume_*.
 VOLUME_LIGHT_MAX = 2.5
 VOLUME_HEAVY_MIN = 7.6
 
@@ -47,6 +48,12 @@ class WeatherMonitor:
         self.heat_threshold_celsius = weather_config.get(
             "heat_threshold_celsius", 35
         )
+        self.volume_light_max = weather_config.get(
+            "volume_light_max_mm", VOLUME_LIGHT_MAX
+        )
+        self.volume_heavy_min = weather_config.get(
+            "volume_heavy_min_mm", VOLUME_HEAVY_MIN
+        )
 
     def monitor(
         self,
@@ -64,6 +71,13 @@ class WeatherMonitor:
             return signal
         if latitude is None or longitude is None:
             LOGGER.warning("Weather monitor skipped: no location provided")
+            return signal
+        if not self._valid_coordinates(latitude, longitude):
+            LOGGER.warning(
+                "Weather monitor skipped: invalid coordinates (%r, %r)",
+                latitude,
+                longitude,
+            )
             return signal
 
         params = {
@@ -87,6 +101,16 @@ class WeatherMonitor:
             "Weather API returned payload for %s, %s", latitude, longitude
         )
         return self._parse(payload)
+
+    @staticmethod
+    def _valid_coordinates(latitude: float, longitude: float) -> bool:
+        """Return True if the coordinates are numeric and within range."""
+        try:
+            lat = float(latitude)
+            lon = float(longitude)
+        except (TypeError, ValueError):
+            return False
+        return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
 
     def _parse(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Reduce an OpenWeather payload into the module signal contract."""
@@ -117,14 +141,13 @@ class WeatherMonitor:
             "heat_warning": heat_warning,
         }
 
-    @staticmethod
-    def _classify_intensity(description: str, volume: float) -> str:
+    def _classify_intensity(self, description: str, volume: float) -> str:
         """Classify rain intensity from the description and mm volume."""
-        if volume >= VOLUME_HEAVY_MIN or any(
+        if volume >= self.volume_heavy_min or any(
             term in description for term in STORM_TERMS
         ):
             return "storm"
-        if volume > VOLUME_LIGHT_MAX or any(
+        if volume > self.volume_light_max or any(
             term in description for term in HEAVY_TERMS
         ):
             return "heavy"
