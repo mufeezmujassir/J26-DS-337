@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import requests
 
@@ -34,6 +34,12 @@ RAIN_DURATION_HOURS = {
     "storm": 4.0,
 }
 
+#: Default cache TTL (seconds) for per-grid-cell weather signals.
+DEFAULT_CACHE_TTL_SECONDS = 300
+
+#: Coordinate rounding precision for cache keys (~1.1 km grid).
+CACHE_KEY_PRECISION = 2
+
 
 class WeatherMonitor:
     """Polls OpenWeather current conditions for a given location."""
@@ -56,6 +62,22 @@ class WeatherMonitor:
             "volume_heavy_min_mm", VOLUME_HEAVY_MIN
         )
         self.max_retries = weather_config.get("max_retries", 1)
+        self.cache_ttl_seconds = weather_config.get(
+            "cache_ttl_seconds", DEFAULT_CACHE_TTL_SECONDS
+        )
+
+        # In-process cache: key -> (expires_at, signal)
+        self._cache: Dict[
+            Tuple[float, float], Tuple[float, Dict[str, Any]]
+        ] = {}
+
+        # Lightweight counters (meaningful once polled repeatedly).
+        self.stats: Dict[str, int] = {
+            "requests": 0,
+            "cache_hits": 0,
+            "api_errors": 0,
+            "neutral_returns": 0,
+        }
 
     def monitor(
         self,
@@ -81,6 +103,15 @@ class WeatherMonitor:
             )
             return signal
 
+        cache_key = self._cache_key(latitude, longitude)
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            self.stats["cache_hits"] += 1
+            LOGGER.debug(
+                "Weather cache hit for %s,%s", cache_key[0], cache_key[1]
+            )
+            return cached
+
         params = {
             "lat": latitude,
             "lon": longitude,
@@ -92,9 +123,12 @@ class WeatherMonitor:
         payload = self._request_with_retry(params)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if payload is None:
+            self.stats["api_errors"] += 1
+            self.stats["neutral_returns"] += 1
             return signal
 
         parsed = self._parse(payload)
+        self._cache_set(cache_key, parsed)
 
         LOGGER.info(
             "Weather signal: lat=%.4f lon=%.4f intensity=%s duration=%.1fh "
@@ -113,6 +147,7 @@ class WeatherMonitor:
         self, params: Dict[str, Any]
     ) -> Optional[Dict[str, Any]]:
         """GET the weather endpoint, retrying once on transient failures."""
+        self.stats["requests"] += 1
         attempts = 1 + max(0, int(self.max_retries))
         for attempt in range(1, attempts + 1):
             try:
@@ -145,6 +180,38 @@ class WeatherMonitor:
         except (TypeError, ValueError):
             return False
         return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
+
+    @staticmethod
+    def _cache_key(latitude: float, longitude: float) -> Tuple[float, float]:
+        """Round coordinates to a coarse grid for cache keys."""
+        return (
+            round(float(latitude), CACHE_KEY_PRECISION),
+            round(float(longitude), CACHE_KEY_PRECISION),
+        )
+
+    def _cache_get(
+        self, key: Tuple[float, float]
+    ) -> Optional[Dict[str, Any]]:
+        """Return a cached signal if still within TTL."""
+        entry = self._cache.get(key)
+        if not entry:
+            return None
+        expires_at, value = entry
+        if time.monotonic() >= expires_at:
+            self._cache.pop(key, None)
+            return None
+        return value
+
+    def _cache_set(
+        self, key: Tuple[float, float], value: Dict[str, Any]
+    ) -> None:
+        """Store a signal in the cache with the configured TTL."""
+        if self.cache_ttl_seconds <= 0:
+            return
+        self._cache[key] = (
+            time.monotonic() + float(self.cache_ttl_seconds),
+            value,
+        )
 
     def _parse(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Reduce an OpenWeather payload into the module signal contract."""
