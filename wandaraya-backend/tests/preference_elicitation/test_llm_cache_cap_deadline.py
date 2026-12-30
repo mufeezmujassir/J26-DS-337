@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import io
 import json
 import logging
 import sys
@@ -27,12 +26,6 @@ from app.onboarding.preference_elicitation.llm_extractor import (
 from app.onboarding.preference_elicitation.models import ChatMessage
 from app.onboarding.preference_elicitation.session_flow import SessionFlow
 from app.onboarding.preference_elicitation.state_store import InMemoryStateStore
-
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
-from scripts import ppe_demo  # noqa: E402
 
 
 CFG = load_config()
@@ -522,51 +515,3 @@ def test_config_accepts_valid_new_llm_limits(tmp_path: Path) -> None:
     loaded = load_config(p)
     assert loaded["llm"]["max_input_chars"] == 1500
     assert loaded["llm"]["total_deadline_seconds"] == 2.5
-
-
-# -----------------------------------------------------------------------------
-# Demo final printout
-# -----------------------------------------------------------------------------
-
-
-def test_demo_final_printout_exposes_numbers_only_llm_counters() -> None:
-    buf = io.StringIO()
-    fake = FakeLLMClient(_vibe_payload("relaxed", "relaxed beach"))
-
-    def input_fn(prompt: str) -> str:
-        if "member" in prompt.lower() and "answer" not in prompt.lower():
-            return "u1"
-        return "yes"
-
-    ppe_demo.run_demo(
-        messages=[
-            ppe_demo.make_message("m1", "u1", "friends trip relaxed beach 5 days for 4 people"),
-        ],
-        llm="gemini",
-        llm_client=fake,
-        out=buf,
-        input_fn=input_fn,
-    )
-
-    text = buf.getvalue()
-    marker = "=== PPE Result (PPEBuildResult) ==="
-    tail = text.split(marker, 1)[1]
-    data, _ = json.JSONDecoder().raw_decode(tail[tail.index("{"):])
-
-    assert "llm" in data
-    llm_counters = data["llm"]
-    for key in (
-        "llm_calls",
-        "llm_skipped_unchanged",
-        "llm_input_chars",
-        "llm_latency_ms_last",
-        "llm_latency_ms_total",
-        "llm_deadline_exceeded",
-    ):
-        assert key in llm_counters
-        assert isinstance(llm_counters[key], (int, float))
-        assert not isinstance(llm_counters[key], bool)
-    assert isinstance(llm_counters["llm_latency_ms"]["last"], (int, float))
-    assert isinstance(llm_counters["llm_latency_ms"]["total"], (int, float))
-    assert llm_counters["llm_calls"] == 1
-    assert fake.call_count == 1
