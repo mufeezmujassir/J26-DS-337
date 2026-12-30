@@ -23,6 +23,7 @@ places:
 gps:
   deviation_threshold_km: 5
   delay_threshold_minutes: 60
+  max_accuracy_m: 100
 
 complaints:
   keywords:

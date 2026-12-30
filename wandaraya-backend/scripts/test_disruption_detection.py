@@ -490,12 +490,13 @@ def test_gps_missing_fix_is_neutral() -> None:
     """No GPS fix degrades to a neutral signal without raising."""
     signal = GpsMonitor().monitor(latitude=None, longitude=None)
 
-    assert signal == {
-        "gps_deviation_km": 0.0,
-        "time_delay_minutes": 0,
-        "off_route": False,
-        "running_late": False,
-    }
+    assert signal["gps_deviation_km"] == 0.0
+    assert signal["time_delay_minutes"] == 0
+    assert signal["off_route"] is False
+    assert signal["running_late"] is False
+    assert signal["status"] == "no_fix"
+    assert signal["deviation_known"] is False
+    assert signal["delay_known"] is False
 
 
 def test_gps_no_waypoints_zero_deviation() -> None:
@@ -1719,4 +1720,85 @@ def test_places_counters_track_requests_and_cache_hits(monkeypatch):
         monitor.monitor(place_id="ChIJx")  # cache hit
 
     assert monitor.stats["requests"] == 1
-    assert monitor.stats["cache_hits"] == 1        
+    assert monitor.stats["cache_hits"] == 1  
+
+
+def test_gps_segment_deviation_between_sparse_waypoints() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=7.11,
+        longitude=80.25,
+        planned_waypoints=[
+            {"lat": 6.9271, "lon": 79.8612},
+            {"lat": 7.2906, "lon": 80.6337},
+        ],
+    )
+    assert signal["off_route"] is False
+    assert signal["gps_deviation_km"] < 5.0
+    assert signal["deviation_known"] is True
+
+
+def test_gps_invalid_coordinates_is_no_fix() -> None:
+    signal = GpsMonitor().monitor(latitude=999, longitude=999)
+    assert signal["status"] == "no_fix"
+    assert signal["off_route"] is False
+    assert signal["deviation_known"] is False
+
+
+def test_gps_waypoint_validation_skips_malformed() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[
+            {"lat": "bad", "lon": 79.8612},
+            {"lat": 6.9271, "lon": 79.8612},
+        ],
+    )
+    assert signal["off_route"] is False
+    assert signal["status"] == "degraded"
+
+
+def test_gps_tz_aware_delay_no_phantom() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="2026-10-08 09:00",
+        actual_at="2026-10-08 10:30",
+        tz_offset_minutes=330,
+    )
+    assert signal["time_delay_minutes"] == 90
+    assert signal["delay_known"] is True
+    assert signal["running_late"] is True
+
+
+def test_gps_parse_error_sets_delay_unknown() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="not-a-time",
+        actual_at="10:30",
+    )
+    assert signal["time_delay_minutes"] == 0
+    assert signal["delay_known"] is False
+    assert signal["status"] == "degraded"
+
+
+def test_gps_accuracy_too_low_distrusts_deviation() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=7.2906,
+        longitude=80.6337,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        accuracy_m=500,
+    )
+    assert signal["status"] == "degraded"
+    assert signal["deviation_known"] is False
+
+
+def test_gps_accuracy_good_trusts_deviation() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        accuracy_m=20,
+    )
+    assert signal["status"] == "ok"
+    assert signal["deviation_known"] is True
