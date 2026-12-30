@@ -1802,3 +1802,129 @@ def test_gps_accuracy_good_trusts_deviation() -> None:
     )
     assert signal["status"] == "ok"
     assert signal["deviation_known"] is True
+
+
+
+def test_gps_counters_track_off_route_and_late() -> None:
+    """Counters increment for off-route and late hits."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[{"lat": 7.2906, "lon": 80.6337}],
+        scheduled_at="09:00",
+        actual_at="10:30",
+    )
+    assert monitor.stats["off_route_hits"] == 1
+    assert monitor.stats["late_hits"] == 1
+
+
+def test_gps_counters_track_fix_missing() -> None:
+    """Counters increment when no fix is provided."""
+    monitor = GpsMonitor()
+    monitor.monitor(latitude=None, longitude=None)
+    assert monitor.stats["fix_missing"] == 1
+
+
+def test_gps_counters_track_parse_errors() -> None:
+    """Counters increment on malformed time input."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="not-a-time",
+        actual_at="10:30",
+    )
+    assert monitor.stats["parse_errors"] == 1
+    assert monitor.stats["degraded"] == 1
+
+
+def test_gps_missing_fix_single_debug_log(caplog) -> None:
+    """Missing fix logs at DEBUG, not a second WARNING."""
+    import logging
+    caplog.set_level(logging.WARNING)
+    monitor = GpsMonitor()
+    monitor.monitor(latitude=None, longitude=None)
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    # No WARNING should mention "no fix available" anymore.
+    assert not any("no fix available" in r.message for r in warnings)    
+
+
+# GPS monitor — P2 richer detection + P3 hygiene
+
+def test_gps_route_progress_and_remaining() -> None:
+    """Midpoint between two waypoints is ~50% progress."""
+    signal = GpsMonitor().monitor(
+        latitude=7.11,
+        longitude=80.25,
+        planned_waypoints=[
+            {"lat": 6.9271, "lon": 79.8612},
+            {"lat": 7.2906, "lon": 80.6337},
+        ],
+    )
+    assert 40.0 <= signal["progress_pct"] <= 60.0
+    assert signal["remaining_km"] > 0.0
+
+
+def test_gps_mode_aware_threshold_walking() -> None:
+    """Walking mode uses a tighter deviation threshold."""
+    signal = GpsMonitor().monitor(
+        latitude=6.94,
+        longitude=79.88,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        mode="walking",
+    )
+    # ~2.5 km away: off-route for walking (1 km) though on-route for car (5 km)
+    assert signal["off_route"] is True
+    assert signal["deviation_threshold_km"] == 1.0
+
+
+def test_gps_mode_aware_threshold_car() -> None:
+    """Car mode keeps the default 5 km threshold."""
+    signal = GpsMonitor().monitor(
+        latitude=6.94,
+        longitude=79.88,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        mode="car",
+    )
+    assert signal["off_route"] is False
+    assert signal["deviation_threshold_km"] == 5.0
+
+
+def test_gps_speed_recorded() -> None:
+    """Speed input is passed through to the signal."""
+    signal = GpsMonitor().monitor(
+        latitude=6.9271, longitude=79.8612, speed_kmh=42.567
+    )
+    assert signal["speed_kmh"] == 42.6
+
+
+def test_gps_stale_fix_flagged() -> None:
+    """An old fix timestamp marks stale_fix and degraded status."""
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        fix_timestamp="2020-01-01T00:00:00+00:00",
+    )
+    assert signal["stale_fix"] is True
+    assert signal["status"] == "degraded"
+
+
+def test_gps_fresh_fix_not_stale() -> None:
+    """A fresh fix timestamp is not stale."""
+    now = datetime.now(timezone.utc).isoformat()
+    signal = GpsMonitor().monitor(
+        latitude=6.9271, longitude=79.8612, fix_timestamp=now
+    )
+    assert signal["stale_fix"] is False
+
+
+def test_gps_counters_track_stale_fix() -> None:
+    """Stale-fix counter increments."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        fix_timestamp="2020-01-01T00:00:00+00:00",
+    )
+    assert monitor.stats["stale_fix"] == 1    

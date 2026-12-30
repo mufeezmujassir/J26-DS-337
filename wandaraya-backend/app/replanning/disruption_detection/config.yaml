@@ -24,6 +24,11 @@ gps:
   deviation_threshold_km: 5
   delay_threshold_minutes: 60
   max_accuracy_m: 100
+  stale_fix_seconds: 300
+  mode_deviation_km:
+    walking: 1.0
+    car: 5.0
+    train: 10.0
 
 complaints:
   keywords:

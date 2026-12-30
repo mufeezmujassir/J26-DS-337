@@ -22,6 +22,16 @@ STATUS_DEGRADED = "degraded"
 #: Default max GPS accuracy (metres) above which the fix is distrusted.
 DEFAULT_MAX_ACCURACY_M = 100.0
 
+#: Default stale-fix threshold (seconds).
+DEFAULT_STALE_FIX_SECONDS = 300.0
+
+#: Mode -> deviation threshold (km) overrides; falls back to config default.
+DEFAULT_MODE_DEVIATION_KM: Dict[str, float] = {
+    "walking": 1.0,
+    "car": 5.0,
+    "train": 10.0,
+}
+
 #: Accepted datetime formats (seconds optional).
 _TIME_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
@@ -48,6 +58,23 @@ class GpsMonitor:
         self.max_accuracy_m = gps_config.get(
             "max_accuracy_m", DEFAULT_MAX_ACCURACY_M
         )
+        self.stale_fix_seconds = gps_config.get(
+            "stale_fix_seconds", DEFAULT_STALE_FIX_SECONDS
+        )
+        mode_thresholds = gps_config.get("mode_deviation_km") or {}
+        self.mode_deviation_km: Dict[str, float] = {
+            **DEFAULT_MODE_DEVIATION_KM,
+            **{str(k).lower(): float(v) for k, v in mode_thresholds.items()},
+        }
+
+        self.stats: Dict[str, int] = {
+            "fix_missing": 0,
+            "off_route_hits": 0,
+            "late_hits": 0,
+            "parse_errors": 0,
+            "degraded": 0,
+            "stale_fix": 0,
+        }
 
     def monitor(
         self,
@@ -58,27 +85,50 @@ class GpsMonitor:
         planned_waypoints: Optional[List[Dict[str, float]]] = None,
         tz_offset_minutes: Optional[int] = None,
         accuracy_m: Optional[float] = None,
+        speed_kmh: Optional[float] = None,
+        mode: Optional[str] = None,
+        fix_timestamp: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Reduce the GPS fix and itinerary into a signal dict.
 
-        ``tz_offset_minutes`` (e.g. 330 for Asia/Colombo UTC+5:30) stamps naive
-        times; when ``None`` naive times are treated as local. ``accuracy_m``
-        is the device-reported fix accuracy in metres.
+        Optional inputs: ``tz_offset_minutes`` (naive-time stamping),
+        ``accuracy_m`` (metres), ``speed_kmh``, ``mode`` (walking/car/train),
+        ``fix_timestamp`` (when the fix was captured).
         """
         signal = self._empty_signal()
         status = STATUS_OK
 
         if latitude is None or longitude is None:
             LOGGER.debug("GPS monitor: no fix available, neutral signal")
+            self.stats["fix_missing"] += 1
             signal["status"] = STATUS_NO_FIX
             return signal
         if not self._valid_coordinates(latitude, longitude):
             LOGGER.warning(
                 "GPS monitor: invalid coordinates (%r, %r)", latitude, longitude
             )
+            self.stats["fix_missing"] += 1
             signal["status"] = STATUS_NO_FIX
             return signal
 
+        # Stale fix check.
+        if fix_timestamp is not None:
+            stale = self._is_stale_fix(fix_timestamp, tz_offset_minutes)
+            signal["stale_fix"] = stale
+            if stale:
+                self.stats["stale_fix"] += 1
+                status = STATUS_DEGRADED
+
+        # Mode-aware deviation threshold.
+        threshold_km = self.deviation_threshold_km
+        if mode:
+            signal["mode"] = str(mode).lower()
+            threshold_km = self.mode_deviation_km.get(
+                str(mode).lower(), self.deviation_threshold_km
+            )
+        signal["deviation_threshold_km"] = threshold_km
+
+        # Accuracy check.
         if accuracy_m is not None:
             try:
                 acc = float(accuracy_m)
@@ -93,6 +143,7 @@ class GpsMonitor:
                 )
                 signal["status"] = STATUS_DEGRADED
                 signal["deviation_known"] = False
+                self.stats["degraded"] += 1
                 self._apply_delay(
                     signal, scheduled_at, actual_at, tz_offset_minutes
                 )
@@ -113,17 +164,39 @@ class GpsMonitor:
         )
         signal["gps_deviation_km"] = deviation
         signal["deviation_known"] = True
-        signal["off_route"] = deviation > self.deviation_threshold_km
+        signal["off_route"] = deviation > threshold_km
+        if signal["off_route"]:
+            self.stats["off_route_hits"] += 1
+
+        # Progress / remaining distance.
+        progress = self._route_progress(
+            float(latitude), float(longitude), waypoints
+        )
+        signal["progress_pct"] = progress["progress_pct"]
+        signal["remaining_km"] = progress["remaining_km"]
+
+        # Speed.
+        if speed_kmh is not None:
+            try:
+                signal["speed_kmh"] = round(float(speed_kmh), 1)
+            except (TypeError, ValueError):
+                signal["speed_kmh"] = None
 
         self._apply_delay(signal, scheduled_at, actual_at, tz_offset_minutes)
         if (scheduled_at or actual_at) and not signal["delay_known"]:
             status = STATUS_DEGRADED
+        if signal["running_late"]:
+            self.stats["late_hits"] += 1
+
+        if status == STATUS_DEGRADED:
+            self.stats["degraded"] += 1
 
         signal["status"] = status
 
         LOGGER.info(
             "GPS signal: lat=%.4f lon=%.4f waypoints=%d deviation=%.2fkm "
-            "off_route=%s delay=%dmin running_late=%s status=%s",
+            "off_route=%s delay=%dmin running_late=%s progress=%.1f%% "
+            "remaining=%.2fkm status=%s",
             float(latitude),
             float(longitude),
             len(waypoints),
@@ -131,9 +204,29 @@ class GpsMonitor:
             signal["off_route"],
             signal["time_delay_minutes"],
             signal["running_late"],
+            signal["progress_pct"],
+            signal["remaining_km"],
             status,
         )
         return signal
+
+    # ------------------------------------------------------------------
+    # Stale fix
+    # ------------------------------------------------------------------
+    def _is_stale_fix(
+        self,
+        fix_timestamp: str,
+        tz_offset_minutes: Optional[int],
+    ) -> bool:
+        try:
+            fix_dt = self._parse_time(fix_timestamp, tz_offset_minutes)
+        except ValueError:
+            return False
+        now = datetime.now(timezone.utc)
+        if fix_dt.tzinfo is None:
+            fix_dt = fix_dt.replace(tzinfo=timezone.utc)
+        age = (now - fix_dt).total_seconds()
+        return age > self.stale_fix_seconds
 
     # ------------------------------------------------------------------
     # Delay computation
@@ -153,6 +246,7 @@ class GpsMonitor:
             )
         except ValueError as exc:
             LOGGER.warning("GPS monitor: cannot compare times: %s", exc)
+            self.stats["parse_errors"] += 1
             signal["time_delay_minutes"] = 0
             signal["delay_known"] = False
             signal["running_late"] = False
@@ -283,6 +377,65 @@ class GpsMonitor:
         proj_lat = ay + t * dy
         return haversine_distance(plat, plon, proj_lat, proj_lon)
 
+    # ------------------------------------------------------------------
+    # Route progress & remaining distance
+    # ------------------------------------------------------------------
+    def _route_progress(
+        self,
+        latitude: float,
+        longitude: float,
+        waypoints: List[Tuple[float, float]],
+    ) -> Dict[str, float]:
+        """Estimate progress along the polyline and remaining distance."""
+        if not waypoints:
+            return {"progress_pct": 0.0, "remaining_km": 0.0}
+        if len(waypoints) == 1:
+            lat, lon = waypoints[0]
+            remaining = haversine_distance(latitude, longitude, lat, lon)
+            return {"progress_pct": 100.0, "remaining_km": round(remaining, 3)}
+
+        # Cumulative distances along the polyline.
+        cumulative = [0.0]
+        for (lat1, lon1), (lat2, lon2) in zip(waypoints, waypoints[1:]):
+            cumulative.append(
+                cumulative[-1] + haversine_distance(lat1, lon1, lat2, lon2)
+            )
+        total = cumulative[-1]
+        if total <= 0.0:
+            return {"progress_pct": 100.0, "remaining_km": 0.0}
+
+        # Find nearest segment and projection factor t.
+        best_dist = float("inf")
+        best_progress_km = 0.0
+        for index, ((lat1, lon1), (lat2, lon2)) in enumerate(
+            zip(waypoints, waypoints[1:])
+        ):
+            ax, ay = lon1, lat1
+            bx, by = lon2, lat2
+            px, py = longitude, latitude
+            dx = bx - ax
+            dy = by - ay
+            seg_len = math.hypot(dx, dy)
+            if seg_len == 0.0:
+                t = 0.0
+            else:
+                t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)
+                t = max(0.0, min(1.0, t))
+            proj_lon = ax + t * dx
+            proj_lat = ay + t * dy
+            dist = haversine_distance(latitude, longitude, proj_lat, proj_lon)
+            if dist < best_dist:
+                best_dist = dist
+                seg_km = haversine_distance(lat1, lon1, lat2, lon2)
+                best_progress_km = cumulative[index] + t * seg_km
+
+        progress_pct = max(0.0, min(100.0, (best_progress_km / total) * 100.0))
+        remaining_km = max(0.0, total - best_progress_km)
+        return {
+            "progress_pct": round(progress_pct, 1),
+            "remaining_km": round(remaining_km, 3),
+        }
+
     @staticmethod
     def _empty_signal() -> Dict[str, Any]:
         return {
@@ -293,4 +446,10 @@ class GpsMonitor:
             "deviation_known": False,
             "delay_known": False,
             "status": STATUS_NO_FIX,
+            "progress_pct": 0.0,
+            "remaining_km": 0.0,
+            "speed_kmh": None,
+            "mode": None,
+            "stale_fix": False,
+            "deviation_threshold_km": None,
         }
