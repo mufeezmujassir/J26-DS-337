@@ -1618,3 +1618,90 @@ def test_places_missing_key_single_warning(monkeypatch, caplog, tmp_path) -> Non
         if r.levelno == logging.WARNING and "GOOGLE_PLACES_API_KEY" in r.message
     ]
     assert len(warnings) == 1
+
+
+def test_places_weekday_open_at_slot(monkeypatch) -> None:
+    """Regular hours evaluated for a weekday + slot returns open."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Temple",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [
+                {"open": {"day": 1, "time": "0900"},
+                 "close": {"day": 1, "time": "1700"}}
+            ]
+        },
+        "user_ratings_total": 100,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(
+            place_id="ChIJx", time_slot="10:00-11:00", day="monday"
+        )
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "open"
+
+
+def test_places_weekday_slot_closed(monkeypatch) -> None:
+    """A slot on a non-opening weekday is closed."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Temple",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [
+                {"open": {"day": 1, "time": "0900"},
+                 "close": {"day": 1, "time": "1700"}}
+            ]
+        },
+        "user_ratings_total": 100,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(
+            place_id="ChIJx", time_slot="10:00-11:00", day="tuesday"
+        )
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+
+
+def test_places_rating_and_price_level_in_signal(monkeypatch) -> None:
+    """rating and price_level are surfaced (additive signal keys)."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {"open_now": True},
+        "user_ratings_total": 200,
+        "rating": 4.6,
+        "price_level": 2,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+    assert signal["rating"] == 4.6
+    assert signal["price_level"] == 2
+
+
+def test_places_name_mismatch_flagged(monkeypatch) -> None:
+    """A resolved name far from the requested name flags name_mismatch."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    find_response = FakeResponse({"candidates": [
+        {"place_id": "WRONG", "name": "Completely Different Place"}
+    ]})
+    detail_response = FakeResponse({"result": {
+        "place_id": "WRONG", "name": "Completely Different Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {"open_now": True},
+        "user_ratings_total": 10,
+    }})
+    with mock.patch.object(
+        places_mod.requests, "get",
+        side_effect=[find_response, detail_response],
+    ):
+        signal = PlacesMonitor().monitor(place_name="Temple of the Tooth")
+    assert signal["name_mismatch"] is True    
