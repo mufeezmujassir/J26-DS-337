@@ -1440,3 +1440,129 @@ def test_detector_graceful_without_api_keys(
 if __name__ == "__main__":
     logging.basicConfig(level=logging.DEBUG)
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_places_open_now_missing_is_unknown_not_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing open_now yields unknown (is_open=True, no closure)."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {},  # no open_now
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "unknown"
+    assert signal["closure_flag"] is False
+
+
+def test_places_open_now_explicit_false_is_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit open_now=False is a definite closure."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = places_payload(open_now=False, total_ratings=500)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+    assert signal["closure_flag"] is True
+
+
+def test_places_time_slot_closed_via_regular_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slot outside regular opening hours is closed."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [{"open": {"time": "0900"},
+                         "close": {"time": "1700"}}]
+        },
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx",
+                                         time_slot="18:00-19:00")
+
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+    assert signal["closure_flag"] is True
+
+
+def test_places_time_slot_open_via_regular_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slot inside regular opening hours is open."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [{"open": {"time": "0900"},
+                         "close": {"time": "1700"}}]
+        },
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx",
+                                         time_slot="09:00-11:00")
+
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "open"
+    assert signal["closure_flag"] is False
+
+
+def test_places_crowd_thresholds_from_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Crowd thresholds are read from config, not hardcoded."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    cfg = {"places": {"crowd_high_min": 100, "crowd_medium_min": 10}}
+    payload = places_payload(total_ratings=150)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor(config=cfg).monitor(place_id="ChIJx")
+
+    assert signal["crowd_level"] == "high"
+
+
+def test_places_find_prefers_exact_name_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exact normalized name match is preferred over candidates[0]."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    find_response = FakeResponse({"candidates": [
+        {"place_id": "WRONG", "name": "Other Place"},
+        {"place_id": "RIGHT", "name": "Temple of the Tooth"},
+    ]})
+    detail_response = FakeResponse(places_payload(total_ratings=200))
+    with mock.patch.object(
+        places_mod.requests, "get",
+        side_effect=[find_response, detail_response],
+    ) as fake_get:
+        signal = PlacesMonitor().monitor(
+            place_name="Temple of the Tooth", time_slot="09:00-11:00"
+        )
+
+    # second call (details) should use the exact-matched place_id
+    details_call_params = fake_get.call_args_list[1].kwargs["params"]
+    assert details_call_params["place_id"] == "RIGHT"
+    assert signal["is_open"] is True    

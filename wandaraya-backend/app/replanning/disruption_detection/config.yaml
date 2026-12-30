@@ -14,6 +14,8 @@ weather:
 places:
   api_key_env: GOOGLE_PLACES_API_KEY
   timeout_seconds: 10
+  crowd_high_min: 1500
+  crowd_medium_min: 150
 
 gps:
   deviation_threshold_km: 5
