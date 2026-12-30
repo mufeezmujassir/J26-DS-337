@@ -28,7 +28,7 @@ VOLUME_HEAVY_MIN = 7.6
 RAIN_DURATION_HOURS = {
     "none": 0.0,
     "light": 1.0,
-    "heavy": 2.5,
+    "heavy": 3.5,
     "storm": 4.0,
 }
 
