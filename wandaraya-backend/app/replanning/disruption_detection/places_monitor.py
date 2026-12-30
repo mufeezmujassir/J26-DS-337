@@ -91,10 +91,6 @@ class PlacesMonitor:
         day: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Fetch and reduce attraction status into a signal dict.
-
-        ``time_slot`` (e.g. ``"09:00-11:00"``) and ``day`` (e.g. a weekday
-        name or ``"2026-12-25"``) are optional; when given, opening status
-        is evaluated against ``regular_opening_hours``.
         """
         signal = self._empty_signal()
         api_key = get_env_api_key(self.api_key_env)
@@ -163,6 +159,7 @@ class PlacesMonitor:
     # Place resolution
     # ------------------------------------------------------------------
     def _find_place_id(self, place_name: str, api_key: str) -> str:
+        """Resolve a free-text attraction name to a Google place_id."""
         params = {
             "input": place_name,
             "inputtype": "textquery",
@@ -192,9 +189,11 @@ class PlacesMonitor:
 
     @staticmethod
     def _normalize_name(name: str) -> str:
+        """Lowercase and strip non-alphanumerics for name comparison."""
         return re.sub(r"[^a-z0-9]+", " ", str(name).lower()).strip()
 
     def _names_match(self, expected: str, actual: str) -> bool:
+        """Fuzzy name comparison to validate place resolution."""
         exp = self._normalize_name(expected)
         act = self._normalize_name(actual)
         if not exp or not act:
@@ -202,6 +201,7 @@ class PlacesMonitor:
         return SequenceMatcher(None, exp, act).ratio() >= self.name_match_threshold
 
     def _fetch_details(self, place_id: str, api_key: str) -> Dict[str, Any]:
+        """Fetch the Places Details payload for a place_id."""
         params = {"place_id": place_id, "fields": FIELDS, "key": api_key}
         payload = self._request_with_retry(DETAILS_URL, params)
         if payload is None:
@@ -211,6 +211,7 @@ class PlacesMonitor:
     def _request_with_retry(
         self, url: str, params: Dict[str, Any]
     ) -> Optional[Dict[str, Any]]:
+        """GET a Places endpoint, retrying on transient failures."""
         self.stats["requests"] += 1
         attempts = 1 + max(0, int(self.max_retries))
         for attempt in range(1, attempts + 1):
@@ -236,6 +237,7 @@ class PlacesMonitor:
     def _cache_get(
         self, key: Tuple[str, Optional[str]]
     ) -> Optional[Dict[str, Any]]:
+        """Return a cached signal if still within TTL."""
         entry = self._cache.get(key)
         if not entry:
             return None
@@ -248,6 +250,7 @@ class PlacesMonitor:
     def _cache_set(
         self, key: Tuple[str, Optional[str]], value: Dict[str, Any]
     ) -> None:
+        """Store a signal in the cache with the configured TTL."""
         if self.cache_ttl_seconds <= 0:
             return
         self._cache[key] = (
@@ -264,6 +267,7 @@ class PlacesMonitor:
         day: Optional[str] = None,
         name_mismatch: bool = False,
     ) -> Dict[str, Any]:
+        """Reduce a Places Details result into the signal contract."""
         business_status = result.get("business_status", "OPERATIONAL")
 
         is_open, closure_flag, open_status = self._resolve_open_status(
@@ -306,6 +310,7 @@ class PlacesMonitor:
         time_slot: Optional[str],
         day: Optional[str],
     ) -> Tuple[bool, bool, str]:
+        """Determine (is_open, closure_flag, open_status) from Places data."""
         hours = result.get("current_opening_hours") or {}
 
         if time_slot:
@@ -331,6 +336,7 @@ class PlacesMonitor:
         time_slot: str,
         day: Optional[str] = None,
     ) -> Optional[bool]:
+        """Evaluate regular opening hours for a slot, optionally on a day."""
         if not regular_hours:
             return None
         periods = regular_hours.get("periods") or []
@@ -368,6 +374,7 @@ class PlacesMonitor:
 
     @staticmethod
     def _day_to_weekday(day: str) -> Optional[int]:
+        """Convert a day string to Google's weekday index (0=Sunday)."""
         iso = PlacesMonitor._normalize_day(day)
         if iso is not None:
             d = datetime.strptime(iso, "%Y-%m-%d").date()
@@ -382,6 +389,7 @@ class PlacesMonitor:
 
     @staticmethod
     def _normalize_day(day: str) -> Optional[str]:
+        """Normalize a day string to ISO ``YYYY-MM-DD`` when possible."""
         text = str(day).strip()
         for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%Y/%m/%d"):
             try:
@@ -392,6 +400,7 @@ class PlacesMonitor:
 
     @staticmethod
     def _parse_time_slot(time_slot: str) -> Optional[Tuple[int, int]]:
+        """Parse ``HH:MM-HH:MM`` into (start_min, end_min)."""
         match = re.match(
             r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$",
             str(time_slot),
@@ -403,6 +412,7 @@ class PlacesMonitor:
 
     @staticmethod
     def _hhmm_to_minutes(value: str) -> int:
+        """Convert Google's ``HHMM`` time string to minutes since midnight."""
         text = str(value).strip()
         if len(text) != 4 or not text.isdigit():
             raise ValueError(f"Unexpected Google time: {value!r}")
@@ -410,6 +420,7 @@ class PlacesMonitor:
 
     @staticmethod
     def _empty_signal() -> Dict[str, Any]:
+        """Neutral signal when the API is unreachable; never fabricate a closure."""
         return {
             "is_open": True,
             "open_status": OPEN_STATUS_UNKNOWN,

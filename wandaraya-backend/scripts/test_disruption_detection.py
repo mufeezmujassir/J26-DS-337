@@ -1704,4 +1704,19 @@ def test_places_name_mismatch_flagged(monkeypatch) -> None:
         side_effect=[find_response, detail_response],
     ):
         signal = PlacesMonitor().monitor(place_name="Temple of the Tooth")
-    assert signal["name_mismatch"] is True    
+    assert signal["name_mismatch"] is True
+
+
+def test_places_counters_track_requests_and_cache_hits(monkeypatch):
+    """Counters record requests and cache hits across calls."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    monitor = PlacesMonitor()
+    payload = places_payload(total_ratings=200)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        monitor.monitor(place_id="ChIJx")
+        monitor.monitor(place_id="ChIJx")  # cache hit
+
+    assert monitor.stats["requests"] == 1
+    assert monitor.stats["cache_hits"] == 1        
