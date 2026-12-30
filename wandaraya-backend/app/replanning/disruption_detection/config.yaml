@@ -16,6 +16,8 @@ places:
   timeout_seconds: 10
   crowd_high_min: 1500
   crowd_medium_min: 150
+  max_retries: 1
+  cache_ttl_seconds: 600
 
 gps:
   deviation_threshold_km: 5

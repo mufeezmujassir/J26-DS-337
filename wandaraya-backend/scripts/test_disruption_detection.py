@@ -1566,3 +1566,55 @@ def test_places_find_prefers_exact_name_match(
     details_call_params = fake_get.call_args_list[1].kwargs["params"]
     assert details_call_params["place_id"] == "RIGHT"
     assert signal["is_open"] is True    
+
+
+# Places monitor — P1 reliability
+
+def test_places_retry_on_transient_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """First GET fails; retry succeeds and returns a valid signal."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise requests.RequestException("transient")
+        return FakeResponse(places_payload(total_ratings=200))
+
+    with mock.patch.object(places_mod.requests, "get", fake_get):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert calls["n"] == 2
+    assert signal["crowd_level"] == "medium"
+
+
+def test_places_cache_hit_avoids_second_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two calls with the same place_id hit the cache; only one HTTP call."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        return FakeResponse(places_payload(total_ratings=200))
+
+    with mock.patch.object(places_mod.requests, "get", fake_get):
+        monitor = PlacesMonitor()
+        monitor.monitor(place_id="ChIJx")
+        monitor.monitor(place_id="ChIJx")
+
+    assert calls["n"] == 1
+
+
+def test_places_missing_key_single_warning(monkeypatch, caplog, tmp_path) -> None:
+    """Missing key logs a single warning and returns neutral."""
+    import logging
+    monkeypatch.setattr(dm_utils, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("GOOGLE_PLACES_API_KEY", raising=False)
+    caplog.set_level(logging.WARNING)
+    signal = PlacesMonitor().monitor(place_name="X")
+    assert signal["open_status"] == "unknown"
+    warnings = [
+        r for r in caplog.records
+        if r.levelno == logging.WARNING and "GOOGLE_PLACES_API_KEY" in r.message
+    ]
+    assert len(warnings) == 1
