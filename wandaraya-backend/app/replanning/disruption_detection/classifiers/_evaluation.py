@@ -1,4 +1,4 @@
-"""Shared evaluation helpers for the disruption-detection classifiers."""
+"""Shared evaluation helpers for the disruption-detection presence classifier."""
 
 from __future__ import annotations
 
@@ -22,13 +22,9 @@ from sklearn.metrics import (
 from app.replanning.disruption_detection.classifiers import (
     FEATURE_NAMES,
     LABEL_DISRUPTION,
-    SEVERITY_LEVELS,
     row_to_signals,
 )
 from app.replanning.disruption_detection.fusion import FusionEngine
-from app.replanning.disruption_detection.severity_classifier import (
-    classify_severity,
-)
 from app.replanning.disruption_detection.trigger_rules import apply_rules
 
 LOGGER = logging.getLogger(__name__)
@@ -51,7 +47,6 @@ def run_rules(
     return {
         "pred_label": 1 if triggered else 0,
         "prob": float(fused["score"]),
-        "pred_severity": classify_severity(triggered),
         "rule_names": [rule.get("name", "") for rule in triggered],
     }
 
@@ -59,21 +54,19 @@ def run_rules(
 def run_ml(
     row: Dict[str, Any], classifier: Any
 ) -> Dict[str, Any]:
-    """Run the ML classifiers on a single dataset row."""
+    """Run the ML presence classifier on a single dataset row."""
     features = features_from_row(row)
     prediction = classifier.predict(features)
     return {
         "pred_label": 1 if prediction["is_disruption"] else 0,
         "prob": float(prediction["probability"]),
-        "pred_severity": prediction["severity"],
-        "severity_confidence": float(prediction.get("confidence", 0.0)),
     }
 
 
 def run_hybrid(
     row: Dict[str, Any], classifier: Any, engine: FusionEngine
 ) -> Dict[str, Any]:
-    """Run the hybrid (rules + ML) pipeline on a single dataset row."""
+    """Run the hybrid (rules + ML presence) pipeline on a single dataset row."""
     features = features_from_row(row)
     ml_prediction = classifier.predict(features)
     signals = row_to_signals(row)
@@ -82,7 +75,6 @@ def run_hybrid(
     return {
         "pred_label": 1 if decision["is_disruption"] else 0,
         "prob": float(ml_prediction["probability"]),
-        "pred_severity": decision["severity"],
         "decision": decision["decision"],
         "requires_confirmation": decision["requires_confirmation"],
         "detected_by": decision["detected_by"],
@@ -92,17 +84,14 @@ def run_hybrid(
 def make_record(
     row: Dict[str, Any], prediction: Dict[str, Any]
 ) -> PredictionRecord:
-    """Merge a prediction with the ground truth into a single record."""
+    """Merge a prediction with the ground-truth presence label."""
     record: PredictionRecord = {
         "true_label": true_label(row),
         "pred_label": int(prediction["pred_label"]),
         "prob": float(prediction["prob"]),
-        "true_severity": true_severity(row),
-        "pred_severity": prediction["pred_severity"],
     }
     for key in (
         "rule_names",
-        "severity_confidence",
         "decision",
         "requires_confirmation",
         "detected_by",
@@ -115,11 +104,6 @@ def make_record(
 def true_label(row: Dict[str, Any]) -> int:
     """Return the binary ground-truth label (1 = disruption)."""
     return 1 if row.get("label") == LABEL_DISRUPTION else 0
-
-
-def true_severity(row: Dict[str, Any]) -> str:
-    """Return the ground-truth severity for a dataset row."""
-    return str(row.get("severity", "none"))
 
 
 def presence_metrics(
@@ -156,75 +140,16 @@ def presence_metrics(
     return metrics
 
 
-def severity_metrics(
-    records: Sequence[PredictionRecord],
-) -> Dict[str, Any]:
-    """Compute severity metrics on detected true disruptions."""
-    labels = list(SEVERITY_LEVELS)
-    subset = [
-        record
-        for record in records
-        if record["true_label"] == 1 and record["pred_label"] == 1
-    ]
-
-    if not subset:
-        return {"support": 0, "note": "no correctly detected disruptions"}
-
-    y_true = [record["true_severity"] for record in subset]
-    y_pred = [record["pred_severity"] for record in subset]
-
-    matrix = confusion_matrix(y_true, y_pred, labels=labels)
-
-    per_class: Dict[str, Dict[str, float]] = {}
-    precision = precision_score(
-        y_true, y_pred, labels=labels, average=None, zero_division=0
-    )
-    recall = recall_score(
-        y_true, y_pred, labels=labels, average=None, zero_division=0
-    )
-    f1 = f1_score(
-        y_true, y_pred, labels=labels, average=None, zero_division=0
-    )
-    for index, level in enumerate(labels):
-        per_class[level] = {
-            "precision": round(float(precision[index]), 4),
-            "recall": round(float(recall[index]), 4),
-            "f1": round(float(f1[index]), 4),
-            "support": int(matrix[index].sum()),
-        }
-
-    return {
-        "support": len(subset),
-        "labels": labels,
-        "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
-        "macro_f1": round(
-            float(
-                f1_score(
-                    y_true,
-                    y_pred,
-                    labels=labels,
-                    average="macro",
-                    zero_division=0,
-                )
-            ),
-            4,
-        ),
-        "per_class": per_class,
-        "confusion_matrix": matrix.tolist(),
-    }
-
-
 def build_result(
     variant: str,
     records: Sequence[PredictionRecord],
     **extra: Any,
 ) -> Dict[str, Any]:
-    """Bundle presence + severity metrics for a variant into one payload."""
+    """Bundle presence metrics and curves for a variant into one payload."""
     payload: Dict[str, Any] = {
         "variant": variant,
         "n_samples": len(records),
         "presence": presence_metrics(records),
-        "severity": severity_metrics(records),
         "curves": curve_data(records),
     }
     payload.update(extra)
@@ -269,7 +194,6 @@ def save_result(path: str | Path, payload: Dict[str, Any]) -> Path:
 def summary_table(payload: Dict[str, Any]) -> str:
     """Render a compact text summary of a result payload."""
     presence = payload.get("presence", {})
-    severity = payload.get("severity", {})
     lines = [
         f"Variant: {payload.get('variant', '?')}",
         f"  Samples         : {payload.get('n_samples', '?')}",
@@ -280,11 +204,6 @@ def summary_table(payload: Dict[str, Any]) -> str:
         f"    f1            : {presence.get('f1')}",
         f"    roc_auc       : {presence.get('roc_auc')}",
         f"    confusion     : {presence.get('confusion_matrix')}",
-        "  Severity:",
-        f"    support       : {severity.get('support')}",
-        f"    accuracy      : {severity.get('accuracy')}",
-        f"    macro_f1      : {severity.get('macro_f1')}",
-        f"    confusion     : {severity.get('confusion_matrix')}",
     ]
     return "\n".join(lines)
 
@@ -292,14 +211,12 @@ def summary_table(payload: Dict[str, Any]) -> str:
 __all__ = [
     "PredictionRecord",
     "true_label",
-    "true_severity",
     "features_from_row",
     "run_rules",
     "run_ml",
     "run_hybrid",
     "make_record",
     "presence_metrics",
-    "severity_metrics",
     "curve_data",
     "build_result",
     "save_result",

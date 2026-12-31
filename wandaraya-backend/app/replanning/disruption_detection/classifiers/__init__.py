@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Sequence
+from typing import Any, Dict, Iterable, List
 
 from app.replanning.disruption_detection.utils import MODULE_DIR, REPO_ROOT
 
@@ -32,9 +32,6 @@ FEATURE_NAMES: tuple[str, ...] = (
 LABEL_NORMAL = "normal"
 LABEL_DISRUPTION = "disruption"
 LABELS: tuple[str, str] = (LABEL_NORMAL, LABEL_DISRUPTION)
-
-SEVERITY_LEVELS: tuple[str, str, str] = ("step", "day", "plan")
-SEVERITY_NONE = "none"
 
 SOURCE_FEATURES: Dict[str, tuple[str, ...]] = {
     "weather": (
@@ -161,10 +158,6 @@ def row_to_signals(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def severity_from_rows(rows: Sequence[Dict[str, Any]]) -> List[str]:
-    return [str(row.get("severity", SEVERITY_NONE)) for row in rows]
-
-
 __all__ = [
     "DATA_DIR",
     "DATA_ROOT",
@@ -174,12 +167,9 @@ __all__ = [
     "LABELS",
     "LABEL_NORMAL",
     "LABEL_DISRUPTION",
-    "SEVERITY_LEVELS",
-    "SEVERITY_NONE",
     "SOURCE_FEATURES",
     "load_jsonl",
     "extract_features",
     "feature_matrix",
     "row_to_signals",
-    "severity_from_rows",
 ]
