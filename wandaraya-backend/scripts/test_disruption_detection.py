@@ -2439,3 +2439,126 @@ def test_disruption_adapter_replanner_extracts_affected() -> None:
     assert affected.time_slot == "09:00-11:00"
     assert affected.day == "Day 2"
     assert affected.location == "Sigiriya"
+
+
+def _make_disruption_test_client():
+    """Build a minimal FastAPI app for disruption router tests."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.routers.disruption import router as disruption_router
+
+    app = FastAPI()
+    app.include_router(disruption_router, prefix="/disruptions", tags=["disruptions"])
+    return TestClient(app)
+
+
+def test_disruption_api_check_disrupted_and_clean() -> None:
+    """POST /disruptions/check returns disrupted and clean batches (I-5)."""
+    from app.services import disruption_service
+
+    client = _make_disruption_test_client()
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "day": "Day 2",
+            "activity_name": "Sigiriya climb",
+            "time_slot": "09:00-11:00",
+            "location": "Sigiriya",
+            "is_outdoor": True,
+        },
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+
+    disrupted = Disruption(
+        disruption_id="weather-test-day-2",
+        source="weather",
+        category="weather",
+        severity="step",
+        affected_element=AffectedElement(
+            activity_name="Sigiriya climb",
+            time_slot="09:00-11:00",
+            day="Day 2",
+            location="Sigiriya",
+        ),
+        reason=DisruptionReason(short="Rain", description="Heavy rain", details="rule=rain_3h_outdoor"),
+        confidence=0.9,
+        requires_confirmation=False,
+        detected_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+    )
+
+    original_detect = disruption_service.detector.detect
+    try:
+        disruption_service.detector.detect = mock.Mock(return_value=[disrupted])  # type: ignore[method-assign]
+        resp = client.post("/disruptions/check", json=context)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["disruptions"]) == 1
+        assert body["disruptions"][0]["disruption_id"] == "weather-test-day-2"
+
+        disruption_service.detector.detect = mock.Mock(return_value=[])  # type: ignore[method-assign]
+        resp2 = client.post("/disruptions/check", json=context)
+        assert resp2.status_code == 200
+        body2 = resp2.json()
+        assert body2["disruptions"] == []
+    finally:
+        disruption_service.detector.detect = original_detect  # type: ignore[method-assign]
+
+
+def test_disruption_api_report_explicit_high_confidence() -> None:
+    """POST /disruptions/report returns explicit high-confidence disruption (I-5)."""
+    client = _make_disruption_test_client()
+    payload = {
+        "trip_context": {
+            "itinerary": {"day": "Day 2", "activity_name": "Sigiriya climb", "time_slot": "09:00-11:00", "location": "Sigiriya"},
+            "place": {"name": "Sigiriya"},
+        },
+        "category_chip": "attraction",
+        "text": "This place is closed",
+        "user_id": "u1",
+    }
+    resp = client.post("/disruptions/report", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source"] == "user_report"
+    assert body["requires_confirmation"] is False
+    assert body["confidence"] >= 0.8
+    assert body["detected_by"]["rules"] == ["user_report"]
+
+
+def test_disruption_api_confirm_yes_no() -> None:
+    """POST /disruptions/confirm resolves pending prompts (I-5)."""
+    from app.schemas.disruption import DetectedBy
+    from app.services import disruption_service
+
+    client = _make_disruption_test_client()
+    disruption_service.reset_state_for_tests()
+
+    disruption = Disruption(
+        disruption_id="complaint-test-day-2",
+        source="complaint",
+        category="user_report",
+        severity="step",
+        affected_element=AffectedElement(activity_name="Sigiriya climb", time_slot="09:00-11:00", day="Day 2", location="Sigiriya"),
+        reason=DisruptionReason(short="Complaint", description="Possible complaint", details="score=0.5"),
+        confidence=0.5,
+        requires_confirmation=True,
+        detected_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        detected_by=DetectedBy(rules=["complaint_detected"], ml_classifier=False, ml_severity="none"),
+    )
+
+    prompt_id = disruption_service.store_pending_prompt(disruption)
+    yes = client.post("/disruptions/confirm", json={"prompt_id": prompt_id, "answer": "yes"})
+    assert yes.status_code == 200
+    yes_body = yes.json()
+    assert yes_body["accepted"] is True
+    assert yes_body["disruption"]["requires_confirmation"] is False
+
+    prompt_id2 = disruption_service.store_pending_prompt(disruption)
+    no = client.post("/disruptions/confirm", json={"prompt_id": prompt_id2, "answer": "no"})
+    assert no.status_code == 200
+    no_body = no.json()
+    assert no_body["accepted"] is False
+    assert "disruption" not in no_body

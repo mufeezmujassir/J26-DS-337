@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -62,6 +62,36 @@ class DisruptionBatch(BaseModel):
 
     disruptions: List[Disruption]
     detected_at: datetime
+
+
+class DisruptionCheckRequest(BaseModel):
+    """Request payload for disruption detection over a trip context."""
+
+    location: Optional[Dict[str, Any]] = None
+    place: Optional[Dict[str, Any]] = None
+    itinerary: Optional[Dict[str, Any]] = None
+    route_waypoints: Optional[List[Dict[str, Any]]] = None
+    chat_message: str = ""
+    planner: Optional[Dict[str, Any]] = None
+    tz_offset_minutes: Optional[int] = None
+    complaint_explicit: bool = False
+    category_hint: Optional[str] = None
+
+
+class DisruptionReportRequest(BaseModel):
+    """Explicit user report (button/chip) of a disruption."""
+
+    trip_context: Optional[Dict[str, Any]] = None
+    category_chip: Optional[str] = None
+    text: str = ""
+    user_id: Optional[str] = None
+
+
+class DisruptionConfirmRequest(BaseModel):
+    """Resolve a maybe-complaint prompt."""
+
+    prompt_id: str
+    answer: Literal["yes", "no"]
 
 
 __all__ = [

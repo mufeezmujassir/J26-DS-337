@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
@@ -27,12 +28,22 @@ def _resolve_thresholds(config: Optional[Dict[str, Any]] = None) -> Dict[str, An
 
 
 _DEFAULT_THRESHOLDS = _resolve_thresholds(_CONFIG)
+_ACTIVE_THRESHOLDS: ContextVar[Dict[str, Any]] = ContextVar(
+    "disruption_rule_thresholds",
+    default=_DEFAULT_THRESHOLDS,
+)
 
+# Backward-compatible module defaults (read-only; active evaluation uses contextvar).
 RAIN_THRESHOLD_HOURS = _DEFAULT_THRESHOLDS["rain_threshold_hours"]
 GPS_DEVIATION_THRESHOLD_KM = _DEFAULT_THRESHOLDS["gps_deviation_threshold_km"]
 DELAY_THRESHOLD_MINUTES = _DEFAULT_THRESHOLDS["delay_threshold_minutes"]
 MULTI_CLOSURE_COUNT = 2
 COMPLAINT_SCORE_THRESHOLD = 0.7
+
+
+def _thresholds() -> Dict[str, Any]:
+    """Return the active threshold set for the current evaluation context."""
+    return _ACTIVE_THRESHOLDS.get()
 
 
 def _get(signals: Dict[str, Any], *path: str, default: Any = None) -> Any:
@@ -71,7 +82,7 @@ RULES: List[Rule] = [
         category="weather",
         condition=lambda s: (
             _get(s, "weather", "rain_duration_hours", default=0.0)
-            > RAIN_THRESHOLD_HOURS
+            > _thresholds()["rain_threshold_hours"]
             and _get(s, "context", "is_outdoor", default=False) is True
         ),
         describe=lambda s: {
@@ -128,7 +139,7 @@ RULES: List[Rule] = [
         source="gps",
         category="transport",
         condition=lambda s: _get(s, "gps", "gps_deviation_km", default=0.0)
-        > GPS_DEVIATION_THRESHOLD_KM,
+        > _thresholds()["gps_deviation_threshold_km"],
         describe=lambda s: {
             "short": "Off planned route",
             "description": "GPS position deviates too far from the planned route",
@@ -146,7 +157,7 @@ RULES: List[Rule] = [
         condition=lambda s: _get(
             s, "gps", "time_delay_minutes", default=0
         )
-        > DELAY_THRESHOLD_MINUTES,
+        > _thresholds()["delay_threshold_minutes"],
         describe=lambda s: {
             "short": "Major schedule delay",
             "description": "Running more than 60 minutes behind schedule",
@@ -230,21 +241,11 @@ def apply_rules(
     ``config`` optionally overrides the module config used to resolve
     thresholds (rain duration, GPS deviation, delay). When omitted, the
     module's loaded config is used (backward compatible).
-    """
-    global RAIN_THRESHOLD_HOURS, GPS_DEVIATION_THRESHOLD_KM, DELAY_THRESHOLD_MINUTES
 
+    Thresholds are applied via a contextvar so concurrent evaluations are safe.
+    """
     thresholds = _resolve_thresholds(config)
-    # NOTE: Temporary global override for backward-compatible lambdas.
-    # Not thread-safe; make thread-safe (contextvars or a Thresholds dataclass
-    # passed into rule evaluation) before API endpoints are exposed (I-5).
-    previous = (
-        RAIN_THRESHOLD_HOURS,
-        GPS_DEVIATION_THRESHOLD_KM,
-        DELAY_THRESHOLD_MINUTES,
-    )
-    RAIN_THRESHOLD_HOURS = thresholds["rain_threshold_hours"]
-    GPS_DEVIATION_THRESHOLD_KM = thresholds["gps_deviation_threshold_km"]
-    DELAY_THRESHOLD_MINUTES = thresholds["delay_threshold_minutes"]
+    token = _ACTIVE_THRESHOLDS.set(thresholds)
 
     triggered: List[Dict[str, Any]] = []
     try:
@@ -272,11 +273,7 @@ def apply_rules(
                     }
                 )
     finally:
-        (
-            RAIN_THRESHOLD_HOURS,
-            GPS_DEVIATION_THRESHOLD_KM,
-            DELAY_THRESHOLD_MINUTES,
-        ) = previous
+        _ACTIVE_THRESHOLDS.reset(token)
 
     return triggered
 
