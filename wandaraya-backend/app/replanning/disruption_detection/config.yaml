@@ -48,6 +48,41 @@ complaints:
     - "change"
     - "cancel"
     - "skip"
+  max_message_chars: 2000
+  explicit_score_floor: 0.8
+  category_keywords:
+    weather:
+      - "rain"
+      - "raining"
+      - "flood"
+      - "flooded"
+      - "hot"
+      - "cold"
+      - "storm"
+      - "windy"
+      - "sunny"
+      - "weather"
+    attraction:
+      - "closed"
+      - "crowded"
+      - "boring"
+      - "skip"
+      - "cancel"
+      - "expensive"
+      - "queue"
+      - "packed"
+    transport:
+      - "late"
+      - "stuck"
+      - "traffic"
+      - "delay"
+      - "missed"
+      - "bus"
+      - "train"
+      - "taxi"
+      - "tuktuk"
+      - "tuk"
+      - "waiting"
 
 fusion:
   weights:

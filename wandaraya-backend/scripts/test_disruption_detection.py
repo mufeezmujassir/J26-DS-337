@@ -1850,7 +1850,7 @@ def test_gps_missing_fix_single_debug_log(caplog) -> None:
     assert not any("no fix available" in r.message for r in warnings)    
 
 
-# GPS monitor — P2 richer detection + P3 hygiene
+
 
 def test_gps_route_progress_and_remaining() -> None:
     """Midpoint between two waypoints is ~50% progress."""
@@ -1927,4 +1927,66 @@ def test_gps_counters_track_stale_fix() -> None:
         longitude=79.8612,
         fix_timestamp="2020-01-01T00:00:00+00:00",
     )
-    assert monitor.stats["stale_fix"] == 1    
+    assert monitor.stats["stale_fix"] == 1
+
+
+    
+
+def test_complaint_explicit_floors_score() -> None:
+    """Explicit report floors the complaint score high."""
+    signal = ComplaintDetector().monitor("the temple is closed", explicit=True)
+    assert signal["complaint_score"] >= 0.8
+    assert signal["explicit"] is True
+
+
+def test_complaint_category_hint_overrides_guess() -> None:
+    """category_hint from a button chip takes precedence."""
+    signal = ComplaintDetector().monitor(
+        "something is wrong", explicit=True, category_hint="transport"
+    )
+    assert signal["category"] == "transport"
+
+
+def test_complaint_negation_does_not_count() -> None:
+    """'not crowded' should not count as a crowded complaint."""
+    signal = ComplaintDetector().monitor("the place is not crowded")
+    assert "crowded" not in signal["keywords_found"]
+    assert signal["complaint_score"] == 0.0
+
+
+def test_complaint_apostrophe_normalized() -> None:
+    """'lets go' matches the 'let's go' change-request keyword."""
+    signal = ComplaintDetector().monitor("lets go somewhere else instead")
+    assert signal["change_request"] is True
+
+
+def test_complaint_repeated_chars_collapsed() -> None:
+    """'sooo tired' still matches 'tired'."""
+    signal = ComplaintDetector().monitor("I am sooo tired")
+    assert "tired" in signal["keywords_found"]
+
+
+def test_complaint_length_cap_truncates() -> None:
+    """Long messages are truncated and flagged."""
+    long_msg = "closed " * 1000
+    signal = ComplaintDetector().monitor(long_msg)
+    assert signal["status"] == "truncated"
+
+
+def test_complaint_counters_track() -> None:
+    """Counters record scored, complaint and change-request events."""
+    monitor = ComplaintDetector()
+    monitor.monitor("we are late and stuck")
+    monitor.monitor("let's go instead")
+    monitor.monitor("")
+    assert monitor.stats["messages_scored"] == 2
+    assert monitor.stats["complaints_detected"] >= 1
+    assert monitor.stats["change_requests"] >= 1
+    assert monitor.stats["empty_messages"] == 1
+
+
+def test_complaint_category_keywords_from_config() -> None:
+    """Category keywords can be overridden via config."""
+    cfg = {"complaints": {"category_keywords": {"transport": ["ferry"]}}}
+    signal = ComplaintDetector(config=cfg).monitor("the ferry is late")
+    assert signal["category"] == "transport"    
