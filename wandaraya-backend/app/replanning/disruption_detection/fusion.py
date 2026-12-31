@@ -252,11 +252,21 @@ class FusionEngine:
         raw = float(section.get("complaint_score", 0.0) or 0.0)
         return max(0.0, min(1.0, raw))
 
-    @staticmethod
-    def _gps_score(section: Dict[str, Any]) -> float:
+    def _gps_score(self, section: Dict[str, Any]) -> float:
         """Maximum of normalised deviation and schedule delay."""
-        deviation_threshold = 5.0
-        delay_threshold = 60.0
+        gps_config = (
+            self.config.get("gps", {}) if isinstance(self.config, dict) else {}
+        )
+        deviation_threshold = float(
+            gps_config.get("deviation_threshold_km", 5.0) or 5.0
+        )
+        delay_threshold = float(
+            gps_config.get("delay_threshold_minutes", 60.0) or 60.0
+        )
+        if deviation_threshold <= 0:
+            deviation_threshold = 5.0
+        if delay_threshold <= 0:
+            delay_threshold = 60.0
 
         deviation = float(section.get("gps_deviation_km", 0.0) or 0.0)
         delay = int(section.get("time_delay_minutes", 0) or 0)

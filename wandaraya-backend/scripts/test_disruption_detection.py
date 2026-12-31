@@ -1990,3 +1990,113 @@ def test_complaint_category_keywords_from_config() -> None:
     cfg = {"complaints": {"category_keywords": {"transport": ["ferry"]}}}
     signal = ComplaintDetector(config=cfg).monitor("the ferry is late")
     assert signal["category"] == "transport"    
+
+def test_rules_config_override_rain_threshold_fires() -> None:
+    """Lower rain threshold makes rain_3h_outdoor fire at lower duration (I-1)."""
+    signals = {
+        "weather": {"rain_duration_hours": 1.5},
+        "context": {"is_outdoor": True},
+    }
+    # Default-like threshold (3) should NOT fire at 1.5h.
+    default_names = [
+        r["name"]
+        for r in apply_rules(
+            signals,
+            config={"weather": {"rain_threshold_hours": 3}, "gps": {}},
+        )
+    ]
+    assert "rain_3h_outdoor" not in default_names
+
+    # Lower threshold (1.0) SHOULD fire at 1.5h.
+    fired = apply_rules(
+        signals,
+        config={"weather": {"rain_threshold_hours": 1.0}, "gps": {}},
+    )
+    names = [r["name"] for r in fired]
+    assert "rain_3h_outdoor" in names
+
+
+def test_fusion_gps_score_uses_config_thresholds() -> None:
+    """GPS fusion score normalizes using configured deviation/delay thresholds (I-1)."""
+    engine = FusionEngine(
+        config={
+            "fusion": {
+                "weights": {
+                    "weather": 0.3,
+                    "places": 0.3,
+                    "complaint": 0.25,
+                    "gps": 0.15,
+                },
+                "confirmation_threshold": 0.75,
+            },
+            "gps": {"deviation_threshold_km": 10.0, "delay_threshold_minutes": 120},
+        }
+    )
+    # 5km deviation is 100% of default (5km) but only 50% of configured 10km.
+    score = engine.source_score(
+        {"gps": {"gps_deviation_km": 5.0, "time_delay_minutes": 0}}, "gps"
+    )
+    assert score == 0.5
+
+    # 60min delay is 100% of default but 50% of configured 120min.
+    delay_score = engine.source_score(
+        {"gps": {"gps_deviation_km": 0.0, "time_delay_minutes": 60}}, "gps"
+    )
+    assert delay_score == 0.5
+
+
+def test_detector_rule_thresholds_respect_config(tmp_path: Path) -> None:
+    """DisruptionDetector(config_path=...) makes rule thresholds respect config (I-1)."""
+    import yaml
+
+    config = {
+        "weather": {"rain_threshold_hours": 1.0, "api_key_env": "OPENWEATHER_API_KEY"},
+        "gps": {"deviation_threshold_km": 5, "delay_threshold_minutes": 60},
+        "fusion": {
+            "weights": {"weather": 0.3, "places": 0.3, "complaint": 0.25, "gps": 0.15},
+            "confirmation_threshold": 0.75,
+        },
+        "complaints": {"keywords": ["late"], "change_request_keywords": ["change"]},
+        "places": {"api_key_env": "GOOGLE_PLACES_API_KEY"},
+    }
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    detector = DisruptionDetector(config_path=str(config_path))
+    # rain 1.5h would not fire at default threshold 3, but should fire at 1.0
+    signals = {
+        "weather": {
+            "rain_duration_hours": 1.5,
+            "rain_intensity": "heavy",
+            "temperature_celsius": 30.0,
+            "heat_warning": False,
+        },
+        "places": {
+            "is_open": True,
+            "open_status": "open",
+            "closure_flag": False,
+            "capacity_issue": False,
+            "crowd_level": "low",
+        },
+        "gps": {
+            "gps_deviation_km": 0.0,
+            "time_delay_minutes": 0,
+            "off_route": False,
+            "running_late": False,
+        },
+        "complaint": {
+            "complaint_score": 0.0,
+            "keywords_found": [],
+            "category": "other",
+            "change_request": False,
+        },
+        "context": {
+            "is_outdoor": True,
+            "closures_today": 0,
+            "hotel_overbooked": False,
+            "city_change_requested": False,
+        },
+    }
+    triggered = apply_rules(signals, detector.config)
+    names = [r["name"] for r in triggered]
+    assert "rain_3h_outdoor" in names

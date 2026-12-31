@@ -118,7 +118,7 @@ class DisruptionDetector:
             },
         }
 
-        triggered = apply_rules(signals)
+        triggered = apply_rules(signals, self.config)
         overall_severity = classify_severity(triggered)
         fused = self.fusion_engine.fuse(signals)
 
