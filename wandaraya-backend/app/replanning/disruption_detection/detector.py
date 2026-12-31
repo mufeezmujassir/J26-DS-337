@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-import uuid
+import re
 from typing import Any, Dict, List
 
 from app.replanning.disruption_detection.complaint_detector import (
@@ -24,6 +24,7 @@ from app.replanning.disruption_detection.utils import (
 from app.replanning.disruption_detection.weather_monitor import WeatherMonitor
 from app.schemas.disruption import (
     AffectedElement,
+    DetectedBy,
     Disruption,
     DisruptionReason,
 )
@@ -33,8 +34,12 @@ LOGGER = logging.getLogger(__name__)
 #: Minimum confidence assigned to a fired rule.
 CONFIDENCE_FLOOR = 0.5
 
-#: The four signal sources, in canonical evaluation order.
-SOURCE_ORDER = ("weather", "places", "gps", "complaint")
+
+def _slug(value: Any) -> str:
+    """Return a stable, filesystem/ID-safe slug for disruption IDs."""
+    text = str(value or "").strip().lower()
+    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    return text or "unknown"
 
 
 class DisruptionDetector:
@@ -47,6 +52,13 @@ class DisruptionDetector:
         self.gps_monitor = GpsMonitor(self.config)
         self.complaint_detector = ComplaintDetector(self.config)
         self.fusion_engine = FusionEngine(self.config)
+        detector_cfg = (
+            self.config.get("detector", {}) if isinstance(self.config, dict) else {}
+        )
+        self.dedup_window_seconds = int(
+            detector_cfg.get("dedup_window_seconds", 300) or 300
+        )
+        self._last_emitted: Dict[str, Any] = {}
 
         LOGGER.info("DisruptionDetector initialised from %s", config_path)
 
@@ -75,18 +87,28 @@ class DisruptionDetector:
             return self.places_monitor.monitor(
                 place_name=place.get("name", ""),
                 place_id=place.get("place_id", ""),
+                time_slot=itinerary.get("time_slot"),
+                day=itinerary.get("day"),
             )
         if source == "gps":
-            return self.gps_monitor.monitor(
-                latitude=location.get("lat"),
-                longitude=location.get("lon"),
-                scheduled_at=itinerary.get("scheduled_at"),
-                actual_at=itinerary.get("actual_at"),
-                planned_waypoints=context.get("route_waypoints"),
-            )
+            gps_kwargs: Dict[str, Any] = {
+                "latitude": location.get("lat"),
+                "longitude": location.get("lon"),
+                "scheduled_at": itinerary.get("scheduled_at"),
+                "actual_at": itinerary.get("actual_at"),
+                "planned_waypoints": context.get("route_waypoints"),
+                "tz_offset_minutes": context.get("tz_offset_minutes"),
+                "accuracy_m": location.get("accuracy_m"),
+            }
+            for key in ("speed_kmh", "mode", "fix_timestamp"):
+                if key in context:
+                    gps_kwargs[key] = context.get(key)
+            return self.gps_monitor.monitor(**gps_kwargs)
         if source == "complaint":
             return self.complaint_detector.monitor(
-                context.get("chat_message", "")
+                context.get("chat_message", ""),
+                explicit=context.get("complaint_explicit", False),
+                category_hint=context.get("category_hint"),
             )
 
         LOGGER.error("Unknown signal source requested: %s", source)
@@ -119,6 +141,8 @@ class DisruptionDetector:
         }
 
         triggered = apply_rules(signals, self.config)
+        # overall_severity is computed for logging/observability only; per-disruption
+        # severity comes from the fired rule. Kept intentionally (not stored on batch).
         overall_severity = classify_severity(triggered)
         fused = self.fusion_engine.fuse(signals)
 
@@ -163,6 +187,7 @@ class DisruptionDetector:
             location=itinerary.get("location", "") or place.get("name", ""),
         )
         detected_at = utc_now()
+        rule_names = [rule["name"] for rule in triggered]
 
         disruptions: List[Disruption] = []
         for rule in triggered:
@@ -170,11 +195,26 @@ class DisruptionDetector:
                 signals, rule["source"]
             )
             confidence = max(CONFIDENCE_FLOOR, raw_confidence)
+            disruption_id = (
+                f"{_slug(rule['name'])}-{_slug(affected_element.activity_name)}"
+                f"-{_slug(affected_element.day)}"
+            )
+
+            last_emitted = self._last_emitted.get(disruption_id)
+            if last_emitted is not None and self.dedup_window_seconds > 0:
+                age_seconds = (detected_at - last_emitted).total_seconds()
+                if age_seconds < self.dedup_window_seconds:
+                    LOGGER.info(
+                        "Suppressed duplicate disruption %s (age=%.1fs < %ss)",
+                        disruption_id,
+                        age_seconds,
+                        self.dedup_window_seconds,
+                    )
+                    continue
+
             disruptions.append(
                 Disruption(
-                    disruption_id=(
-                        f"{rule['name']}-{uuid.uuid4().hex[:8]}"
-                    ),
+                    disruption_id=disruption_id,
                     source=rule["source"],
                     category=rule["category"],
                     severity=rule["severity"],
@@ -185,8 +225,14 @@ class DisruptionDetector:
                         fused["requires_confirmation"] if apply_fusion else False
                     ),
                     detected_at=detected_at,
+                    detected_by=DetectedBy(
+                        rules=list(rule_names),
+                        ml_classifier=False,
+                        ml_severity="none",
+                    ),
                 )
             )
+            self._last_emitted[disruption_id] = detected_at
         return disruptions
 
 

@@ -234,6 +234,9 @@ def apply_rules(
     global RAIN_THRESHOLD_HOURS, GPS_DEVIATION_THRESHOLD_KM, DELAY_THRESHOLD_MINUTES
 
     thresholds = _resolve_thresholds(config)
+    # NOTE: Temporary global override for backward-compatible lambdas.
+    # Not thread-safe; make thread-safe (contextvars or a Thresholds dataclass
+    # passed into rule evaluation) before API endpoints are exposed (I-5).
     previous = (
         RAIN_THRESHOLD_HOURS,
         GPS_DEVIATION_THRESHOLD_KM,

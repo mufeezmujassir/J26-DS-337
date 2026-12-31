@@ -2100,3 +2100,276 @@ def test_detector_rule_thresholds_respect_config(tmp_path: Path) -> None:
     triggered = apply_rules(signals, detector.config)
     names = [r["name"] for r in triggered]
     assert "rain_3h_outdoor" in names
+
+
+def test_detector_passes_monitor_params() -> None:
+    """Detector passes new monitor params through check_source (I-2)."""
+    detector = DisruptionDetector()
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {}
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {}
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {}
+    detector.complaint_detector = mock.Mock()
+    detector.complaint_detector.monitor.return_value = {}
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8, "accuracy_m": 12.5},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "time_slot": "09:00-11:00",
+            "day": "2026-12-31",
+            "scheduled_at": "09:00",
+            "actual_at": "09:10",
+        },
+        "route_waypoints": [{"lat": 7.0, "lon": 80.0}],
+        "chat_message": "too crowded",
+        "tz_offset_minutes": 330,
+        "complaint_explicit": True,
+        "category_hint": "attraction",
+        "speed_kmh": 25.0,
+        "mode": "car",
+        "fix_timestamp": "2026-12-31T09:10:00+05:30",
+    }
+
+    detector.check_source("places", context)
+    detector.places_monitor.monitor.assert_called_once_with(
+        place_name="Sigiriya",
+        place_id="p1",
+        time_slot="09:00-11:00",
+        day="2026-12-31",
+    )
+
+    detector.check_source("gps", context)
+    gps_kwargs = detector.gps_monitor.monitor.call_args.kwargs
+    assert gps_kwargs["tz_offset_minutes"] == 330
+    assert gps_kwargs["accuracy_m"] == 12.5
+    assert gps_kwargs["speed_kmh"] == 25.0
+    assert gps_kwargs["mode"] == "car"
+    assert gps_kwargs["fix_timestamp"] == "2026-12-31T09:10:00+05:30"
+
+    detector.check_source("complaint", context)
+    detector.complaint_detector.monitor.assert_called_once_with(
+        "too crowded", explicit=True, category_hint="attraction"
+    )
+
+
+def test_detector_populates_detected_by() -> None:
+    """Each disruption carries detected_by provenance (I-2)."""
+    detector = DisruptionDetector()
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {
+        "rain_duration_hours": 4.0,
+        "rain_intensity": "heavy",
+        "temperature_celsius": 30.0,
+        "heat_warning": False,
+    }
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {
+        "is_open": False,
+        "open_status": "closed",
+        "closure_flag": True,
+        "capacity_issue": False,
+        "crowd_level": "low",
+    }
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {
+        "gps_deviation_km": 0.0,
+        "time_delay_minutes": 0,
+        "off_route": False,
+        "running_late": False,
+    }
+    detector.complaint_detector = mock.Mock()
+    detector.complaint_detector.monitor.return_value = {
+        "complaint_score": 0.0,
+        "keywords_found": [],
+        "category": "other",
+        "change_request": False,
+    }
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "day": "Day 2",
+            "activity_name": "Sigiriya climb",
+            "time_slot": "09:00-11:00",
+            "location": "Sigiriya",
+            "is_outdoor": True,
+        },
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+    disruptions = detector.detect(context)
+    assert disruptions
+    for disruption in disruptions:
+        assert disruption.detected_by is not None
+        assert isinstance(disruption.detected_by.rules, list)
+        assert len(disruption.detected_by.rules) >= 1
+        assert disruption.detected_by.ml_classifier is False
+        assert disruption.detected_by.ml_severity == "none"
+
+
+def test_detector_deterministic_disruption_ids() -> None:
+    """Same trip twice yields same disruption_id (I-3)."""
+    def make_detector() -> DisruptionDetector:
+        detector = DisruptionDetector()
+        detector.weather_monitor = mock.Mock()
+        detector.weather_monitor.monitor.return_value = {
+            "rain_duration_hours": 4.0,
+            "rain_intensity": "heavy",
+            "temperature_celsius": 30.0,
+            "heat_warning": False,
+        }
+        detector.places_monitor = mock.Mock()
+        detector.places_monitor.monitor.return_value = {
+            "is_open": True,
+            "open_status": "open",
+            "closure_flag": False,
+            "capacity_issue": False,
+            "crowd_level": "low",
+        }
+        detector.gps_monitor = mock.Mock()
+        detector.gps_monitor.monitor.return_value = {
+            "gps_deviation_km": 0.0,
+            "time_delay_minutes": 0,
+            "off_route": False,
+            "running_late": False,
+        }
+        detector.complaint_detector = mock.Mock()
+        detector.complaint_detector.monitor.return_value = {
+            "complaint_score": 0.0,
+            "keywords_found": [],
+            "category": "other",
+            "change_request": False,
+        }
+        return detector
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "day": "Day 2",
+            "activity_name": "Sigiriya climb",
+            "time_slot": "09:00-11:00",
+            "location": "Sigiriya",
+            "is_outdoor": True,
+        },
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+
+    first = make_detector().detect(context)
+    second = make_detector().detect(context)
+    assert first
+    assert second
+    assert [d.disruption_id for d in first] == [d.disruption_id for d in second]
+    assert all("rain-3h-outdoor" in d.disruption_id for d in first if d.source == "weather")
+
+
+def test_detector_dedup_suppresses_within_window() -> None:
+    """Duplicate disruption is suppressed within dedup window (I-3)."""
+    detector = DisruptionDetector()
+    detector.dedup_window_seconds = 300
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {
+        "rain_duration_hours": 4.0,
+        "rain_intensity": "heavy",
+        "temperature_celsius": 30.0,
+        "heat_warning": False,
+    }
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {
+        "is_open": True,
+        "open_status": "open",
+        "closure_flag": False,
+        "capacity_issue": False,
+        "crowd_level": "low",
+    }
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {
+        "gps_deviation_km": 0.0,
+        "time_delay_minutes": 0,
+        "off_route": False,
+        "running_late": False,
+    }
+    detector.complaint_detector = mock.Mock()
+    detector.complaint_detector.monitor.return_value = {
+        "complaint_score": 0.0,
+        "keywords_found": [],
+        "category": "other",
+        "change_request": False,
+    }
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "day": "Day 2",
+            "activity_name": "Sigiriya climb",
+            "time_slot": "09:00-11:00",
+            "location": "Sigiriya",
+            "is_outdoor": True,
+        },
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+
+    first = detector.detect(context)
+    second = detector.detect(context)
+    assert len(first) >= 1
+    assert second == []
+
+
+def test_detector_different_element_gets_different_id() -> None:
+    """Different affected element produces a different deterministic ID (I-3)."""
+    detector = DisruptionDetector()
+    detector.dedup_window_seconds = 300
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {
+        "rain_duration_hours": 4.0,
+        "rain_intensity": "heavy",
+        "temperature_celsius": 30.0,
+        "heat_warning": False,
+    }
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {
+        "is_open": True,
+        "open_status": "open",
+        "closure_flag": False,
+        "capacity_issue": False,
+        "crowd_level": "low",
+    }
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {
+        "gps_deviation_km": 0.0,
+        "time_delay_minutes": 0,
+        "off_route": False,
+        "running_late": False,
+    }
+    detector.complaint_detector = mock.Mock()
+    detector.complaint_detector.monitor.return_value = {
+        "complaint_score": 0.0,
+        "keywords_found": [],
+        "category": "other",
+        "change_request": False,
+    }
+
+    base = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+    ctx_a = {**base, "itinerary": {"day": "Day 2", "activity_name": "Sigiriya climb", "time_slot": "09:00-11:00", "location": "Sigiriya", "is_outdoor": True}}
+    ctx_b = {**base, "itinerary": {"day": "Day 3", "activity_name": "Pidurangala hike", "time_slot": "09:00-11:00", "location": "Sigiriya", "is_outdoor": True}}
+
+    first = detector.detect(ctx_a)
+    second = detector.detect(ctx_b)
+    assert first and second
+    assert first[0].disruption_id != second[0].disruption_id

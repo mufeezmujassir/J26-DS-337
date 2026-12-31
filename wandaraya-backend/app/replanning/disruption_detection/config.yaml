@@ -92,6 +92,9 @@ fusion:
     gps: 0.15
   confirmation_threshold: 0.75
 
+detector:
+  dedup_window_seconds: 300
+
 hybrid:
   # rules + ML agreement => confirmed; either alone => needs confirmation
   confirm_threshold: 0.7
