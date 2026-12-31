@@ -1004,3 +1004,54 @@ def test_priority0_budget_status_ranking_rank_pos_and_unmodelled_access_walk():
     assert bench["excluded_from_confirmed_total"] is True
     assert b_inc["accommodation_cost_lkr"] is None
     assert b_inc["total_estimated_trip_cost_lkr"] == 9422.0
+
+
+def test_rural_remediation_geocoder_and_walking_only_public_transit_rejection():
+    """Verify Puthukkudiyiruppu (Mullaitivu vs Trincomalee), Pooneryn offline geocoding, and walking-only public transit rejection."""
+    from app.services.component2.geocoding_spatial.island_geocoder import IslandGeocoder
+    from app.services.component2.routing_optimization.best_route_selector import (
+        BestRouteSelector,
+        RouteSelectionPreferences,
+    )
+
+    geo = IslandGeocoder.get_instance()
+    # 1. Puthukkudiyiruppu resolves to Mullaitivu (~9.3167, 80.7000), while Trincomalee variant remains distinct
+    lat_m, lon_m, lbl_m = geo.resolve("Puthukkudiyiruppu", allow_network=False)
+    assert lat_m is not None and 9.2 <= lat_m <= 9.4 and 80.6 <= lon_m <= 80.8
+    assert "Mullaitivu" in (lbl_m or "")
+
+    lat_t, lon_t, lbl_t = geo.resolve("Puthukudiyyiruppu", allow_network=False)
+    assert lat_t is not None and 8.3 <= lat_t <= 8.5 and 81.2 <= lon_t <= 81.4
+
+    # 2. Pooneryn resolves offline
+    lat_p, lon_p, lbl_p = geo.resolve("Pooneryn", allow_network=False)
+    assert lat_p is not None and 9.4 <= lat_p <= 9.6 and 80.1 <= lon_p <= 80.3
+    assert lbl_p == "Pooneryn"
+
+    # 3. Walking-only >5km fallback is rejected when public transport (bus/train) is requested
+    sel = BestRouteSelector()
+    prefs = RouteSelectionPreferences(
+        allowed_modes=["bus", "train", "walking"],
+        optimization_preference="best_balanced",
+        max_budget_lkr=None,
+    )
+    walk_only_cand = {
+        "route_id": "walk_fb",
+        "route_name": "Walking Fallback",
+        "modes": ["walking"],
+        "distance_km": 20.13,
+        "travel_time_min": 268.0,
+        "total_cost_lkr": 0.0,
+        "walking_distance_km": 20.13,
+        "walking_time_min": 268.0,
+        "transfers": 0,
+        "route_risk": 22.0,
+        "max_segment_risk": 22.0,
+        "data_coverage_pct": 55.0,
+        "segments": [],
+    }
+    feasible, infeasible, _diag = sel.check_feasibility([walk_only_cand], prefs)
+    assert len(feasible) == 0
+    assert len(infeasible) == 1
+    reasons = (infeasible[0].get("feasibility") or {}).get("failure_reasons") or []
+    assert any("WALKING_ONLY_EXCEEDS_MAX_WALK_CONNECTOR" in r for r in reasons)
