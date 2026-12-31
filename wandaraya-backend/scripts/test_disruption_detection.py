@@ -490,12 +490,13 @@ def test_gps_missing_fix_is_neutral() -> None:
     """No GPS fix degrades to a neutral signal without raising."""
     signal = GpsMonitor().monitor(latitude=None, longitude=None)
 
-    assert signal == {
-        "gps_deviation_km": 0.0,
-        "time_delay_minutes": 0,
-        "off_route": False,
-        "running_late": False,
-    }
+    assert signal["gps_deviation_km"] == 0.0
+    assert signal["time_delay_minutes"] == 0
+    assert signal["off_route"] is False
+    assert signal["running_late"] is False
+    assert signal["status"] == "no_fix"
+    assert signal["deviation_known"] is False
+    assert signal["delay_known"] is False
 
 
 def test_gps_no_waypoints_zero_deviation() -> None:
@@ -1440,3 +1441,552 @@ def test_detector_graceful_without_api_keys(
 if __name__ == "__main__":
     logging.basicConfig(level=logging.DEBUG)
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_places_open_now_missing_is_unknown_not_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing open_now yields unknown (is_open=True, no closure)."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {},  # no open_now
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "unknown"
+    assert signal["closure_flag"] is False
+
+
+def test_places_open_now_explicit_false_is_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit open_now=False is a definite closure."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = places_payload(open_now=False, total_ratings=500)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+    assert signal["closure_flag"] is True
+
+
+def test_places_time_slot_closed_via_regular_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slot outside regular opening hours is closed."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [{"open": {"time": "0900"},
+                         "close": {"time": "1700"}}]
+        },
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx",
+                                         time_slot="18:00-19:00")
+
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+    assert signal["closure_flag"] is True
+
+
+def test_places_time_slot_open_via_regular_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slot inside regular opening hours is open."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [{"open": {"time": "0900"},
+                         "close": {"time": "1700"}}]
+        },
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx",
+                                         time_slot="09:00-11:00")
+
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "open"
+    assert signal["closure_flag"] is False
+
+
+def test_places_crowd_thresholds_from_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Crowd thresholds are read from config, not hardcoded."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    cfg = {"places": {"crowd_high_min": 100, "crowd_medium_min": 10}}
+    payload = places_payload(total_ratings=150)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor(config=cfg).monitor(place_id="ChIJx")
+
+    assert signal["crowd_level"] == "high"
+
+
+def test_places_find_prefers_exact_name_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exact normalized name match is preferred over candidates[0]."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    find_response = FakeResponse({"candidates": [
+        {"place_id": "WRONG", "name": "Other Place"},
+        {"place_id": "RIGHT", "name": "Temple of the Tooth"},
+    ]})
+    detail_response = FakeResponse(places_payload(total_ratings=200))
+    with mock.patch.object(
+        places_mod.requests, "get",
+        side_effect=[find_response, detail_response],
+    ) as fake_get:
+        signal = PlacesMonitor().monitor(
+            place_name="Temple of the Tooth", time_slot="09:00-11:00"
+        )
+
+    # second call (details) should use the exact-matched place_id
+    details_call_params = fake_get.call_args_list[1].kwargs["params"]
+    assert details_call_params["place_id"] == "RIGHT"
+    assert signal["is_open"] is True    
+
+
+# Places monitor — P1 reliability
+
+def test_places_retry_on_transient_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """First GET fails; retry succeeds and returns a valid signal."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise requests.RequestException("transient")
+        return FakeResponse(places_payload(total_ratings=200))
+
+    with mock.patch.object(places_mod.requests, "get", fake_get):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert calls["n"] == 2
+    assert signal["crowd_level"] == "medium"
+
+
+def test_places_cache_hit_avoids_second_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two calls with the same place_id hit the cache; only one HTTP call."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        return FakeResponse(places_payload(total_ratings=200))
+
+    with mock.patch.object(places_mod.requests, "get", fake_get):
+        monitor = PlacesMonitor()
+        monitor.monitor(place_id="ChIJx")
+        monitor.monitor(place_id="ChIJx")
+
+    assert calls["n"] == 1
+
+
+def test_places_missing_key_single_warning(monkeypatch, caplog, tmp_path) -> None:
+    """Missing key logs a single warning and returns neutral."""
+    import logging
+    monkeypatch.setattr(dm_utils, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("GOOGLE_PLACES_API_KEY", raising=False)
+    caplog.set_level(logging.WARNING)
+    signal = PlacesMonitor().monitor(place_name="X")
+    assert signal["open_status"] == "unknown"
+    warnings = [
+        r for r in caplog.records
+        if r.levelno == logging.WARNING and "GOOGLE_PLACES_API_KEY" in r.message
+    ]
+    assert len(warnings) == 1
+
+
+def test_places_weekday_open_at_slot(monkeypatch) -> None:
+    """Regular hours evaluated for a weekday + slot returns open."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Temple",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [
+                {"open": {"day": 1, "time": "0900"},
+                 "close": {"day": 1, "time": "1700"}}
+            ]
+        },
+        "user_ratings_total": 100,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(
+            place_id="ChIJx", time_slot="10:00-11:00", day="monday"
+        )
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "open"
+
+
+def test_places_weekday_slot_closed(monkeypatch) -> None:
+    """A slot on a non-opening weekday is closed."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Temple",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [
+                {"open": {"day": 1, "time": "0900"},
+                 "close": {"day": 1, "time": "1700"}}
+            ]
+        },
+        "user_ratings_total": 100,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(
+            place_id="ChIJx", time_slot="10:00-11:00", day="tuesday"
+        )
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+
+
+def test_places_rating_and_price_level_in_signal(monkeypatch) -> None:
+    """rating and price_level are surfaced (additive signal keys)."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {"open_now": True},
+        "user_ratings_total": 200,
+        "rating": 4.6,
+        "price_level": 2,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+    assert signal["rating"] == 4.6
+    assert signal["price_level"] == 2
+
+
+def test_places_name_mismatch_flagged(monkeypatch) -> None:
+    """A resolved name far from the requested name flags name_mismatch."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    find_response = FakeResponse({"candidates": [
+        {"place_id": "WRONG", "name": "Completely Different Place"}
+    ]})
+    detail_response = FakeResponse({"result": {
+        "place_id": "WRONG", "name": "Completely Different Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {"open_now": True},
+        "user_ratings_total": 10,
+    }})
+    with mock.patch.object(
+        places_mod.requests, "get",
+        side_effect=[find_response, detail_response],
+    ):
+        signal = PlacesMonitor().monitor(place_name="Temple of the Tooth")
+    assert signal["name_mismatch"] is True
+
+
+def test_places_counters_track_requests_and_cache_hits(monkeypatch):
+    """Counters record requests and cache hits across calls."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    monitor = PlacesMonitor()
+    payload = places_payload(total_ratings=200)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        monitor.monitor(place_id="ChIJx")
+        monitor.monitor(place_id="ChIJx")  # cache hit
+
+    assert monitor.stats["requests"] == 1
+    assert monitor.stats["cache_hits"] == 1  
+
+
+def test_gps_segment_deviation_between_sparse_waypoints() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=7.11,
+        longitude=80.25,
+        planned_waypoints=[
+            {"lat": 6.9271, "lon": 79.8612},
+            {"lat": 7.2906, "lon": 80.6337},
+        ],
+    )
+    assert signal["off_route"] is False
+    assert signal["gps_deviation_km"] < 5.0
+    assert signal["deviation_known"] is True
+
+
+def test_gps_invalid_coordinates_is_no_fix() -> None:
+    signal = GpsMonitor().monitor(latitude=999, longitude=999)
+    assert signal["status"] == "no_fix"
+    assert signal["off_route"] is False
+    assert signal["deviation_known"] is False
+
+
+def test_gps_waypoint_validation_skips_malformed() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[
+            {"lat": "bad", "lon": 79.8612},
+            {"lat": 6.9271, "lon": 79.8612},
+        ],
+    )
+    assert signal["off_route"] is False
+    assert signal["status"] == "degraded"
+
+
+def test_gps_tz_aware_delay_no_phantom() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="2026-10-08 09:00",
+        actual_at="2026-10-08 10:30",
+        tz_offset_minutes=330,
+    )
+    assert signal["time_delay_minutes"] == 90
+    assert signal["delay_known"] is True
+    assert signal["running_late"] is True
+
+
+def test_gps_parse_error_sets_delay_unknown() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="not-a-time",
+        actual_at="10:30",
+    )
+    assert signal["time_delay_minutes"] == 0
+    assert signal["delay_known"] is False
+    assert signal["status"] == "degraded"
+
+
+def test_gps_accuracy_too_low_distrusts_deviation() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=7.2906,
+        longitude=80.6337,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        accuracy_m=500,
+    )
+    assert signal["status"] == "degraded"
+    assert signal["deviation_known"] is False
+
+
+def test_gps_accuracy_good_trusts_deviation() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        accuracy_m=20,
+    )
+    assert signal["status"] == "ok"
+    assert signal["deviation_known"] is True
+
+
+
+def test_gps_counters_track_off_route_and_late() -> None:
+    """Counters increment for off-route and late hits."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[{"lat": 7.2906, "lon": 80.6337}],
+        scheduled_at="09:00",
+        actual_at="10:30",
+    )
+    assert monitor.stats["off_route_hits"] == 1
+    assert monitor.stats["late_hits"] == 1
+
+
+def test_gps_counters_track_fix_missing() -> None:
+    """Counters increment when no fix is provided."""
+    monitor = GpsMonitor()
+    monitor.monitor(latitude=None, longitude=None)
+    assert monitor.stats["fix_missing"] == 1
+
+
+def test_gps_counters_track_parse_errors() -> None:
+    """Counters increment on malformed time input."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="not-a-time",
+        actual_at="10:30",
+    )
+    assert monitor.stats["parse_errors"] == 1
+    assert monitor.stats["degraded"] == 1
+
+
+def test_gps_missing_fix_single_debug_log(caplog) -> None:
+    """Missing fix logs at DEBUG, not a second WARNING."""
+    import logging
+    caplog.set_level(logging.WARNING)
+    monitor = GpsMonitor()
+    monitor.monitor(latitude=None, longitude=None)
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    # No WARNING should mention "no fix available" anymore.
+    assert not any("no fix available" in r.message for r in warnings)    
+
+
+
+
+def test_gps_route_progress_and_remaining() -> None:
+    """Midpoint between two waypoints is ~50% progress."""
+    signal = GpsMonitor().monitor(
+        latitude=7.11,
+        longitude=80.25,
+        planned_waypoints=[
+            {"lat": 6.9271, "lon": 79.8612},
+            {"lat": 7.2906, "lon": 80.6337},
+        ],
+    )
+    assert 40.0 <= signal["progress_pct"] <= 60.0
+    assert signal["remaining_km"] > 0.0
+
+
+def test_gps_mode_aware_threshold_walking() -> None:
+    """Walking mode uses a tighter deviation threshold."""
+    signal = GpsMonitor().monitor(
+        latitude=6.94,
+        longitude=79.88,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        mode="walking",
+    )
+    # ~2.5 km away: off-route for walking (1 km) though on-route for car (5 km)
+    assert signal["off_route"] is True
+    assert signal["deviation_threshold_km"] == 1.0
+
+
+def test_gps_mode_aware_threshold_car() -> None:
+    """Car mode keeps the default 5 km threshold."""
+    signal = GpsMonitor().monitor(
+        latitude=6.94,
+        longitude=79.88,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        mode="car",
+    )
+    assert signal["off_route"] is False
+    assert signal["deviation_threshold_km"] == 5.0
+
+
+def test_gps_speed_recorded() -> None:
+    """Speed input is passed through to the signal."""
+    signal = GpsMonitor().monitor(
+        latitude=6.9271, longitude=79.8612, speed_kmh=42.567
+    )
+    assert signal["speed_kmh"] == 42.6
+
+
+def test_gps_stale_fix_flagged() -> None:
+    """An old fix timestamp marks stale_fix and degraded status."""
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        fix_timestamp="2020-01-01T00:00:00+00:00",
+    )
+    assert signal["stale_fix"] is True
+    assert signal["status"] == "degraded"
+
+
+def test_gps_fresh_fix_not_stale() -> None:
+    """A fresh fix timestamp is not stale."""
+    now = datetime.now(timezone.utc).isoformat()
+    signal = GpsMonitor().monitor(
+        latitude=6.9271, longitude=79.8612, fix_timestamp=now
+    )
+    assert signal["stale_fix"] is False
+
+
+def test_gps_counters_track_stale_fix() -> None:
+    """Stale-fix counter increments."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        fix_timestamp="2020-01-01T00:00:00+00:00",
+    )
+    assert monitor.stats["stale_fix"] == 1
+
+
+    
+
+def test_complaint_explicit_floors_score() -> None:
+    """Explicit report floors the complaint score high."""
+    signal = ComplaintDetector().monitor("the temple is closed", explicit=True)
+    assert signal["complaint_score"] >= 0.8
+    assert signal["explicit"] is True
+
+
+def test_complaint_category_hint_overrides_guess() -> None:
+    """category_hint from a button chip takes precedence."""
+    signal = ComplaintDetector().monitor(
+        "something is wrong", explicit=True, category_hint="transport"
+    )
+    assert signal["category"] == "transport"
+
+
+def test_complaint_negation_does_not_count() -> None:
+    """'not crowded' should not count as a crowded complaint."""
+    signal = ComplaintDetector().monitor("the place is not crowded")
+    assert "crowded" not in signal["keywords_found"]
+    assert signal["complaint_score"] == 0.0
+
+
+def test_complaint_apostrophe_normalized() -> None:
+    """'lets go' matches the 'let's go' change-request keyword."""
+    signal = ComplaintDetector().monitor("lets go somewhere else instead")
+    assert signal["change_request"] is True
+
+
+def test_complaint_repeated_chars_collapsed() -> None:
+    """'sooo tired' still matches 'tired'."""
+    signal = ComplaintDetector().monitor("I am sooo tired")
+    assert "tired" in signal["keywords_found"]
+
+
+def test_complaint_length_cap_truncates() -> None:
+    """Long messages are truncated and flagged."""
+    long_msg = "closed " * 1000
+    signal = ComplaintDetector().monitor(long_msg)
+    assert signal["status"] == "truncated"
+
+
+def test_complaint_counters_track() -> None:
+    """Counters record scored, complaint and change-request events."""
+    monitor = ComplaintDetector()
+    monitor.monitor("we are late and stuck")
+    monitor.monitor("let's go instead")
+    monitor.monitor("")
+    assert monitor.stats["messages_scored"] == 2
+    assert monitor.stats["complaints_detected"] >= 1
+    assert monitor.stats["change_requests"] >= 1
+    assert monitor.stats["empty_messages"] == 1
+
+
+def test_complaint_category_keywords_from_config() -> None:
+    """Category keywords can be overridden via config."""
+    cfg = {"complaints": {"category_keywords": {"transport": ["ferry"]}}}
+    signal = ComplaintDetector(config=cfg).monitor("the ferry is late")
+    assert signal["category"] == "transport"    

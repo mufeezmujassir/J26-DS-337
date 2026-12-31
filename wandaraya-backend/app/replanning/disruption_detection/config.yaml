@@ -4,16 +4,31 @@ weather:
   api_key_env: OPENWEATHER_API_KEY
   rain_threshold_hours: 3
   heat_threshold_celsius: 35
+  volume_light_max_mm: 2.5
+  volume_heavy_min_mm: 7.6
+  max_retries: 1
+  cache_ttl_seconds: 300
   units: metric
   timeout_seconds: 10
 
 places:
   api_key_env: GOOGLE_PLACES_API_KEY
   timeout_seconds: 10
+  crowd_high_min: 1500
+  crowd_medium_min: 150
+  max_retries: 1
+  cache_ttl_seconds: 600
+  name_match_threshold: 0.6
 
 gps:
   deviation_threshold_km: 5
   delay_threshold_minutes: 60
+  max_accuracy_m: 100
+  stale_fix_seconds: 300
+  mode_deviation_km:
+    walking: 1.0
+    car: 5.0
+    train: 10.0
 
 complaints:
   keywords:
@@ -33,6 +48,41 @@ complaints:
     - "change"
     - "cancel"
     - "skip"
+  max_message_chars: 2000
+  explicit_score_floor: 0.8
+  category_keywords:
+    weather:
+      - "rain"
+      - "raining"
+      - "flood"
+      - "flooded"
+      - "hot"
+      - "cold"
+      - "storm"
+      - "windy"
+      - "sunny"
+      - "weather"
+    attraction:
+      - "closed"
+      - "crowded"
+      - "boring"
+      - "skip"
+      - "cancel"
+      - "expensive"
+      - "queue"
+      - "packed"
+    transport:
+      - "late"
+      - "stuck"
+      - "traffic"
+      - "delay"
+      - "missed"
+      - "bus"
+      - "train"
+      - "taxi"
+      - "tuktuk"
+      - "tuk"
+      - "waiting"
 
 fusion:
   weights:
