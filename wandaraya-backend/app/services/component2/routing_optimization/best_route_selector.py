@@ -337,9 +337,18 @@ class BestRouteSelector:
         missing_time = False
         walk_km = 0.0
         walk_min = 0.0
+        elapsed_min = 0.0
         modes_used: List[str] = []
         stops: List[str] = []
         all_coords: List[List[float]] = []
+
+        from datetime import datetime as _dt_cls, timedelta as _td_cls, timezone as _tz_cls
+        _sl_tz = _tz_cls(_td_cls(hours=5, minutes=30))
+        _base_dep_utc: Optional[_dt_cls] = (
+            _dt_cls(prefs.travel_date.year, prefs.travel_date.month, prefs.travel_date.day, 8, 0, tzinfo=_sl_tz).astimezone(_tz_cls.utc)
+            if prefs.travel_date is not None
+            else None
+        )
 
         for idx, seg in enumerate(segments_raw):
             mode_str = str(seg.get("mode", "road")).lower()
@@ -421,14 +430,30 @@ class BestRouteSelector:
                         best_fk = min(flood_by_point.keys(), key=lambda k: (k[0] - mid[0]) ** 2 + (k[1] - mid[1]) ** 2)
                         f_snap = flood_by_point[best_fk]
 
-            seg_risk_info = self.env_service.evaluate_segment_risk(
-                segment_coordinates=seg_coords,
-                mode=mode_str,
-                distance_km=valid_dist,
-                travel_date=prefs.travel_date,
-                weather_snapshot=w_snap,
-                flood_snapshot=f_snap,
-            )
+            seg_mid_elapsed = elapsed_min + (0.5 * valid_time if valid_time is not None else 0.0)
+            seg_arrival_utc = (_base_dep_utc + _td_cls(minutes=seg_mid_elapsed)) if _base_dep_utc is not None else None
+            if valid_time is not None:
+                elapsed_min += valid_time
+
+            try:
+                seg_risk_info = self.env_service.evaluate_segment_risk(
+                    segment_coordinates=seg_coords,
+                    mode=mode_str,
+                    distance_km=valid_dist,
+                    travel_date=prefs.travel_date,
+                    weather_snapshot=w_snap,
+                    flood_snapshot=f_snap,
+                    arrival_time_utc=seg_arrival_utc,
+                )
+            except TypeError:
+                seg_risk_info = self.env_service.evaluate_segment_risk(
+                    segment_coordinates=seg_coords,
+                    mode=mode_str,
+                    distance_km=valid_dist,
+                    travel_date=prefs.travel_date,
+                    weather_snapshot=w_snap,
+                    flood_snapshot=f_snap,
+                )
 
             # Incorporate active, temporally valid official Met Dept weather warnings into segment weather & overall risk
             # Calibration: Level 1 Yellow/Watch = 35.0, Level 2 Amber/Alert = 55.0, Level 3 Red/Evacuation = 80.0
@@ -534,6 +559,10 @@ class BestRouteSelector:
                 "safety_score": seg_risk_info["safety_score"],
                 "lhzm_covered": seg_risk_info["lhzm_covered"],
                 "weather_available": seg_risk_info["weather_available"],
+                "weather_provider": seg_risk_info.get("weather_provider", "UNAVAILABLE"),
+                "weather_timestamp_utc": seg_risk_info.get("weather_timestamp_utc"),
+                "weather_visibility_m": seg_risk_info.get("weather_visibility_m"),
+                "weather_forecast_horizon_days": seg_risk_info.get("weather_forecast_horizon_days"),
                 "evidence": seg_risk_info.get("evidence", {}),
             })
 
@@ -751,10 +780,15 @@ class BestRouteSelector:
                 else None
             ),
             "walking_warning": (
-                f"EXCESSIVE_CONNECTOR_WALKING_WARNING: Includes {walk_km:.2f} km ({walk_min:.0f} min) walking connector "
+                f"EXCESSIVE_CONNECTOR_WALKING_WARNING: Includes "
+                f"{max(walk_km, total_dist if (modes_used or ['walking']) == ['walking'] else 0.0):.2f} km "
+                f"({max(walk_min, (effective_time or 0.0) if (modes_used or ['walking']) == ['walking'] else 0.0):.0f} min) walking "
                 f"(exceeds {DEFAULT_MAX_CONNECTOR_WALK_KM:.1f} km / {DEFAULT_MAX_CONNECTOR_WALK_MIN:.0f} min limit; "
                 f"no closer transit stop in dataset — local tuk-tuk/feeder transport recommended)."
-                if ((modes_used or []) != [] and (walk_km > DEFAULT_MAX_CONNECTOR_WALK_KM or walk_min > DEFAULT_MAX_CONNECTOR_WALK_MIN))
+                if (
+                    max(walk_km, total_dist if (modes_used or ["walking"]) == ["walking"] else 0.0) > DEFAULT_MAX_CONNECTOR_WALK_KM
+                    or max(walk_min, (effective_time or 0.0) if (modes_used or ["walking"]) == ["walking"] else 0.0) > DEFAULT_MAX_CONNECTOR_WALK_MIN
+                )
                 else None
             ),
             "highest_risk_segment": agg["highest_risk_segment"],
@@ -1130,6 +1164,32 @@ class BestRouteSelector:
                 "weather_forecast_available": wx_forecast_available,
                 "weather_data_status": wx_data_status,
                 "weather_coverage_pct": wx_cov_pct,
+                "provider": (
+                    ", ".join(sorted({
+                        str(s.get("weather_provider"))
+                        for s in evaluated_segments
+                        if s.get("weather_available") and s.get("weather_provider") not in (None, "", "UNAVAILABLE")
+                    })) or "UNAVAILABLE"
+                ),
+                "timestamp_utc": max(
+                    (str(s["weather_timestamp_utc"]) for s in evaluated_segments if s.get("weather_timestamp_utc")),
+                    default=None,
+                ),
+                "forecast_horizon_days": max(
+                    (int(s["weather_forecast_horizon_days"]) for s in evaluated_segments if s.get("weather_forecast_horizon_days") is not None),
+                    default=None,
+                ),
+                "visibility_m": (
+                    wx_vis_min := min(
+                        (float(s["weather_visibility_m"]) for s in evaluated_segments if s.get("weather_available") and s.get("weather_visibility_m") is not None),
+                        default=None,
+                    )
+                ),
+                "visibility_disclosure": (
+                    "Visibility data unavailable from forecast provider (not assumed clear or zero risk)."
+                    if (wx_forecast_available and wx_vis_min is None)
+                    else None
+                ),
                 "status": _tier(wx_peak, wx_has),
                 "valid_for_travel_date": wx_valid_for_travel_date,
                 "travel_date": travel_date.isoformat() if travel_date else None,
@@ -1262,6 +1322,21 @@ class BestRouteSelector:
             # Hard walking constraints
             wk = c.get("walking_distance_km", 0.0)
             wt = c.get("walking_time_min", 0.0)
+            c_modes_set = {str(m).lower() for m in (c.get("modes") or [])}
+            req_modes_set = {str(m).lower() for m in (prefs.allowed_modes or [])}
+            wants_public_transit = bool(req_modes_set & {"bus", "train", "rail"})
+            if (
+                wants_public_transit
+                and req_modes_set != {"walking"}
+                and c_modes_set == {"walking"}
+                and max(wk, float(c.get("distance_km") or 0.0)) > DEFAULT_MAX_CONNECTOR_WALK_KM
+            ):
+                reasons.append(
+                    f"WALKING_ONLY_EXCEEDS_MAX_WALK_CONNECTOR: Public transport requested, but no bus/rail stop "
+                    f"is within {DEFAULT_MAX_CONNECTOR_WALK_KM:.1f} km (walking-only fallback "
+                    f"{max(wk, float(c.get('distance_km') or 0.0)):.2f} km)."
+                )
+                failed_keys.append("walking_only_no_transit")
             if prefs.max_walking_km is not None and wk > prefs.max_walking_km:
                 reasons.append(f"Walking distance ({wk:.2f} km) exceeds max_walking_km ({prefs.max_walking_km:.2f} km).")
                 failed_keys.append("max_walking")
@@ -1521,6 +1596,50 @@ class BestRouteSelector:
             prefs.custom_weights,
         )
 
+        # D5: Pre-populate weather_by_point once across all candidates when omitted
+        if weather_by_point is None and candidates_raw and hasattr(self.env_service, "weather_service"):
+            w_svc = self.env_service.weather_service
+            if hasattr(w_svc, "assess_point_weather"):
+                from datetime import datetime as _dt_cls, timedelta as _td_cls, timezone as _tz_cls
+                _sl_tz = _tz_cls(_td_cls(hours=5, minutes=30))
+                _dep_utc = (
+                    _dt_cls(prefs.travel_date.year, prefs.travel_date.month, prefs.travel_date.day, 8, 0, tzinfo=_sl_tz).astimezone(_tz_cls.utc)
+                    if prefs.travel_date is not None
+                    else None
+                )
+                pts_to_fetch: Dict[Tuple[float, float], Optional[_dt_cls]] = {}
+                for raw in candidates_raw:
+                    cand_elapsed = 0.0
+                    for seg in raw.get("segments", []):
+                        seg_t = seg.get("travel_time_min")
+                        seg_t_val = float(seg_t) if isinstance(seg_t, (int, float)) and math.isfinite(float(seg_t)) and float(seg_t) >= 0 else 0.0
+                        pts = seg.get("coords") or seg.get("coordinates") or []
+                        if not pts:
+                            fc, tc = seg.get("from_coord"), seg.get("to_coord")
+                            pts = [p for p in (fc, tc) if isinstance(p, (list, tuple)) and len(p) >= 2]
+                        if pts:
+                            mid = pts[len(pts) // 2]
+                            if isinstance(mid, (list, tuple)) and len(mid) >= 2:
+                                key = (round(float(mid[0]), 2), round(float(mid[1]), 2))
+                                if key not in pts_to_fetch and len(pts_to_fetch) < 12:
+                                    arr_dt = (_dep_utc + _td_cls(minutes=cand_elapsed + 0.5 * seg_t_val)) if _dep_utc is not None else None
+                                    pts_to_fetch[key] = arr_dt
+                        cand_elapsed += seg_t_val
+                if pts_to_fetch:
+                    populated: Dict[Tuple[float, float], Dict[str, Any]] = {}
+                    for key, arr_dt in pts_to_fetch.items():
+                        try:
+                            try:
+                                pa = w_svc.assess_point_weather(key[0], key[1], travel_date=prefs.travel_date, arrival_time_utc=arr_dt)
+                            except TypeError:
+                                pa = w_svc.assess_point_weather(key[0], key[1], travel_date=prefs.travel_date)
+                            if hasattr(pa, "to_dict"):
+                                populated[key] = pa.to_dict()
+                        except Exception:
+                            pass
+                    if populated:
+                        weather_by_point = populated
+
         # 1. Evaluate segment-level risk & route aggregation for every candidate
         evaluated: List[Dict[str, Any]] = []
         for idx, raw in enumerate(candidates_raw):
@@ -1591,14 +1710,26 @@ class BestRouteSelector:
                 w_score += cov_penalty
             c["weighted_score"] = round(w_score, 4)
 
-        feasible.sort(
-            key=lambda c: (
-                c["weighted_score"],
-                not c["is_pareto_optimal"],
-                -(c.get("data_coverage_pct") or 0.0),
-                c.get("travel_time_min") if c.get("travel_time_min") is not None else float("inf"),
+        if canonical_profile == "min_transfer":
+            feasible.sort(
+                key=lambda c: (
+                    int(c.get("transfers") if c.get("transfers") is not None else 999),
+                    float(c.get("route_risk") if c.get("route_risk") is not None else 100.0),
+                    float(c.get("travel_time_min") if c.get("travel_time_min") is not None else float("inf")),
+                    float(c.get("distance_km") if c.get("distance_km") is not None else float("inf")),
+                    float(c.get("total_cost_lkr") if c.get("total_cost_lkr") is not None else float("inf")),
+                    not c["is_pareto_optimal"],
+                )
             )
-        )
+        else:
+            feasible.sort(
+                key=lambda c: (
+                    c["weighted_score"],
+                    not c["is_pareto_optimal"],
+                    -(c.get("data_coverage_pct") or 0.0),
+                    c.get("travel_time_min") if c.get("travel_time_min") is not None else float("inf"),
+                )
+            )
 
         _PROFILE_TITLES = {
             "safest": "Safest Recommended Route",
