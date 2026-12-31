@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List
+import uuid
+from typing import Any, Dict, List, Optional
 
 from app.replanning.disruption_detection.complaint_detector import (
     ComplaintDetector,
@@ -189,6 +190,15 @@ class DisruptionDetector:
         detected_at = utc_now()
         rule_names = [rule["name"] for rule in triggered]
 
+        complaint_signal = signals.get("complaint") or {}
+        complaint_score = float(complaint_signal.get("complaint_score", 0.0) or 0.0)
+        complaint_explicit = bool(complaint_signal.get("explicit", False))
+        complaints_cfg = (
+            self.config.get("complaints", {}) if isinstance(self.config, dict) else {}
+        )
+        confirm_band_low = float(complaints_cfg.get("confirm_band_low", 0.3))
+        confirm_band_high = float(complaints_cfg.get("confirm_band_high", 0.7))
+
         disruptions: List[Disruption] = []
         for rule in triggered:
             raw_confidence = self.fusion_engine.source_score(
@@ -212,6 +222,20 @@ class DisruptionDetector:
                     )
                     continue
 
+            requires_confirmation = (
+                fused["requires_confirmation"] if apply_fusion else False
+            )
+            prompt_id: Optional[str] = None
+            is_maybe_complaint = (
+                rule["source"] == "complaint"
+                and not complaint_explicit
+                and confirm_band_low <= complaint_score <= confirm_band_high
+            )
+            if is_maybe_complaint:
+                # Additive to fusion: maybe-band complaints need user confirmation.
+                requires_confirmation = True
+                prompt_id = f"prompt-{uuid.uuid4().hex[:10]}"
+
             disruptions.append(
                 Disruption(
                     disruption_id=disruption_id,
@@ -221,9 +245,8 @@ class DisruptionDetector:
                     affected_element=affected_element,
                     reason=DisruptionReason(**rule["reason"]),
                     confidence=confidence,
-                    requires_confirmation=(
-                        fused["requires_confirmation"] if apply_fusion else False
-                    ),
+                    requires_confirmation=requires_confirmation,
+                    prompt_id=prompt_id,
                     detected_at=detected_at,
                     detected_by=DetectedBy(
                         rules=list(rule_names),

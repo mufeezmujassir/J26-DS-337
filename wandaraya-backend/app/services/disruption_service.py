@@ -34,6 +34,9 @@ def check(trip_context: Dict[str, Any]) -> DisruptionBatch:
     """Run disruption detection for a trip context."""
     context = trip_context or {}
     disruptions = detector.detect(context)
+    for disruption in disruptions:
+        if disruption.prompt_id and disruption.requires_confirmation:
+            store_pending_prompt(disruption, prompt_id=disruption.prompt_id)
     return DisruptionBatch(disruptions=disruptions, detected_at=utc_now())
 
 
@@ -104,11 +107,11 @@ def report(
     return disruption
 
 
-def store_pending_prompt(disruption: Disruption) -> str:
+def store_pending_prompt(disruption: Disruption, prompt_id: Optional[str] = None) -> str:
     """Store a maybe-disruption and return its prompt_id."""
-    prompt_id = _next_prompt_id()
-    _pending_prompts[prompt_id] = disruption
-    return prompt_id
+    resolved_prompt_id = prompt_id or _next_prompt_id()
+    _pending_prompts[resolved_prompt_id] = disruption
+    return resolved_prompt_id
 
 
 def get_pending_prompt(prompt_id: str) -> Optional[Disruption]:

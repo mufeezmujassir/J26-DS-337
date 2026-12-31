@@ -50,6 +50,8 @@ complaints:
     - "skip"
   max_message_chars: 2000
   explicit_score_floor: 0.8
+  confirm_band_low: 0.3
+  confirm_band_high: 0.7
   category_keywords:
     weather:
       - "rain"

@@ -53,6 +53,7 @@ class Disruption(BaseModel):
     reason: DisruptionReason
     confidence: float = Field(ge=0.0, le=1.0)
     requires_confirmation: bool
+    prompt_id: Optional[str] = None
     detected_at: datetime
     detected_by: Optional[DetectedBy] = None
 

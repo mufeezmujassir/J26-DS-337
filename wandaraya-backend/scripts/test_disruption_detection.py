@@ -2562,3 +2562,104 @@ def test_disruption_api_confirm_yes_no() -> None:
     no_body = no.json()
     assert no_body["accepted"] is False
     assert "disruption" not in no_body
+
+
+def test_detector_confirm_band_flags_maybe_complaint() -> None:
+    """Auto-scan complaint in confirm band gets prompt_id + requires_confirmation (I-6)."""
+    from app.services import disruption_service
+
+    disruption_service.reset_state_for_tests()
+    detector = DisruptionDetector()
+    detector.dedup_window_seconds = 0
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {
+        "rain_duration_hours": 0.0, "rain_intensity": "none",
+        "temperature_celsius": 28.0, "heat_warning": False,
+    }
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {
+        "is_open": True, "open_status": "open", "closure_flag": False,
+        "capacity_issue": False, "crowd_level": "low",
+    }
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {
+        "gps_deviation_km": 0.0, "time_delay_minutes": 0,
+        "off_route": False, "running_late": False,
+    }
+    # No complaint detector mock: use real detector for score/band logic.
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {"day": "Day 2", "activity_name": "Sigiriya climb", "time_slot": "09:00-11:00", "location": "Sigiriya", "is_outdoor": False},
+        "route_waypoints": [],
+        "chat_message": "lets go somewhere else instead",
+        "planner": {},
+        "complaint_explicit": False,
+    }
+
+    disruptions = detector.detect(context)
+    complaint_disruptions = [d for d in disruptions if d.source == "complaint"]
+    assert complaint_disruptions
+    maybe = complaint_disruptions[0]
+    assert maybe.requires_confirmation is True
+    assert maybe.prompt_id is not None
+    assert maybe.prompt_id.startswith("prompt-")
+
+
+def test_service_check_stores_confirm_band_prompt() -> None:
+    """Service.check stores maybe-complaint prompt for confirm endpoint (I-6)."""
+    from app.services import disruption_service
+
+    disruption_service.reset_state_for_tests()
+    original = disruption_service.detector
+    try:
+        detector = DisruptionDetector()
+        detector.dedup_window_seconds = 0
+        detector.weather_monitor = mock.Mock()
+        detector.weather_monitor.monitor.return_value = {
+            "rain_duration_hours": 0.0, "rain_intensity": "none",
+            "temperature_celsius": 28.0, "heat_warning": False,
+        }
+        detector.places_monitor = mock.Mock()
+        detector.places_monitor.monitor.return_value = {
+            "is_open": True, "open_status": "open", "closure_flag": False,
+            "capacity_issue": False, "crowd_level": "low",
+        }
+        detector.gps_monitor = mock.Mock()
+        detector.gps_monitor.monitor.return_value = {
+            "gps_deviation_km": 0.0, "time_delay_minutes": 0,
+            "off_route": False, "running_late": False,
+        }
+        disruption_service.detector = detector
+
+        context = {
+            "location": {"lat": 6.9, "lon": 79.8},
+            "place": {"name": "Sigiriya", "place_id": "p1"},
+            "itinerary": {"day": "Day 2", "activity_name": "Sigiriya climb", "time_slot": "09:00-11:00", "location": "Sigiriya", "is_outdoor": False},
+            "route_waypoints": [],
+            "chat_message": "lets go somewhere else instead",
+            "planner": {},
+            "complaint_explicit": False,
+        }
+
+        batch = disruption_service.check(context)
+        maybe = [d for d in batch.disruptions if d.prompt_id]
+        assert maybe
+        prompt_id = maybe[0].prompt_id
+        assert disruption_service.get_pending_prompt(prompt_id) is not None
+
+        yes = disruption_service.confirm(prompt_id, "yes")
+        assert yes["accepted"] is True
+        assert yes["disruption"].requires_confirmation is False
+
+        # No -> increments false positive counter
+        batch2 = disruption_service.check(context)
+        maybe2 = [d for d in batch2.disruptions if d.prompt_id]
+        assert maybe2
+        no = disruption_service.confirm(maybe2[0].prompt_id, "no")
+        assert no["accepted"] is False
+        assert disruption_service.false_positive_count() >= 1
+    finally:
+        disruption_service.detector = original
+        disruption_service.reset_state_for_tests()
