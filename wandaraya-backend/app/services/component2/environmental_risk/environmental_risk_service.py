@@ -797,6 +797,8 @@ class EnvironmentalRiskService:
         weather_snapshot: Optional[Dict[str, Any]] = None,
         buffer_meters: float = 1000.0,
         flood_snapshot: Optional[Dict[str, Any]] = None,
+        arrival_time_utc: Optional[datetime] = None,
+        mode_factors: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """
         Coordinate-based Segment-Level Risk Function: R_i = f(H_i, E_i, W_i, Q_i).
@@ -840,7 +842,13 @@ class EnvironmentalRiskService:
                 str(flood_snapshot.get("flood_warning_level", "NONE")),
                 bool(flood_snapshot.get("available", True)),
             )
-        cache_key = (rounded_pts, mode.lower(), req_date.isoformat(), w_snap_key, f_snap_key, round(buffer_meters, 0))
+        arr_bucket = (
+            arrival_time_utc.hour // 3
+            if (arrival_time_utc is not None and weather_snapshot is None)
+            else None
+        )
+        mf_key = tuple(sorted((str(k).lower(), round(float(v), 3)) for k, v in mode_factors.items())) if mode_factors else None
+        cache_key = (rounded_pts, mode.lower(), req_date.isoformat(), w_snap_key, f_snap_key, round(buffer_meters, 0), arr_bucket, mf_key)
         with _CACHE_LOCK:
             if cache_key in self._segment_risk_cache:
                 return dict(self._segment_risk_cache[cache_key])
@@ -885,7 +893,12 @@ class EnvironmentalRiskService:
         need_d = hasattr(self.elevation_service, "assess_point_terrain")
         if need_w or need_f or need_d:
             if need_w:
-                fut_w = _TELEMETRY_POOL.submit(self.weather_service.assess_point_weather, mid_pt[0], mid_pt[1], req_date)
+                def _call_weather(lat=mid_pt[0], lon=mid_pt[1], d=req_date, arr=arrival_time_utc):
+                    try:
+                        return self.weather_service.assess_point_weather(lat, lon, d, arrival_time_utc=arr)
+                    except TypeError:
+                        return self.weather_service.assess_point_weather(lat, lon, d)
+                fut_w = _TELEMETRY_POOL.submit(_call_weather)
             if need_f:
                 fut_f = _TELEMETRY_POOL.submit(self.flood_service.assess_point_flood, mid_pt[0], mid_pt[1], req_date)
             if need_d:
@@ -899,6 +912,9 @@ class EnvironmentalRiskService:
         vis_m: Optional[float] = None
         descs: List[str] = []
         is_severe_w = False
+        weather_provider = "UNAVAILABLE"
+        weather_ts_utc: Optional[str] = None
+        weather_horizon_days: Optional[int] = None
 
         if weather_snapshot is not None:
             weather_available = bool(weather_snapshot.get("available", True))
@@ -909,6 +925,14 @@ class EnvironmentalRiskService:
             vis_m = weather_snapshot.get("visibility_m")
             descs = list(weather_snapshot.get("weather_descriptions", []) or [])
             is_severe_w = str(weather_snapshot.get("risk_level", "NONE")).upper() in ("MODERATE", "HIGH")
+            weather_provider = str(weather_snapshot.get("provider") or ("SNAPSHOT" if weather_available else "UNAVAILABLE"))
+            weather_ts_utc = weather_snapshot.get("timestamp_utc")
+            if weather_ts_utc is None and weather_snapshot.get("fetched_at") is not None:
+                try:
+                    weather_ts_utc = datetime.fromtimestamp(float(weather_snapshot["fetched_at"]), tz=timezone.utc).isoformat()
+                except Exception:
+                    weather_ts_utc = None
+            weather_horizon_days = weather_snapshot.get("forecast_horizon_days")
         elif fut_w is not None:
             try:
                 wp = fut_w.result()
@@ -925,6 +949,14 @@ class EnvironmentalRiskService:
                     vis_m = wp.visibility_m
                     descs = list(wp.weather_descriptions or [])
                     is_severe_w = wp.risk_level in ("MODERATE", "HIGH")
+                    weather_provider = str(getattr(wp, "provider", "UNAVAILABLE") or "UNAVAILABLE")
+                    weather_horizon_days = getattr(wp, "forecast_horizon_days", None)
+                    fetched_at = getattr(wp, "fetched_at", None)
+                    if fetched_at is not None:
+                        try:
+                            weather_ts_utc = datetime.fromtimestamp(float(fetched_at), tz=timezone.utc).isoformat()
+                        except Exception:
+                            weather_ts_utc = None
             except Exception:
                 weather_available = False
                 weather_status = "UNKNOWN"
@@ -1001,8 +1033,10 @@ class EnvironmentalRiskService:
             uncertainty_penalty = 6.0
 
         # 4. Region-Fair Calibration: R_i = f(H_i, E_i, W_i, Q_i)
+        # Neutral mode factor (1.00) by default: no empirically calibrated mode-specific multiplier
+        # exists for Sri Lanka rail vs road vs bus; optional mode_factors allows sensitivity testing.
         m_str = mode.lower()
-        mode_factor = 0.70 if m_str == "rail" else (0.88 if m_str in ("road", "car") else 1.00)
+        mode_factor = float(mode_factors.get(m_str, 1.00)) if mode_factors else 1.00
 
         if has_geo_data:
             regime = "GEOTECHNICAL_AND_WEATHER"
@@ -1070,6 +1104,11 @@ class EnvironmentalRiskService:
             "safety_score": safety_sc,
             "lhzm_covered": lhzm_covered,
             "weather_available": weather_available,
+            "weather_provider": weather_provider,
+            "weather_timestamp_utc": weather_ts_utc,
+            "weather_visibility_m": round(float(vis_m), 1) if vis_m is not None else None,
+            "weather_forecast_horizon_days": weather_horizon_days,
+            "mode_factor_applied": round(mode_factor, 3),
             "dem_elevation_m": round(dem_elev_m, 1) if dem_elev_m is not None else None,
             "dem_slope_degrees": round(dem_slope_deg, 2) if dem_slope_deg is not None else None,
             "dem_terrain_class": dem_terrain_cls,
