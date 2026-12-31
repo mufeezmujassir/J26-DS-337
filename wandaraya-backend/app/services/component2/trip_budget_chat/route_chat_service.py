@@ -69,6 +69,8 @@ class RouteChatbotService:
                 "max_transfers": None,
                 "travel_date": None,
                 "return_date": None,
+                "return_mode_policy": "auto",  # "consistent_with_outbound" | "independent" | "auto"
+                "return_mode_fallback_note": None,
                 "avoid_high_susceptibility": False,
                 "avoid_known_hazards": False,
                 "created_at": datetime.now(timezone.utc).isoformat(),
@@ -384,7 +386,11 @@ class RouteChatbotService:
         session["last_result"] = opt_res
 
         # Independently calculate return journey when trip_days >= 2 (never assume return_fare == outbound_fare)
+        # Supports two explicit journey policies:
+        # - "consistent_with_outbound": keeps outbound mode (default when outbound is private CAR/BIKE or explicitly requested)
+        # - "independent": optimizes reverse direction across all allowed modes
         return_opt_res: Optional[Dict[str, Any]] = None
+        session["return_mode_fallback_note"] = None
         if int(session.get("trip_days") or 1) >= 2:
             try:
                 ret_payload = dict(payload)
@@ -392,15 +398,39 @@ class RouteChatbotService:
                 ret_payload["destination"] = payload["origin"]
                 if session.get("return_date"):
                     ret_payload["travel_date"] = session["return_date"]
+
+                out_modes = [
+                    str(m).lower()
+                    for m in ((opt_res.get("recommended_route") or {}).get("modes") or [])
+                    if str(m).lower() not in ("walking", "transfer", "")
+                ]
+                policy = str(session.get("return_mode_policy") or "auto").lower()
+                use_consistent = (
+                    policy == "consistent_with_outbound"
+                    or (policy == "auto" and any(m in ("car", "bike") for m in out_modes))
+                )
+                if use_consistent and out_modes:
+                    ret_payload["transport_modes"] = list(out_modes)
+                    ret_payload["allowed_modes"] = list(out_modes)
+
                 return_opt_res = await optimizer_fn(ret_payload)
-                if session.get("public_preferred_fallback") and (
-                    not return_opt_res or return_opt_res.get("status") == "NO_FEASIBLE_ROUTE" or not return_opt_res.get("recommended_route")
-                ):
-                    ret_fb = dict(ret_payload)
-                    ret_fb["transport_modes"] = list(ALL_MODES)
-                    ret_fb["allowed_modes"] = list(ALL_MODES)
-                    ret_fb.pop("excluded_modes", None)
-                    return_opt_res = await optimizer_fn(ret_fb)
+                if (not return_opt_res or return_opt_res.get("status") == "NO_FEASIBLE_ROUTE" or not return_opt_res.get("recommended_route")):
+                    if use_consistent and out_modes:
+                        ret_fb = dict(ret_payload)
+                        ret_fb["transport_modes"] = list(ALL_MODES)
+                        ret_fb["allowed_modes"] = list(ALL_MODES)
+                        ret_fb.pop("excluded_modes", None)
+                        return_opt_res = await optimizer_fn(ret_fb)
+                        session["return_mode_fallback_note"] = (
+                            f"Consistent return mode ({', '.join(m.upper() for m in out_modes)}) was unavailable on the return journey; "
+                            "showing the best feasible alternative mode."
+                        )
+                    elif session.get("public_preferred_fallback"):
+                        ret_fb = dict(ret_payload)
+                        ret_fb["transport_modes"] = list(ALL_MODES)
+                        ret_fb["allowed_modes"] = list(ALL_MODES)
+                        ret_fb.pop("excluded_modes", None)
+                        return_opt_res = await optimizer_fn(ret_fb)
             except Exception as exc:
                 logger.warning(f"Independent return-route calculation failed: {exc}")
 
@@ -881,6 +911,8 @@ class RouteChatbotService:
                 "risk_confidence": ret_rec_full.get("risk_confidence"),
                 "transfers": ret_rec_full.get("transfers", 0),
                 "fare_source": (ret_rec_full.get("data_quality") or {}).get("cost_status"),
+                "return_mode_policy": session.get("return_mode_policy", "auto"),
+                "return_mode_fallback_note": session.get("return_mode_fallback_note"),
                 "coordinates_count": len(ret_rec_full.get("coordinates") or []),
                 "steps": ret_steps,
                 "segments": [
@@ -1152,13 +1184,17 @@ class RouteChatbotService:
             wx_score_v = wx_info.get("score_0_100")
             wx_avail = wx_info.get("weather_forecast_available", wx_score_v is not None)
             wx_tdate = wx_info.get("travel_date")
+            wx_basis_note = ""
             if not wx_avail or wx_score_v is None:
                 wx_score_txt = (
                     f"Forecast Unavailable for {wx_tdate or 'requested date'} (outside forecast horizon — NOT assumed zero risk)"
                 )
             else:
-                wx_score_txt = f"Numerical Score **{wx_score_v}/100** (Peak {wx_info.get('peak_segment_score', 0)}/100"
-            wx_basis_note = ""
+                wx_prov = wx_info.get("provider")
+                prov_tag = f", Provider: `{wx_prov}`" if wx_prov and wx_prov != "UNAVAILABLE" else ""
+                wx_vis_note = f" — {wx_info['visibility_disclosure']}" if wx_info.get("visibility_disclosure") else ""
+                wx_score_txt = f"Numerical Score **{wx_score_v}/100** (Peak {wx_info.get('peak_segment_score', 0)}/100{prov_tag}"
+                wx_basis_note = f"{wx_vis_note}"
             if wx_w_st == "ACTIVE_WARNING" and (wx_score_v is None or float(wx_score_v or 0.0) == 0.0):
                 wx_valid_td = wx_info.get("valid_for_travel_date", False)
                 if not wx_valid_td and wx_tdate:
@@ -1477,16 +1513,17 @@ class RouteChatbotService:
             session["excluded_modes"] = ["car", "bike"]
             session["public_preferred_fallback"] = False
             return
+        has_car_kw = bool(re.search(r"\b(car|drive|driving|taxi|cab|rental)\b", t))
         if (
             "public" in t
-            or (re.search(r"\btrains?\b", t) and re.search(r"\bbus(?:es)?\b", t))
-        ) and (has_conditional_fallback or "prefer" in t):
+            or (re.search(r"\btrains?\b", t) and re.search(r"\bbus(?:es)?\b", t) and not has_car_kw)
+        ) and (has_conditional_fallback or ("prefer" in t and not has_car_kw)):
             session["allowed_modes"] = ["bus", "train", "walking"]
             session["excluded_modes"] = ["car", "bike"]
             session["public_preferred_fallback"] = has_conditional_fallback
             return
         if (
-            re.search(r"\b(all\s+modes|all\s+transport|multimodal|any\s+mode|any\s+transport)\b", t)
+            re.search(r"\b(all\s+modes|all\s+transport\s+modes|multimodal|any\s+mode|any\s+transport\s+mode)\b", t)
             or "include other transport" in t
             or "other transport modes" in t
         ):
@@ -1494,7 +1531,7 @@ class RouteChatbotService:
             session["excluded_modes"] = []
             session["public_preferred_fallback"] = False
             return
-        if "public" in t or (re.search(r"\btrains?\b", t) and re.search(r"\bbus(?:es)?\b", t)):
+        if "public" in t or (re.search(r"\btrains?\b", t) and re.search(r"\bbus(?:es)?\b", t) and not has_car_kw):
             session["allowed_modes"] = ["bus", "train", "walking"]
             session["excluded_modes"] = ["car", "bike"]
             session["public_preferred_fallback"] = False
@@ -1523,6 +1560,13 @@ class RouteChatbotService:
 
     def _apply_preference_answer(self, session: Dict[str, Any], text: str) -> None:
         t = text.lower()
+        # Strip secondary "also show ... alternatives" clauses so they never override the primary preference
+        t_primary = re.sub(
+            r"\b(?:but\s+)?(?:also\s+)?(?:show|include|display|list)\s+(?:the\s+)?[^.;\n]*?\balternatives?\b",
+            " ",
+            t,
+        )
+        t = t_primary if t_primary.strip() else t
 
         def _map_pref_kw(kw: str) -> str:
             if "balanc" in kw or "overall" in kw:
@@ -1544,9 +1588,9 @@ class RouteChatbotService:
         # 1. Explicit preference/goal/switch phrases take precedence; if conflicting
         #    explicit preferences appear, the last explicit instruction wins.
         explicit_matches = list(re.finditer(
-            r"(?:\b(?:priorit(?:ize|ise)|prefer|choose|select|want|recommend|show|switch\s+to|goal\s*[:=]?|preference\s*[:=]?)\s+(?:the\s+|a\s+)?)"
+            r"(?:\b(?:priorit(?:ize|ise)|prefer|choose|select|find|want|recommend|show|switch\s+to|goal\s*[:=]?|preference\s*[:=]?)\s+(?:the\s+|a\s+)?)"
             r"(best[- ]balanced|balanced|best\s+overall|safest|safe|fastest|fast|quickest|cheapest|cheap|lowest[- ]cost|shortest|short|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\b"
-            r"|\b(best[- ]balanced|balanced|best\s+overall|safest|fastest|cheapest|shortest|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\s+(?:route|option|way|path|journey)\b",
+            r"|\b(best[- ]balanced|balanced|best\s+overall|safest|fastest|cheapest|shortest|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\s+(?:feasible\s+)?(?:route|option|way|path|journey)\b",
             t,
         ))
         if explicit_matches:
