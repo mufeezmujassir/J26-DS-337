@@ -2373,3 +2373,69 @@ def test_detector_different_element_gets_different_id() -> None:
     second = detector.detect(ctx_b)
     assert first and second
     assert first[0].disruption_id != second[0].disruption_id
+
+
+def test_disruption_adapter_output_shape() -> None:
+    """Adapter returns the replanner-compatible disruption dict (I-4)."""
+    from app.replanning.disruption_detection.adapter import disruption_to_replanner_dict
+
+    disruption = Disruption(
+        disruption_id="rain-3h-outdoor-sigiriya-climb-day-2",
+        source="weather",
+        category="weather",
+        severity="step",
+        affected_element=AffectedElement(
+            activity_name="Sigiriya climb",
+            time_slot="09:00-11:00",
+            day="Day 2",
+            location="Sigiriya",
+        ),
+        reason=DisruptionReason(short="Rain", description="Heavy rain", details="rule=rain_3h_outdoor"),
+        confidence=0.9,
+        requires_confirmation=False,
+        detected_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        detected_by=None,
+    )
+
+    payload = disruption_to_replanner_dict(disruption)
+
+    assert payload["disruption_id"] == "rain-3h-outdoor-sigiriya-climb-day-2"
+    assert payload["severity"] == "step"
+    assert payload["source"] == "weather"
+    assert payload["category"] == "weather"
+    assert isinstance(payload["affected_element"], dict)
+    assert payload["affected_element"]["activity_name"] == "Sigiriya climb"
+    assert payload["affected_element"]["time_slot"] == "09:00-11:00"
+    assert payload["affected_element"]["day"] == "Day 2"
+    assert payload["affected_element"]["location"] == "Sigiriya"
+
+
+def test_disruption_adapter_replanner_extracts_affected() -> None:
+    """Replanner can extract affected element from adapter output (I-4)."""
+    from app.replanning.disruption_detection.adapter import disruption_to_replanner_dict
+    from app.replanning.dynamic_replanning.replanner import DynamicReplanner
+
+    disruption = Disruption(
+        disruption_id="attraction-closed-sigiriya-climb-day-2",
+        source="places",
+        category="attraction",
+        severity="step",
+        affected_element=AffectedElement(
+            activity_name="Sigiriya climb",
+            time_slot="09:00-11:00",
+            day="Day 2",
+            location="Sigiriya",
+        ),
+        reason=DisruptionReason(short="Closed", description="Closed", details="rule=attraction_closed"),
+        confidence=0.8,
+        requires_confirmation=False,
+        detected_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+    )
+
+    payload = disruption_to_replanner_dict(disruption)
+    affected = DynamicReplanner._extract_affected(payload)
+
+    assert affected.activity_name == "Sigiriya climb"
+    assert affected.time_slot == "09:00-11:00"
+    assert affected.day == "Day 2"
+    assert affected.location == "Sigiriya"
