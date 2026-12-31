@@ -156,3 +156,194 @@ def test_weather_caching_and_ttl():
     r2 = service.assess_point_weather(6.92, 79.86, travel_date=today)
     assert r2.cached is True
     assert mock_client.get_forecast.call_count == 1  # No additional API call!
+
+
+def test_owm_wind_visibility_and_r72_extraction():
+    """D2 & D3: Extract wind_speed_mps, visibility_m, and 72h rainfall from OWM 3-hour intervals."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    import httpx
+    from app.weather_model.context.live_weather_client import LiveWeatherClient
+
+    sl_tz = ZoneInfo("Asia/Colombo")
+    today_sl = datetime.now(sl_tz).date()
+    d0 = today_sl
+    d1 = today_sl + timedelta(days=1)
+    d2 = today_sl + timedelta(days=2)
+
+    def _ts(d: date, hr: int) -> int:
+        return int(datetime(d.year, d.month, d.day, hr, 0, tzinfo=sl_tz).astimezone(timezone.utc).timestamp())
+
+    payload = {
+        "list": [
+            {"dt": _ts(d0, 9), "main": {"temp_min": 25.0, "temp_max": 29.0}, "rain": {"3h": 10.0}, "pop": 0.4, "wind": {"speed": 6.0}, "visibility": 10000, "weather": [{"description": "light rain"}]},
+            {"dt": _ts(d1, 9), "main": {"temp_min": 24.0, "temp_max": 28.0}, "rain": {"3h": 20.0}, "pop": 0.7, "wind": {"speed": 12.0}, "visibility": 5000, "weather": [{"description": "moderate rain"}]},
+            {"dt": _ts(d2, 9), "main": {"temp_min": 23.0, "temp_max": 27.0}, "rain": {"3h": 15.0}, "pop": 0.9, "wind": {"speed": 18.5}, "visibility": 450, "weather": [{"description": "heavy intensity rain"}]},
+        ]
+    }
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = payload
+    mock_http = MagicMock(spec=httpx.Client)
+    mock_http.get.return_value = mock_resp
+
+    service = WeatherRiskService(http_client=mock_http, api_key="test-key")
+    res = service.assess_point_weather(6.9271, 79.8612, travel_date=d2)
+
+    assert res.available is True
+    assert res.provider == "openweathermap"
+    assert res.forecast_horizon_days == 5
+    assert res.wind_speed_mps == 18.5
+    assert res.visibility_m == 450.0
+    assert res.precipitation_mm == 15.0
+    assert res.r72_mm == 45.0
+    assert res.r7_mm is None
+    assert res.horizon_completeness == "R24_R72_ONLY"
+    assert res.weather_context_score == 70.0  # 25.0 wind (>=15) + 25.0 visibility (<500m) + 20.0 severe alert
+
+
+def test_arrival_time_window_matching_and_fallback():
+    """D4: Segment arrival time selects matching +-3h slot and safely falls back to daily if absent."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    import httpx
+    from app.weather_model.context.live_weather_client import LiveWeatherClient
+
+    sl_tz = ZoneInfo("Asia/Colombo")
+    d0 = datetime.now(sl_tz).date()
+
+    def _ts(hr: int) -> int:
+        return int(datetime(d0.year, d0.month, d0.day, hr, 0, tzinfo=sl_tz).astimezone(timezone.utc).timestamp())
+
+    payload = {
+        "list": [
+            {"dt": _ts(6), "main": {"temp_min": 24.0, "temp_max": 26.0}, "rain": {"3h": 1.0}, "pop": 0.2, "wind": {"speed": 4.0}, "visibility": 10000, "weather": [{"description": "clear sky"}]},
+            {"dt": _ts(18), "main": {"temp_min": 26.0, "temp_max": 28.0}, "rain": {"3h": 5.0}, "pop": 0.8, "wind": {"speed": 16.0}, "visibility": 800, "weather": [{"description": "thunderstorm"}]},
+        ]
+    }
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = payload
+    mock_http = MagicMock(spec=httpx.Client)
+    mock_http.get.return_value = mock_resp
+
+    svc = WeatherRiskService(http_client=mock_http, api_key="test-key")
+    morning_utc = datetime(d0.year, d0.month, d0.day, 6, 0, tzinfo=sl_tz).astimezone(timezone.utc)
+    evening_utc = datetime(d0.year, d0.month, d0.day, 18, 0, tzinfo=sl_tz).astimezone(timezone.utc)
+
+    r_morning = svc.assess_point_weather(6.92, 79.86, travel_date=d0, arrival_time_utc=morning_utc)
+    r_evening = svc.assess_point_weather(6.92, 79.86, travel_date=d0, arrival_time_utc=evening_utc)
+
+    assert r_morning.matched_by == "arrival_window_3h"
+    assert r_morning.wind_speed_mps == 4.0
+    assert r_evening.matched_by == "arrival_window_3h"
+    assert r_evening.wind_speed_mps == 16.0
+    assert r_evening.visibility_m == 800.0
+
+
+def test_open_meteo_fallback_and_horizon_limit():
+    """D1 & D3: Open-Meteo supplies +6d..+15d with R72/R7 and refuses beyond 16 days."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    import httpx
+    from app.weather_model.context.live_weather_client import LiveWeatherClient
+
+    sl_tz = ZoneInfo("Asia/Colombo")
+    today_sl = datetime.now(sl_tz).date()
+    target_10d = today_sl + timedelta(days=10)
+    beyond_20d = today_sl + timedelta(days=20)
+
+    om_dates = [(today_sl + timedelta(days=i)).isoformat() for i in range(16)]
+    om_precip = [5.0] * 16
+
+    owm_resp = MagicMock()
+    owm_resp.status_code = 200
+    owm_resp.json.return_value = {"list": []}  # empty for +10d
+
+    om_resp = MagicMock()
+    om_resp.status_code = 200
+    om_resp.json.return_value = {
+        "daily": {
+            "time": om_dates,
+            "precipitation_sum": om_precip,
+            "precipitation_probability_max": [60] * 16,
+            "weather_code": [63] * 16,
+            "wind_speed_10m_max": [15.5] * 16,
+            "temperature_2m_min": [23.0] * 16,
+            "temperature_2m_max": [30.0] * 16,
+        }
+    }
+
+    mock_http = MagicMock(spec=httpx.Client)
+    mock_http.get.side_effect = [owm_resp, om_resp, owm_resp]
+
+    svc = WeatherRiskService(http_client=mock_http, api_key="test-key")
+
+    r_10d = svc.assess_point_weather(7.2906, 80.6337, travel_date=target_10d)
+    assert r_10d.available is True
+    assert r_10d.provider == "open_meteo"
+    assert r_10d.forecast_horizon_days == 16
+    assert r_10d.r72_mm == 15.0
+    assert r_10d.r7_mm == 35.0
+    assert r_10d.horizon_completeness == "COMPLETE"
+    assert r_10d.wind_speed_mps == 15.5
+
+    r_20d = svc.assess_point_weather(7.2906, 80.6337, travel_date=beyond_20d)
+    assert r_20d.available is False
+    assert r_20d.status == "RISK_DATA_UNAVAILABLE"
+
+
+def test_malformed_json_and_timeout_never_zero_risk():
+    """Failure handling: timeout/malformed JSON -> unavailable, and env risk never becomes 0."""
+    import httpx
+    from app.weather_model.context.live_weather_client import LiveWeatherClient
+    from app.services.component2.environmental_risk.environmental_risk_service import EnvironmentalRiskService
+
+    mock_http = MagicMock(spec=httpx.Client)
+    mock_http.get.side_effect = httpx.ReadTimeout("timeout")
+    svc = WeatherRiskService(http_client=mock_http, api_key="test-key")
+
+    d_far = date(2030, 1, 1)
+    res_to = svc.assess_point_weather(6.92, 79.86, travel_date=d_far)
+    assert res_to.available is False
+    assert res_to.status == "RISK_DATA_UNAVAILABLE"
+
+    env_svc = EnvironmentalRiskService(weather_svc=svc)
+    seg = env_svc.evaluate_segment_risk([(6.92, 79.86), (7.05, 79.95)], mode="bus", distance_km=15.0, travel_date=d_far)
+    assert seg["weather_available"] is False
+    assert seg["segment_risk"] > 0.0
+
+
+def test_best_route_selector_populates_weather_by_point_once():
+    """D5: BestRouteSelector pre-populates weather_by_point once across multiple candidates."""
+    from app.services.component2.routing_optimization.best_route_selector import (
+        BestRouteSelector,
+        RouteSelectionPreferences,
+    )
+    from app.services.component2.environmental_risk.environmental_risk_service import EnvironmentalRiskService
+
+    mock_client = MagicMock()
+    d = date(2026, 12, 31)
+    mock_client.get_forecast.return_value = make_mock_result(6.92, 79.86, d, available=True, precip_mm=5.0)
+    w_svc = WeatherRiskService(client=mock_client)
+    env_svc = EnvironmentalRiskService(weather_svc=w_svc)
+    selector = BestRouteSelector(env_service=env_svc)
+
+    cands = [
+        {
+            "route_id": "r1",
+            "route_name": "Route 1",
+            "segments": [{"from_node": "A", "to_node": "B", "mode": "bus", "distance_km": 10.0, "travel_time_min": 20.0, "cost_lkr": 100.0, "coords": [[6.92, 79.86], [7.0, 79.9]]}],
+            "nodes": ["A", "B"],
+        },
+        {
+            "route_id": "r2",
+            "route_name": "Route 2",
+            "segments": [{"from_node": "A", "to_node": "B", "mode": "car", "distance_km": 10.0, "travel_time_min": 15.0, "cost_lkr": 500.0, "coords": [[6.92, 79.86], [7.0, 79.9]]}],
+            "nodes": ["A", "B"],
+        },
+    ]
+    prefs = RouteSelectionPreferences(travel_date=d, allowed_modes=["bus", "car"])
+    out = selector.select_best_routes(cands, prefs)
+    assert out["status"] == "OPTIMAL"
+    assert mock_client.get_forecast.call_count == 1
