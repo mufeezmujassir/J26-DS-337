@@ -473,17 +473,30 @@ class RouteChatbotService:
                     if str(m).lower() not in ("walking", "transfer", "")
                 ]
                 policy = str(session.get("return_mode_policy") or "auto").lower()
+                out_is_private = any(m in ("car", "bike") for m in out_modes)
+                out_is_public = any(m in ("bus", "rail", "train") for m in out_modes) and not out_is_private
                 use_consistent = (
                     policy == "consistent_with_outbound"
-                    or (policy == "auto" and any(m in ("car", "bike") for m in out_modes))
+                    or (policy == "auto" and out_is_private)
                 )
+                use_public_return = (policy == "auto" and out_is_public)
                 if use_consistent and out_modes:
                     ret_payload["transport_modes"] = list(out_modes)
                     ret_payload["allowed_modes"] = list(out_modes)
+                elif use_public_return:
+                    base_allowed = list(ret_payload.get("allowed_modes") or ret_payload.get("transport_modes") or ALL_MODES)
+                    pub_allowed = [m for m in base_allowed if str(m).lower() not in ("car", "bike")]
+                    if not pub_allowed:
+                        pub_allowed = ["bus", "train", "walking"]
+                    ret_payload["transport_modes"] = list(pub_allowed)
+                    ret_payload["allowed_modes"] = list(pub_allowed)
+                    excl = set(str(m).lower() for m in (ret_payload.get("excluded_modes") or []))
+                    excl.update({"car", "bike"})
+                    ret_payload["excluded_modes"] = sorted(excl)
 
                 return_opt_res = await optimizer_fn(ret_payload)
                 if (not return_opt_res or return_opt_res.get("status") == "NO_FEASIBLE_ROUTE" or not return_opt_res.get("recommended_route")):
-                    if use_consistent and out_modes:
+                    if (use_consistent or use_public_return) and out_modes:
                         ret_fb = dict(ret_payload)
                         ret_fb["transport_modes"] = list(ALL_MODES)
                         ret_fb["allowed_modes"] = list(ALL_MODES)
@@ -594,8 +607,20 @@ class RouteChatbotService:
                     ),
                 )
                 rec_obj = opt_res.get("recommended_route") or {}
+                ret_obj_budget = (return_opt_res or {}).get("recommended_route") or {}
                 rec_cost = float(rec_obj.get("total_cost_lkr") or 0.0)
                 uses_car = "car" in [str(m).lower() for m in (rec_obj.get("modes") or [])]
+                ret_uses_car = "car" in [str(m).lower() for m in (ret_obj_budget.get("modes") or [])]
+                _est_cost_statuses = {"ESTIMATED", "ESTIMATED_FALLBACK", "MIXED_SCHEDULED_AND_ESTIMATED"}
+                out_cost_status = str((rec_obj.get("data_quality") or {}).get("cost_status") or "").upper()
+                ret_cost_status = str((ret_obj_budget.get("data_quality") or {}).get("cost_status") or "").upper()
+                transport_has_estimated = bool(
+                    uses_car
+                    or ret_uses_car
+                    or (out_cost_status in _est_cost_statuses)
+                    or (ret_cost_status in _est_cost_statuses)
+                    or (rental_info and rental_info.get("status") == "ESTIMATED")
+                )
                 day_plan_rows = itinerary.get("day_by_day_plan") or []
                 if day_plan_rows:
                     rt_dist = round(sum(float(d.get("distance_km") or 0.0) for d in day_plan_rows), 2)
@@ -621,7 +646,7 @@ class RouteChatbotService:
                     max_budget_lkr=session.get("max_budget_lkr"),
                     days=days_cnt,
                     guests=pax_cnt,
-                    transport_is_estimated=bool(uses_car or (rental_info and rental_info.get("status") == "ESTIMATED")),
+                    transport_is_estimated=transport_has_estimated,
                     extra_unverified_items=extra_unverified,
                 )
                 itinerary["accommodation_recommendations"] = accom_res
