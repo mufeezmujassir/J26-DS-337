@@ -382,3 +382,257 @@ def test_p0_chat_missing_and_invalid_locations_return_helpful_guidance():
         )
         assert r_inv.status_code == 200
         assert "couldn't locate" in r_inv.json().get("bot_message", "").lower()
+
+
+# ---------------------------------------------------------------------------
+# Improvement B & C: NTC Fare Calibration/Provenance & Rural Bus OCR Coverage
+# ---------------------------------------------------------------------------
+
+
+def test_improvement_b_ntc_calibrated_fallback_short_medium_long_mape_under_5pct():
+    """Improvement B: Calibrated NTC stage fallback achieves <5% MAPE across short, medium, and long Sri Lanka corridors."""
+    import statistics
+    from app.services.component2.transit_timetables.fare_verifier import (
+        NTC_NORMAL_TARIFF_EFFECTIVE_DATE,
+        estimate_ntc_bus_fare,
+    )
+
+    ref_corridors = [
+        # Short
+        ("Colombo -> Negombo", 38.0, 115.0),
+        # Medium
+        ("Colombo -> Kurunegala", 94.0, 240.0),
+        ("Colombo -> Kandy", 115.0, 290.0),
+        ("Colombo -> Galle", 116.4, 295.0),
+        ("Colombo -> Matara", 160.0, 410.0),
+        # Long
+        ("Colombo -> Anuradhapura", 205.0, 520.0),
+        ("Colombo -> Badulla", 230.0, 580.0),
+        ("Colombo -> Trincomalee", 265.0, 660.0),
+        ("Colombo -> Batticaloa", 314.0, 780.0),
+        ("Colombo -> Jaffna", 395.0, 980.0),
+    ]
+    pct_errs = []
+    for _name, dist_km, ref_lkr in ref_corridors:
+        est = estimate_ntc_bus_fare(dist_km, service_type="normal")
+        assert est["fare_status"] == "ESTIMATED_FALLBACK"
+        assert est["is_estimated_fallback"] is True
+        assert est["is_confirmed_price"] is False
+        assert est["fare_effective_date"] == NTC_NORMAL_TARIFF_EFFECTIVE_DATE
+        assert est["fare_source"] == "NTC_STAGE_DISTANCE_FALLBACK_MODEL"
+        pct_errs.append(100.0 * abs(est["fare_lkr"] - ref_lkr) / ref_lkr)
+
+    mape = statistics.mean(pct_errs)
+    assert mape < 5.0, f"Expected calibrated NTC fallback MAPE < 5.0%, got {mape:.2f}%"
+
+
+def test_improvement_b_fare_verifier_never_labels_fallback_as_confirmed():
+    """Improvement B: Fallback bus estimates must be tagged ESTIMATED_FALLBACK with verified=False and effective date."""
+    from app.services.component2.transit_timetables.fare_verifier import (
+        FareVerifier,
+        classify_fare_provenance,
+    )
+
+    fv = FareVerifier(api_key="")  # deterministic offline verification path
+    res = fv.verify_fares(
+        origin="Colombo",
+        destination="Kandy",
+        distance_km=115.0,
+        train_fares={"3rd_class_rs": 240.0, "2nd_class_rs": 500.0},
+        bus_fare=305.30,
+        bus_is_fallback_estimate=True,
+    )
+    assert res["status"] == "ESTIMATED_FALLBACK"
+    assert res["fare_status"] == "ESTIMATED_FALLBACK"
+    assert res["is_estimated_fallback"] is True
+    assert res["verified"] is False
+    assert res["fare_effective_date"] == "2024-07-01"
+    assert "not a confirmed" in res["analysis_text"].lower()
+
+    p_ver = classify_fare_provenance(521.0, source_dataset="bus_fares_clean", is_estimated_fallback=False, mode="bus")
+    assert p_ver["fare_status"] == "VERIFIED_OFFICIAL_TABLE"
+    assert p_ver["is_confirmed_price"] is True
+
+    p_est = classify_fare_provenance(305.30, source_dataset="NTC_STAGE_DISTANCE_FALLBACK_MODEL", is_estimated_fallback=True, mode="bus")
+    assert p_est["fare_status"] == "ESTIMATED_FALLBACK"
+    assert p_est["is_confirmed_price"] is False
+
+    p_unavail = classify_fare_provenance(None, mode="bus")
+    assert p_unavail["fare_status"] == "UNAVAILABLE"
+    assert p_unavail["is_confirmed_price"] is False
+
+
+def test_improvement_c_bus_graph_loads_verified_rural_ocr_hubs_with_fare_provenance():
+    """Improvement C: BusGraphLoader resolves verified Sinhala OCR rural towns from bus_fares_clean.csv with fare metadata."""
+    from app.services.graph import MultimodalGraph
+    from app.services.component2.transit_timetables.bus_graph_loader import BusGraphLoader
+
+    g = MultimodalGraph()
+    loader = BusGraphLoader()
+    edge_count = loader.load_into_graph(g)
+    assert edge_count > 100
+
+    node_ids = set(g.nodes.keys())
+    # Verified rural hubs present in NTC bus_fares_clean.csv must now be represented in the bus graph
+    for expected_hub in ("bus_ratnapura", "bus_monaragala", "bus_hatton", "bus_buttala", "bus_mannar", "bus_kalmunai"):
+        assert expected_hub in node_ids, f"Expected verified rural NTC hub {expected_hub} in bus graph"
+
+    # Every loaded bus edge must carry explicit fare provenance and effective date
+    checked = 0
+    for nid in list(g.nodes.keys())[:40]:
+        for edge in g.get_all_edges_from(nid):
+            attrs = edge.attributes
+            assert attrs.get("fare_status") in ("VERIFIED_OFFICIAL_TABLE", "ESTIMATED_FALLBACK")
+            assert attrs.get("fare_effective_date") == "2024-07-01"
+            assert "is_estimated_fallback" in attrs
+            checked += 1
+            if checked >= 50:
+                break
+        if checked >= 50:
+            break
+    assert checked >= 50
+
+
+def test_followup_1_repricer_uses_calibrated_ntc_and_preserves_verified_vs_fallback():
+    """Follow-Up 1: reprice_transit_segments_with_official_tariffs uses estimate_ntc_bus_fare for fallback segments while preserving VERIFIED_OFFICIAL_TABLE segments."""
+    from app.services.component2.transit_timetables.fare_verifier import estimate_ntc_bus_fare
+    from app.services.component2.transit_timetables.rail_graph_loader import (
+        reprice_transit_segments_with_official_tariffs,
+    )
+
+    # 1. Fallback bus segment -> calibrated post-2024 NTC estimate, tagged ESTIMATED_FALLBACK (not confirmed)
+    fb_seg = {"mode": "bus", "distance_km": 115.0, "fare_lkr": 521.0}
+    fares_fb, total_fb = reprice_transit_segments_with_official_tariffs([fb_seg])
+    expected_fb = float(estimate_ntc_bus_fare(115.0, service_type="normal")["fare_lkr"])
+    assert fares_fb == [expected_fb]
+    assert total_fb == expected_fb
+    assert fb_seg["fare_status"] == "ESTIMATED_FALLBACK"
+    assert fb_seg["is_estimated_fallback"] is True
+    assert fb_seg["is_confirmed_price"] is False
+    assert fb_seg["fare_effective_date"] == "2024-07-01"
+
+    # 2. Verified official table bus segment -> preserved intact without overwriting
+    ver_seg = {
+        "mode": "bus",
+        "distance_km": 115.0,
+        "fare_lkr": 290.0,
+        "fare_status": "VERIFIED_OFFICIAL_TABLE",
+        "is_estimated_fallback": False,
+    }
+    fares_ver, total_ver = reprice_transit_segments_with_official_tariffs([ver_seg])
+    assert fares_ver == [290.0]
+    assert total_ver == 290.0
+    assert ver_seg["fare_status"] == "VERIFIED_OFFICIAL_TABLE"
+    assert ver_seg["is_confirmed_price"] is True
+
+
+def test_followup_2_talaimannar_and_mannar_remain_geographically_distinct():
+    """Follow-Up 2: Talaimannar OCR aliases resolve to Talaimannar (not Mannar), keeping both hubs distinct (~23.6 km apart)."""
+    from app.services.graph import MultimodalGraph
+    from app.services.spatial import haversine_km
+    from app.services.component2.transit_timetables.bus_graph_loader import (
+        BusGraphLoader,
+        _normalize_sl_ocr_name,
+    )
+
+    assert _normalize_sl_ocr_name("Mannaarama") == "manar"
+    assert _normalize_sl_ocr_name("Thaleyimannaarama") == "talaimanar"
+    assert _normalize_sl_ocr_name("Talaimannar") == "talaimanar"
+
+    g = MultimodalGraph()
+    BusGraphLoader().load_into_graph(g)
+    assert "bus_mannar" in g.nodes
+    assert "bus_talaimannar" in g.nodes
+
+    n_m = g.nodes["bus_mannar"]
+    n_t = g.nodes["bus_talaimannar"]
+    sep_km = haversine_km(n_m.lat, n_m.lon, n_t.lat, n_t.lon)
+    assert 20.0 <= sep_km <= 30.0, f"Expected Mannar and Talaimannar ~23.6 km apart, got {sep_km:.2f} km"
+    assert len(g.get_all_edges_from("bus_mannar")) > 0
+    assert len(g.get_all_edges_from("bus_talaimannar")) > 0
+
+
+def test_live_best_select_preserves_verified_official_bus_fare_provenance():
+    """Live POST /api/routes/best-select on Colombo -> Kandy (114.4 km bus) preserves official bus_fares_clean.csv fare and VERIFIED_OFFICIAL_TABLE metadata."""
+    from fastapi.testclient import TestClient
+    from scripts.run_swagger import app
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        resp = client.post(
+            "/api/routes/best-select",
+            json={
+                "origin": {"name": "Colombo", "lat": 6.93886, "lon": 79.85420},
+                "destination": {"name": "Kandy", "lat": 7.29312, "lon": 80.63504},
+                "travel_date": "2027-01-10",
+                "travellers_count": 1,
+                "allowed_modes": ["bus", "walking"],
+                "optimization_preference": "cheapest",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        rec = body["recommended_route"]
+        bus_segs = [s for s in (rec.get("segments") or []) if str(s.get("mode", "")).lower() == "bus"]
+        assert bus_segs, "Expected at least one bus segment"
+        for seg in bus_segs:
+            assert seg["fare_status"] in ("VERIFIED_OFFICIAL_TABLE", "ESTIMATED_FALLBACK")
+            assert seg["fare_effective_date"] == "2024-07-01"
+            assert seg["fare_source"] in ("NTC_BUS_FARES_CLEAN_CSV", "NTC_STAGE_DISTANCE_FALLBACK_MODEL")
+            if seg["fare_status"] == "VERIFIED_OFFICIAL_TABLE":
+                assert seg["is_confirmed_price"] is True
+                assert seg["is_estimated_fallback"] is False
+            else:
+                assert seg["is_confirmed_price"] is False
+                assert seg["is_estimated_fallback"] is True
+
+        # Colombo -> Kandy bus edge comes from official bus_fares_clean.csv -> must be VERIFIED_OFFICIAL_TABLE
+        assert bus_segs[0]["fare_status"] == "VERIFIED_OFFICIAL_TABLE"
+        assert rec["data_quality"]["cost_status"] == "VERIFIED_OFFICIAL_TABLE"
+
+
+def test_live_best_select_estimated_fallback_bus_fare_matches_estimator_and_never_confirmed():
+    """Live POST /api/routes/best-select on a fallback bus edge uses estimate_ntc_bus_fare(), sets ESTIMATED_FALLBACK, is_confirmed_price=False, and route cost_status=ESTIMATED_FALLBACK."""
+    from fastapi.testclient import TestClient
+    import scripts.run_swagger as sw
+    from app.services.component2.transit_timetables.fare_verifier import estimate_ntc_bus_fare
+
+    with TestClient(sw.app, raise_server_exceptions=False) as client:
+        # Temporarily mark Colombo -> Kandy bus edge(s) as fallback to test full live API serialization
+        g = sw.get_graph()
+        patched = []
+        for e in g.get_all_edges_from("bus_colombo"):
+            if e.to_node == "bus_kandy" and str(e.mode.value if hasattr(e.mode, "value") else e.mode).lower() == "bus":
+                patched.append((e, dict(e.attributes)))
+                e.attributes["fare_status"] = "ESTIMATED_FALLBACK"
+                e.attributes["is_estimated_fallback"] = True
+        assert patched, "Expected bus_colombo -> bus_kandy edge in graph"
+        try:
+            resp = client.post(
+                "/api/routes/best-select",
+                json={
+                    "origin": {"name": "Colombo", "lat": 6.93886, "lon": 79.85420},
+                    "destination": {"name": "Kandy", "lat": 7.29312, "lon": 80.63504},
+                    "travel_date": "2027-01-10",
+                    "travellers_count": 1,
+                    "allowed_modes": ["bus", "walking"],
+                    "optimization_preference": "cheapest",
+                },
+            )
+            assert resp.status_code == 200
+            rec = resp.json()["recommended_route"]
+            bus_segs = [s for s in (rec.get("segments") or []) if str(s.get("mode", "")).lower() == "bus"]
+            assert bus_segs
+            total_bus_km = sum(float(s["distance_km"]) for s in bus_segs)
+            expected_fare = float(estimate_ntc_bus_fare(total_bus_km, service_type="normal")["fare_lkr"])
+            assert abs(float(rec["total_cost_lkr"]) - expected_fare) <= 0.05
+            for seg in bus_segs:
+                assert seg["fare_status"] == "ESTIMATED_FALLBACK"
+                assert seg["is_estimated_fallback"] is True
+                assert seg["is_confirmed_price"] is False
+                assert seg["fare_source"] == "NTC_STAGE_DISTANCE_FALLBACK_MODEL"
+                assert seg["fare_effective_date"] == "2024-07-01"
+            assert rec["data_quality"]["cost_status"] == "ESTIMATED_FALLBACK"
+        finally:
+            for e, orig_attrs in patched:
+                e.attributes.clear()
+                e.attributes.update(orig_attrs)

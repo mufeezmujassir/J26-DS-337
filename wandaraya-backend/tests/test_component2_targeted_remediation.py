@@ -67,11 +67,14 @@ def test_reprice_ragro_rail_and_bus_matches_official_gazette_tariffs():
     assert abs(total_f - total_m) <= 0.05  # Same official SLR Gazette tariff bracket
 
     # Simulate 114.4 km Colombo -> Kandy bus route with bloated raw edge cost (LKR 521)
+    from app.services.component2.transit_timetables.fare_verifier import estimate_ntc_bus_fare
+
     segs_bus = [
         SimpleNamespace(mode="bus", distance_km=114.4, cost_lkr=521.0),
     ]
     _, total_bus = sw.reprice_candidate_legs_with_official_tariffs(segs_bus)
-    assert total_bus == round(114.4 * 2.25, 2)  # Official NTC stage tariff 257.40 LKR
+    expected_ntc = float(estimate_ntc_bus_fare(114.4, service_type="normal")["fare_lkr"])
+    assert total_bus == expected_ntc  # Calibrated post-2024 NTC stage fallback (303.85 LKR)
 
 
 def test_deduplicate_candidates_ignores_zero_distance_virtual_walk_detour():
@@ -935,10 +938,12 @@ def test_r6_ragro_internal_chromosome_and_budget_filter_use_official_slr_ntc_tar
     assert abs(rail_chrom_tight.total_cost_lkr - expected_slr) <= 0.05
     assert rail_chrom_tight.is_eligible is False
 
-    # Budget LKR 300: raw bus (521.00) would wrongly FAIL, but official NTC (257.40) must PASS internally
-    opt_bus = RAGROOptimizer(g, config=RAGROConfig(max_budget_lkr=300.0))
+    # Budget LKR 320: raw bus (521.00) would wrongly FAIL, but calibrated post-2024 NTC fallback (303.85) must PASS internally
+    from app.services.component2.transit_timetables.fare_verifier import estimate_ntc_bus_fare
+
+    opt_bus = RAGROOptimizer(g, config=RAGROConfig(max_budget_lkr=320.0))
     bus_chrom = opt_bus._evaluate_chromosome(["origin_point", "bus_colombo", "bus_kandy", "destination_point"])
-    assert bus_chrom.total_cost_lkr == round(114.4 * 2.25, 2)
+    assert bus_chrom.total_cost_lkr == float(estimate_ntc_bus_fare(114.4, service_type="normal")["fare_lkr"])
     assert bus_chrom.is_eligible is True
 
 
