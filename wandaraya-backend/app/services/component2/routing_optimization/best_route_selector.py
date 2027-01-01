@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -271,22 +272,42 @@ def deduplicate_candidates(
     """
     Removes duplicate or near-identical candidate routes based on Jaccard edge similarity
     while keeping meaningfully different routes in modes, geometry, time, cost, or risk.
+    Ignores zero-distance virtual walking connectors when non-zero edges exist so a
+    collocated 0.0 km stop hop cannot bypass deduplication.
     """
+    def _effective_edges(segs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        non_zero = [
+            s for s in segs
+            if not (
+                str(s.get("mode", "")).lower() in ("walking", "transfer")
+                and float(s.get("distance_km") or 0.0) == 0.0
+            )
+        ]
+        return non_zero if non_zero else segs
+
     kept: List[Dict[str, Any]] = []
     for cand in candidates:
-        c_segs = cand.get("segments") or []
+        c_segs = _effective_edges(cand.get("segments") or [])
         c_modes = set(cand.get("modes") or [])
         is_dup = False
         for existing in kept:
-            e_segs = existing.get("segments") or []
+            e_segs = _effective_edges(existing.get("segments") or [])
             e_modes = set(existing.get("modes") or [])
             sim = jaccard_edge_similarity(c_segs, e_segs)
             if sim >= jaccard_threshold and c_modes == e_modes:
-                # Preserve if metrics diverge meaningfully (>5% difference in distance/time/cost/risk)
+                # Preserve if metrics diverge meaningfully (>5% difference in distance/time/cost or >=2.0 risk)
                 d_diff = abs((cand.get("distance_km") or 0) - (existing.get("distance_km") or 0)) / max(1.0, existing.get("distance_km") or 1.0)
                 t_diff = abs((cand.get("travel_time_min") or 0) - (existing.get("travel_time_min") or 0)) / max(1.0, existing.get("travel_time_min") or 1.0)
+                c_val = cand.get("total_cost_lkr")
+                e_val = existing.get("total_cost_lkr")
+                if (c_val is None) != (e_val is None):
+                    c_diff = 1.0
+                elif c_val is not None and e_val is not None and max(float(c_val), float(e_val)) > 0.0:
+                    c_diff = abs(float(c_val) - float(e_val)) / max(1.0, float(e_val))
+                else:
+                    c_diff = 0.0
                 r_diff = abs((cand.get("route_risk") or 0) - (existing.get("route_risk") or 0))
-                if d_diff < 0.05 and t_diff < 0.05 and r_diff < 2.0:
+                if d_diff < 0.05 and t_diff < 0.05 and c_diff < 0.05 and r_diff < 2.0:
                     is_dup = True
                     # Merge candidate source label for transparency
                     existing.setdefault("merged_aliases", []).append(cand.get("route_id"))
@@ -337,9 +358,65 @@ class BestRouteSelector:
         missing_time = False
         walk_km = 0.0
         walk_min = 0.0
+        elapsed_min = 0.0
         modes_used: List[str] = []
         stops: List[str] = []
         all_coords: List[List[float]] = []
+
+        from datetime import datetime as _dt_cls, timedelta as _td_cls, timezone as _tz_cls
+        _sl_tz = _tz_cls(_td_cls(hours=5, minutes=30))
+        _base_dep_utc: Optional[_dt_cls] = (
+            _dt_cls(prefs.travel_date.year, prefs.travel_date.month, prefs.travel_date.day, 8, 0, tzinfo=_sl_tz).astimezone(_tz_cls.utc)
+            if prefs.travel_date is not None
+            else None
+        )
+
+        # Pre-fetch temporally valid official Met Dept weather warnings ONCE per candidate route
+        # instead of repeating network/cache calls per segment (preserves exact per-segment district matching).
+        valid_route_wx_warns: List[Any] = []
+        try:
+            from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+            _cand_all_coords: List[Tuple[float, float]] = []
+            _cand_all_stops: List[str] = []
+            for _s in segments_raw:
+                for _pt in (_s.get("coords") or _s.get("coordinates") or []):
+                    if isinstance(_pt, (list, tuple)) and len(_pt) >= 2:
+                        _cand_all_coords.append((float(_pt[0]), float(_pt[1])))
+                for _nm in (_s.get("from_name"), _s.get("to_name")):
+                    if _nm:
+                        _cand_all_stops.append(str(_nm))
+            wx_route_warn = self.warning_service.check_official_weather_warnings(
+                _cand_all_coords,
+                destination_name=_cand_all_stops[-1] if _cand_all_stops else None,
+                stop_names=_cand_all_stops or None,
+            )
+            if wx_route_warn.warning_status == STATUS_ACTIVE and wx_route_warn.active_warnings:
+                _sl_tz_r = _tz(_td(hours=5, minutes=30))
+                _now_utc_r = _dt.now(_tz.utc)
+                for _w_item in wx_route_warn.active_warnings:
+                    if not getattr(_w_item, "is_active", True):
+                        continue
+                    _eff_str = getattr(_w_item, "effective_from_utc", None)
+                    if _eff_str and prefs.travel_date:
+                        try:
+                            _eff_dt = _dt.fromisoformat(str(_eff_str).replace("Z", "+00:00"))
+                            if prefs.travel_date < _eff_dt.astimezone(_sl_tz_r).date():
+                                continue
+                        except Exception:
+                            pass
+                    _exp_str = getattr(_w_item, "expires_at_utc", None)
+                    if _exp_str:
+                        try:
+                            _exp_dt = _dt.fromisoformat(str(_exp_str).replace("Z", "+00:00"))
+                            if _exp_dt < _now_utc_r:
+                                continue
+                            if prefs.travel_date and prefs.travel_date > _exp_dt.astimezone(_sl_tz_r).date():
+                                continue
+                        except Exception:
+                            pass
+                    valid_route_wx_warns.append(_w_item)
+        except Exception:
+            valid_route_wx_warns = []
 
         for idx, seg in enumerate(segments_raw):
             mode_str = str(seg.get("mode", "road")).lower()
@@ -421,14 +498,30 @@ class BestRouteSelector:
                         best_fk = min(flood_by_point.keys(), key=lambda k: (k[0] - mid[0]) ** 2 + (k[1] - mid[1]) ** 2)
                         f_snap = flood_by_point[best_fk]
 
-            seg_risk_info = self.env_service.evaluate_segment_risk(
-                segment_coordinates=seg_coords,
-                mode=mode_str,
-                distance_km=valid_dist,
-                travel_date=prefs.travel_date,
-                weather_snapshot=w_snap,
-                flood_snapshot=f_snap,
-            )
+            seg_mid_elapsed = elapsed_min + (0.5 * valid_time if valid_time is not None else 0.0)
+            seg_arrival_utc = (_base_dep_utc + _td_cls(minutes=seg_mid_elapsed)) if _base_dep_utc is not None else None
+            if valid_time is not None:
+                elapsed_min += valid_time
+
+            try:
+                seg_risk_info = self.env_service.evaluate_segment_risk(
+                    segment_coordinates=seg_coords,
+                    mode=mode_str,
+                    distance_km=valid_dist,
+                    travel_date=prefs.travel_date,
+                    weather_snapshot=w_snap,
+                    flood_snapshot=f_snap,
+                    arrival_time_utc=seg_arrival_utc,
+                )
+            except TypeError:
+                seg_risk_info = self.env_service.evaluate_segment_risk(
+                    segment_coordinates=seg_coords,
+                    mode=mode_str,
+                    distance_km=valid_dist,
+                    travel_date=prefs.travel_date,
+                    weather_snapshot=w_snap,
+                    flood_snapshot=f_snap,
+                )
 
             # Incorporate active, temporally valid official Met Dept weather warnings into segment weather & overall risk
             # Calibration: Level 1 Yellow/Watch = 35.0, Level 2 Amber/Alert = 55.0, Level 3 Red/Evacuation = 80.0
@@ -436,43 +529,27 @@ class BestRouteSelector:
             eff_wx = measured_wx
             wx_warn_active = False
             wx_warn_sev: Optional[str] = None
-            try:
-                from datetime import datetime as _dt, timezone as _tz
-                wx_seg_warn = warning_service.check_official_weather_warnings(
-                    seg_coords,
-                    destination_name=to_name,
-                    stop_names=[from_name, to_name],
-                )
-                if wx_seg_warn.warning_status == STATUS_ACTIVE and wx_seg_warn.active_warnings:
-                    from datetime import timedelta as _td
-                    sl_tz = _tz(_td(hours=5, minutes=30))
-                    now_utc = _dt.now(_tz.utc)
-                    valid_warns = []
-                    for w_item in wx_seg_warn.active_warnings:
-                        if not getattr(w_item, "is_active", True):
-                            continue
-                        eff_str = getattr(w_item, "effective_from_utc", None)
-                        if eff_str and prefs.travel_date:
-                            try:
-                                eff_dt = _dt.fromisoformat(eff_str.replace("Z", "+00:00"))
-                                if prefs.travel_date < eff_dt.astimezone(sl_tz).date():
-                                    continue
-                            except Exception:
-                                pass
-                        exp_str = getattr(w_item, "expires_at_utc", None)
-                        if exp_str:
-                            try:
-                                exp_dt = _dt.fromisoformat(exp_str.replace("Z", "+00:00"))
-                                if exp_dt < now_utc:
-                                    continue
-                                if prefs.travel_date and prefs.travel_date > exp_dt.astimezone(sl_tz).date():
-                                    continue
-                            except Exception:
-                                pass
-                        valid_warns.append(w_item)
-                    if valid_warns:
+            if valid_route_wx_warns:
+                try:
+                    from app.services.warning_service import _normalize_district_name
+                    seg_dists = set(
+                        self.warning_service.match_corridor_to_districts(
+                            seg_coords,
+                            destination_name=to_name,
+                            stop_names=[from_name, to_name],
+                        )
+                    )
+                    seg_valid_warns = []
+                    for w_item in valid_route_wx_warns:
+                        norm_dists = [
+                            _normalize_district_name(str(d))
+                            for d in (getattr(w_item, "affected_districts", None) or [])
+                        ]
+                        if "all_island" in norm_dists or any(nd in seg_dists for nd in norm_dists):
+                            seg_valid_warns.append(w_item)
+                    if seg_valid_warns:
                         wx_warn_active = True
-                        wx_warn_sev = str(valid_warns[0].severity_level or "ACTIVE")
+                        wx_warn_sev = str(seg_valid_warns[0].severity_level or "ACTIVE")
                         sev_up = wx_warn_sev.upper()
                         floor_wx = 80.0 if ("RED" in sev_up or "LEVEL_3" in sev_up) else (55.0 if ("AMBER" in sev_up or "LEVEL_2" in sev_up) else 35.0)
                         if floor_wx > eff_wx:
@@ -483,15 +560,15 @@ class BestRouteSelector:
                                 boosted_sr = round(min(100.0, max(base_sr, base_sr + 0.25 * (eff_wx - measured_wx))), 2)
                                 seg_risk_info["segment_risk"] = boosted_sr
                                 seg_risk_info["safety_score"] = round(max(0.0, 100.0 - boosted_sr), 2)
-            except Exception:
-                pass
+                except Exception:
+                    pass
 
-            # Data quality classification per segment
+            # Data quality classification per segment (initial default; refined for rail/bus after timetable check)
             is_est = bool(seg.get("is_estimated", False))
             if mode_str in ("rail", "bus") and not is_est:
-                travel_time_source = "SCHEDULED"
-            elif mode_str in ("car", "road") and seg.get("route_api_source") == "route_api":
-                travel_time_source = "VERIFIED"
+                travel_time_source = "ESTIMATED_HEADWAY"
+            elif mode_str in ("car", "road") and seg.get("route_api_source") in ("route_api", "osrm"):
+                travel_time_source = "VERIFIED_ROAD_API"
             else:
                 travel_time_source = "ESTIMATED"
 
@@ -506,6 +583,12 @@ class BestRouteSelector:
                 "distance_km": round(valid_dist, 2),
                 "travel_time_min": round(valid_time, 1) if valid_time is not None else None,
                 "cost_lkr": round(valid_cost, 2) if valid_cost is not None else None,
+                "fare_lkr": round(valid_cost, 2) if valid_cost is not None else None,
+                "fare_status": seg.get("fare_status"),
+                "fare_source": seg.get("fare_source"),
+                "fare_effective_date": seg.get("fare_effective_date"),
+                "is_estimated_fallback": seg.get("is_estimated_fallback"),
+                "is_confirmed_price": seg.get("is_confirmed_price"),
                 "coords": [[p[0], p[1]] for p in seg_coords],
                 "is_valid_segment": seg_valid,
                 "travel_time_data_quality": travel_time_source,
@@ -521,10 +604,17 @@ class BestRouteSelector:
                 "measured_weather_score": round(measured_wx, 2),
                 "official_weather_warning_active": wx_warn_active,
                 "official_weather_severity": wx_warn_sev,
-                "f_flood_risk": seg_risk_info.get("f_flood_risk") if seg_risk_info.get("flood_warning_level", "UNKNOWN") != "UNKNOWN" else None,
+                "f_flood_risk": seg_risk_info.get("f_flood_risk") if (seg_risk_info.get("flood_warning_level", "UNKNOWN") != "UNKNOWN" and seg_risk_info.get("f_flood_risk") is not None) else None,
                 "flood_warning_level": seg_risk_info.get("flood_warning_level", "UNKNOWN"),
                 "river_discharge_m3s": seg_risk_info.get("river_discharge_m3s"),
                 "flood_source": seg_risk_info.get("flood_source", "UNAVAILABLE"),
+                "flood_available": bool(seg_risk_info.get("flood_available", seg_risk_info.get("flood_warning_level", "UNKNOWN") != "UNKNOWN" and seg_risk_info.get("f_flood_risk") is not None)),
+                "flood_telemetry_state": seg_risk_info.get("flood_telemetry_state") or (
+                    "ASSESSED_ZERO_RISK"
+                    if (seg_risk_info.get("flood_warning_level", "UNKNOWN") == "NONE" and seg_risk_info.get("f_flood_risk") == 0.0)
+                    else ("ASSESSED" if (seg_risk_info.get("flood_warning_level", "UNKNOWN") != "UNKNOWN" and seg_risk_info.get("f_flood_risk") is not None) else "SOURCE_UNAVAILABLE")
+                ),
+                "flood_error": seg_risk_info.get("flood_error"),
                 "google_flood_hub_status": seg_risk_info.get("google_flood_hub_status", "UNCONFIGURED"),
                 "q_coverage_pct": seg_risk_info["q_coverage_pct"],
                 "q_missing_pct": seg_risk_info["q_missing_pct"],
@@ -534,6 +624,10 @@ class BestRouteSelector:
                 "safety_score": seg_risk_info["safety_score"],
                 "lhzm_covered": seg_risk_info["lhzm_covered"],
                 "weather_available": seg_risk_info["weather_available"],
+                "weather_provider": seg_risk_info.get("weather_provider", "UNAVAILABLE"),
+                "weather_timestamp_utc": seg_risk_info.get("weather_timestamp_utc"),
+                "weather_visibility_m": seg_risk_info.get("weather_visibility_m"),
+                "weather_forecast_horizon_days": seg_risk_info.get("weather_forecast_horizon_days"),
                 "evidence": seg_risk_info.get("evidence", {}),
             })
 
@@ -557,11 +651,15 @@ class BestRouteSelector:
                     saw_transfer_bridge = True
                 continue
             svc = str(s.get("label") or "").split(" (via ")[0].strip()
+            svc_upper = svc.upper()
+            is_generic_bus = m == "bus" and (not svc_upper or svc_upper in ("BUS", "BUS ROUTE", "INTERCITY BUS"))
+            prev_is_generic_bus = prev_mode == "bus" and (not prev_service or prev_service.upper() in ("BUS", "BUS ROUTE", "INTERCITY BUS"))
             if prev_mode is not None:
                 if (
                     m != prev_mode
                     or saw_transfer_bridge
-                    or (m in ("bus", "rail") and svc and prev_service and svc != prev_service)
+                    or (m == "bus" and (is_generic_bus or prev_is_generic_bus or svc != prev_service))
+                    or (m == "rail" and svc and prev_service and svc != prev_service)
                 ):
                     transfers += 1
             prev_mode = m
@@ -612,14 +710,25 @@ class BestRouteSelector:
         # Aggregate data quality tags
         time_tags = sorted({s["travel_time_data_quality"] for s in evaluated_segments})
         risk_tags = sorted({s["risk_data_quality"] for s in evaluated_segments})
-        flood_scores = [float(s.get("f_flood_risk") or 0.0) for s in evaluated_segments if s.get("f_flood_risk") is not None]
+        flood_scores = [
+            float(s["f_flood_risk"])
+            for s in evaluated_segments
+            if s.get("f_flood_risk") is not None and str(s.get("flood_warning_level") or "UNKNOWN") != "UNKNOWN"
+        ]
         flood_rank = {"UNKNOWN": -1, "NONE": 0, "FLOOD_WATCH": 1, "FLOOD_WARNING": 2, "SEVERE_FLOOD_WARNING": 3}
         highest_flood_lvl = max(
             (str(s.get("flood_warning_level") or "UNKNOWN") for s in evaluated_segments),
             key=lambda lv: flood_rank.get(lv, -1),
             default="UNKNOWN",
         )
-        flood_srcs = sorted({str(s.get("flood_source") or "UNAVAILABLE") for s in evaluated_segments if s.get("flood_source") not in (None, "UNAVAILABLE")})
+        _NON_VERIFIED_FLOOD_SRCS = {None, "", "UNAVAILABLE", "TIMEOUT", "FAILED", "ERROR", "Not reached"}
+        flood_srcs = sorted({
+            str(s.get("flood_source"))
+            for s in evaluated_segments
+            if s.get("flood_source") not in _NON_VERIFIED_FLOOD_SRCS
+            and str(s.get("flood_warning_level") or "UNKNOWN") != "UNKNOWN"
+            and s.get("f_flood_risk") is not None
+        })
 
         # Route-scoped Risk & Safety Profile (strictly THIS route's traversed places & segments + official bulletins)
         route_risk_profile = self._build_route_risk_profile(
@@ -679,6 +788,7 @@ class BestRouteSelector:
                         tot_wait += max(0.0, wait_m)
                         exact_cnt += 1
                         cur_clock_min += max(0.0, wait_m) + dur_tt
+                        s_tt["travel_time_data_quality"] = "SCHEDULED_TIMETABLE"
                         legs_checked.append({
                             "mode": m_tt,
                             "from": orig_tt,
@@ -689,6 +799,7 @@ class BestRouteSelector:
                         })
                     else:
                         cur_clock_min += dur_tt
+                        s_tt["travel_time_data_quality"] = "ESTIMATED_HEADWAY"
                         legs_checked.append({
                             "mode": m_tt,
                             "from": orig_tt,
@@ -751,10 +862,24 @@ class BestRouteSelector:
                 else None
             ),
             "walking_warning": (
-                f"EXCESSIVE_CONNECTOR_WALKING_WARNING: Includes {walk_km:.2f} km ({walk_min:.0f} min) walking connector "
+                f"EXCESSIVE_CONNECTOR_WALKING_WARNING: Includes "
+                f"{max(walk_km, total_dist if (modes_used or ['walking']) == ['walking'] else 0.0):.2f} km "
+                f"({max(walk_min, (effective_time or 0.0) if (modes_used or ['walking']) == ['walking'] else 0.0):.0f} min) walking "
                 f"(exceeds {DEFAULT_MAX_CONNECTOR_WALK_KM:.1f} km / {DEFAULT_MAX_CONNECTOR_WALK_MIN:.0f} min limit; "
                 f"no closer transit stop in dataset — local tuk-tuk/feeder transport recommended)."
-                if ((modes_used or []) != [] and (walk_km > DEFAULT_MAX_CONNECTOR_WALK_KM or walk_min > DEFAULT_MAX_CONNECTOR_WALK_MIN))
+                if (
+                    max(walk_km, total_dist if (modes_used or ["walking"]) == ["walking"] else 0.0) > DEFAULT_MAX_CONNECTOR_WALK_KM
+                    or max(walk_min, (effective_time or 0.0) if (modes_used or ["walking"]) == ["walking"] else 0.0) > DEFAULT_MAX_CONNECTOR_WALK_MIN
+                )
+                else None
+            ),
+            "public_transport_coverage_disclosure": (
+                "INCOMPLETE_PUBLIC_TRANSPORT_COVERAGE: Rural/feeder transit stops or verified timetables are incomplete "
+                "for parts of this corridor; local feeder transport (tuk-tuk/regional bus) may be required."
+                if (
+                    max(walk_km, total_dist if (modes_used or ["walking"]) == ["walking"] else 0.0) > DEFAULT_MAX_CONNECTOR_WALK_KM
+                    or max(walk_min, (effective_time or 0.0) if (modes_used or ["walking"]) == ["walking"] else 0.0) > DEFAULT_MAX_CONNECTOR_WALK_MIN
+                )
                 else None
             ),
             "highest_risk_segment": agg["highest_risk_segment"],
@@ -764,9 +889,12 @@ class BestRouteSelector:
             "missing_data_pct": agg["missing_data_pct"],
             "risk_confidence": agg["risk_confidence"],
             "regional_regimes": agg["regional_regimes"],
-            "max_flood_risk": round(max(flood_scores), 2) if flood_scores else 0.0,
-            "flood_warning_level": highest_flood_lvl,
-            "flood_sources": flood_srcs,
+            "max_flood_risk": (route_risk_profile.get("flood") or {}).get("peak_segment_score"),
+            "flood_data_available": bool((route_risk_profile.get("flood") or {}).get("flood_data_available", False)),
+            "flood_coverage_pct": (route_risk_profile.get("flood") or {}).get("flood_coverage_pct", 0.0),
+            "flood_telemetry_state": (route_risk_profile.get("flood") or {}).get("telemetry_state", "SOURCE_UNAVAILABLE"),
+            "flood_warning_level": highest_flood_lvl if bool((route_risk_profile.get("flood") or {}).get("flood_data_available", False)) else "UNKNOWN",
+            "flood_sources": flood_srcs if bool((route_risk_profile.get("flood") or {}).get("flood_data_available", False)) else [],
             "timetable_info": timetable_info,
             "route_risk_profile": route_risk_profile,
             "is_connected": is_connected and len(evaluated_segments) > 0,
@@ -776,14 +904,58 @@ class BestRouteSelector:
             "missing_time": missing_time,
             "missing_cost": missing_cost,
             "data_quality": {
-                "travel_time_status": time_tags[0] if len(time_tags) == 1 else "MIXED_ESTIMATED_AND_SCHEDULED",
+                "travel_time_status": (
+                    (lambda _t: (
+                        _t[0] if len(_t) == 1
+                        else (
+                            "MIXED_SCHEDULED_AND_ESTIMATED"
+                            if "SCHEDULED_TIMETABLE" in _t
+                            else ("ESTIMATED_WITH_HEADWAY" if "ESTIMATED_HEADWAY" in _t else "ESTIMATED")
+                        )
+                    ))(sorted({s["travel_time_data_quality"] for s in evaluated_segments}))
+                ),
                 "cost_status": (
                     "UNAVAILABLE"
                     if missing_cost
                     else (
-                        "MIXED_SCHEDULED_AND_ESTIMATED"
-                        if (any(m in ("bus", "rail") for m in modes_used) and any(m in ("car", "bike") for m in modes_used))
-                        else ("SCHEDULED_TARIFF" if any(m in ("bus", "rail") for m in modes_used) else "ESTIMATED")
+                        "ESTIMATED_FALLBACK"
+                        if (
+                            any(
+                                s.get("fare_status") == "ESTIMATED_FALLBACK" or bool(s.get("is_estimated_fallback"))
+                                for s in evaluated_segments
+                                if s["mode"] == "bus"
+                            )
+                            and not any(
+                                (s["mode"] == "rail")
+                                or (s["mode"] == "bus" and s.get("fare_status") == "VERIFIED_OFFICIAL_TABLE")
+                                for s in evaluated_segments
+                            )
+                            and not any(m in ("car", "bike") for m in modes_used)
+                        )
+                        else (
+                            "MIXED_SCHEDULED_AND_ESTIMATED"
+                            if (
+                                any(
+                                    s.get("fare_status") == "ESTIMATED_FALLBACK" or bool(s.get("is_estimated_fallback"))
+                                    for s in evaluated_segments
+                                    if s["mode"] == "bus"
+                                )
+                                or (any(m in ("bus", "rail") for m in modes_used) and any(m in ("car", "bike") for m in modes_used))
+                            )
+                            else (
+                                "VERIFIED_OFFICIAL_TABLE"
+                                if (
+                                    any(m == "bus" for m in modes_used)
+                                    and not any(m == "rail" for m in modes_used)
+                                    and all(
+                                        s.get("fare_status") == "VERIFIED_OFFICIAL_TABLE"
+                                        for s in evaluated_segments
+                                        if s["mode"] == "bus"
+                                    )
+                                )
+                                else ("SCHEDULED_TARIFF" if any(m in ("bus", "rail") for m in modes_used) else "ESTIMATED")
+                            )
+                        )
                     )
                 ),
                 "risk_status": risk_tags[0] if len(risk_tags) == 1 else ("STALE" if "STALE" in risk_tags else "LIVE"),
@@ -817,17 +989,64 @@ class BestRouteSelector:
             sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s.get("landslide_risk") or 0.0) for s in evaluated_segments) / total_len,
             1,
         )
-        fl_weighted = round(
-            sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s.get("f_flood_risk") or 0.0) for s in evaluated_segments) / total_len,
-            1,
-        )
-        wx_avail_segs = [s for s in evaluated_segments if s.get("weather_available") or s.get("official_weather_warning_active")]
-        wx_cov_pct = round(100.0 * len(wx_avail_segs) / max(1, len(evaluated_segments)), 1)
-        wx_forecast_available = len(wx_avail_segs) > 0
+        # D4: Distance-weighted coverage excluding 0.0 km collocated connectors from the denominator
+        non_zero_segs = [s for s in evaluated_segments if float(s.get("distance_km") or 0.0) > 0.0]
+        if non_zero_segs:
+            nz_total_len = sum(float(s["distance_km"]) for s in non_zero_segs)
+            fl_avail_segs = [
+                s for s in non_zero_segs
+                if s.get("f_flood_risk") is not None and str(s.get("flood_warning_level") or "UNKNOWN") != "UNKNOWN"
+            ]
+            fl_avail_len = sum(float(s["distance_km"]) for s in fl_avail_segs)
+            fl_cov = round(100.0 * fl_avail_len / nz_total_len, 1)
+            fl_data_available = fl_avail_len > 0.0
+
+            wx_avail_segs = [
+                s for s in non_zero_segs
+                if s.get("weather_available") or s.get("official_weather_warning_active")
+            ]
+            wx_avail_len = sum(float(s["distance_km"]) for s in wx_avail_segs)
+            wx_cov_pct = round(100.0 * wx_avail_len / nz_total_len, 1)
+            wx_forecast_available = wx_avail_len > 0.0
+
+            ls_lhzm_len = sum(float(s["distance_km"]) for s in non_zero_segs if bool(s.get("lhzm_covered")))
+            ls_lhzm_cov_pct = round(100.0 * ls_lhzm_len / nz_total_len, 1)
+        else:
+            fl_avail_segs = [
+                s for s in evaluated_segments
+                if s.get("f_flood_risk") is not None and str(s.get("flood_warning_level") or "UNKNOWN") != "UNKNOWN"
+            ]
+            fl_cov = round(100.0 * len(fl_avail_segs) / max(1, len(evaluated_segments)), 1)
+            fl_data_available = len(fl_avail_segs) > 0
+            fl_avail_len = sum(max(0.05, float(s.get("distance_km") or 0.0)) for s in fl_avail_segs) or 1.0
+
+            wx_avail_segs = [
+                s for s in evaluated_segments
+                if s.get("weather_available") or s.get("official_weather_warning_active")
+            ]
+            wx_cov_pct = round(100.0 * len(wx_avail_segs) / max(1, len(evaluated_segments)), 1)
+            wx_forecast_available = len(wx_avail_segs) > 0
+            wx_avail_len = sum(max(0.05, float(s.get("distance_km") or 0.0)) for s in wx_avail_segs) or 1.0
+
+            ls_lhzm_cov_pct = round(
+                100.0 * sum(1 for s in evaluated_segments if bool(s.get("lhzm_covered"))) / max(1, len(evaluated_segments)),
+                1,
+            )
+
+        if fl_data_available:
+            fl_weighted: Optional[float] = round(
+                sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s["f_flood_risk"]) for s in fl_avail_segs) / max(0.05, fl_avail_len),
+                1,
+            )
+            fl_peak: Optional[float] = round(max(float(s["f_flood_risk"]) for s in fl_avail_segs), 1)
+        else:
+            fl_weighted = None
+            fl_peak = None
+
         if wx_forecast_available:
             wx_weighted = round(
                 sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s.get("w_weather_trigger") or 0.0) for s in wx_avail_segs)
-                / (sum(max(0.05, float(s.get("distance_km") or 0.0)) for s in wx_avail_segs) or 1.0),
+                / max(0.05, wx_avail_len),
                 1,
             )
             wx_peak = round(max((float(s.get("w_weather_trigger") or 0.0) for s in wx_avail_segs), default=0.0), 1)
@@ -838,7 +1057,6 @@ class BestRouteSelector:
             wx_data_status = "UNAVAILABLE_OUT_OF_HORIZON"
 
         ls_peak = round(max((float(s.get("landslide_risk") or 0.0) for s in evaluated_segments), default=0.0), 1)
-        fl_peak = round(max((float(s.get("f_flood_risk") or 0.0) for s in evaluated_segments), default=0.0), 1)
         discharges = [float(s["river_discharge_m3s"]) for s in evaluated_segments if s.get("river_discharge_m3s") is not None]
         peak_q = round(max(discharges), 1) if discharges else None
 
@@ -866,9 +1084,31 @@ class BestRouteSelector:
             has_fl = fl_lvl in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING") or (fl_v is not None and fl_v >= 35.0)
             has_wx = (wx_v is not None and wx_v >= 25.0) or bool(s.get("official_weather_warning_active"))
 
-            loc_lbl = f"{f_name}–{t_name} corridor" if (float(s.get("distance_km") or 0.0) >= 50.0 and len(s.get("coords") or []) >= 4) else t_name
-            if has_ls and loc_lbl not in ls_places:
-                ls_places.append(loc_lbl)
+            f_clean = re.sub(r"\s*\((?:Start Point|Destination)\)\s*$", "", str(f_name or "")).strip() or f_name
+            t_clean = re.sub(r"\s*\((?:Start Point|Destination)\)\s*$", "", str(t_name or "")).strip() or t_name
+            seg_dist_km = float(s.get("distance_km") or 0.0)
+            if seg_dist_km >= 25.0 and f_clean != t_clean:
+                # Never blame an unrelated destination (e.g., flat coastal Mannar) for hazard exposure
+                # on a long corridor segment; attribute to matched hazard district(s) when available,
+                # otherwise to the full "Origin–Destination corridor".
+                ev_obj = s.get("evidence") or {}
+                hz_dists: List[str] = []
+                for hz in (ev_obj.get("hazards") or []):
+                    if isinstance(hz, dict):
+                        rec = hz.get("record") if isinstance(hz.get("record"), dict) else hz
+                        d_val = str(rec.get("district") or "").strip().title()
+                        if d_val and d_val not in hz_dists:
+                            hz_dists.append(d_val)
+                if hz_dists:
+                    ls_loc_lbl = f"{', '.join(hz_dists[:2])} (along {f_clean}–{t_clean} corridor)"
+                else:
+                    ls_loc_lbl = f"{f_clean}–{t_clean} corridor"
+                loc_lbl = f"{f_clean}–{t_clean} corridor"
+            else:
+                ls_loc_lbl = t_name
+                loc_lbl = t_name
+            if has_ls and ls_loc_lbl not in ls_places:
+                ls_places.append(ls_loc_lbl)
             if has_fl and loc_lbl not in fl_places:
                 fl_places.append(loc_lbl)
             if has_wx and loc_lbl not in wx_places:
@@ -893,6 +1133,8 @@ class BestRouteSelector:
                 "lon": mid_pt[1] if mid_pt and len(mid_pt) >= 2 else None,
                 "landslide_risk": ls_v,
                 "flood_risk": fl_v,
+                "flood_data_available": fl_v is not None,
+                "flood_telemetry_state": s.get("flood_telemetry_state") or ("ASSESSED" if fl_v is not None else "SOURCE_UNAVAILABLE"),
                 "flood_warning_level": fl_lvl,
                 "weather_risk": wx_v,
                 "total_risk": tot_v,
@@ -932,43 +1174,91 @@ class BestRouteSelector:
         fl_official_active = fl_warn.warning_status == STATUS_ACTIVE
         wx_official_active = wx_warn.warning_status == STATUS_ACTIVE
 
-        wx_valid_for_travel_date = False
-        if wx_official_active and wx_warn.active_warnings:
-            from datetime import datetime as _dt, timedelta as _td, timezone as _tz
-            _sl_tz = _tz(_td(hours=5, minutes=30))
-            _now_utc = _dt.now(_tz.utc)
-            for _w in wx_warn.active_warnings:
-                if not getattr(_w, "is_active", True):
-                    continue
-                _eff_ok = True
-                _exp_ok = True
-                if getattr(_w, "effective_from_utc", None) and travel_date:
-                    try:
-                        _eff_dt = _dt.fromisoformat(str(_w.effective_from_utc).replace("Z", "+00:00"))
-                        if travel_date < _eff_dt.astimezone(_sl_tz).date():
-                            _eff_ok = False
-                    except Exception:
-                        pass
-                if getattr(_w, "expires_at_utc", None):
-                    try:
-                        _exp_dt = _dt.fromisoformat(str(_w.expires_at_utc).replace("Z", "+00:00"))
-                        if _exp_dt < _now_utc:
-                            _exp_ok = False
-                        elif travel_date and travel_date > _exp_dt.astimezone(_sl_tz).date():
-                            _exp_ok = False
-                    except Exception:
-                        pass
-                if _eff_ok and _exp_ok:
-                    wx_valid_for_travel_date = True
-                    break
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        _sl_tz = _tz(_td(hours=5, minutes=30))
+        _now_utc = _dt.now(_tz.utc)
+        _today_sl = _now_utc.astimezone(_sl_tz).date()
+        _is_future_beyond_realtime = bool(travel_date and travel_date > (_today_sl + _td(days=1)))
+
+        def _is_valid_for_travel_date(warn_res, is_active_flag: bool) -> bool:
+            if is_active_flag and warn_res.active_warnings:
+                for _w in warn_res.active_warnings:
+                    if not getattr(_w, "is_active", True):
+                        continue
+                    _eff_ok = True
+                    _exp_ok = True
+                    if getattr(_w, "effective_from_utc", None) and travel_date:
+                        try:
+                            _eff_dt = _dt.fromisoformat(str(_w.effective_from_utc).replace("Z", "+00:00"))
+                            if travel_date < _eff_dt.astimezone(_sl_tz).date():
+                                _eff_ok = False
+                        except Exception:
+                            pass
+                    if getattr(_w, "expires_at_utc", None):
+                        try:
+                            _exp_dt = _dt.fromisoformat(str(_w.expires_at_utc).replace("Z", "+00:00"))
+                            if _exp_dt < _now_utc:
+                                _exp_ok = False
+                            elif travel_date and travel_date > _exp_dt.astimezone(_sl_tz).date():
+                                _exp_ok = False
+                        except Exception:
+                            pass
+                    if _eff_ok and _exp_ok:
+                        return True
+                return False
+            # When no active bulletin matches: only applicable to today/tomorrow if feed is verified and not expired
+            if travel_date is None:
+                return warn_res.warning_status != "WARNING_STATUS_UNKNOWN" and not getattr(warn_res, "latest_bulletin_is_expired", False)
+            if _is_future_beyond_realtime:
+                return False
+            return warn_res.warning_status != "WARNING_STATUS_UNKNOWN" and not getattr(warn_res, "latest_bulletin_is_expired", False)
+
+        ls_valid_for_travel_date = _is_valid_for_travel_date(ls_warn, ls_official_active)
+        fl_valid_for_travel_date = _is_valid_for_travel_date(fl_warn, fl_official_active)
+        wx_valid_for_travel_date = _is_valid_for_travel_date(wx_warn, wx_official_active)
+        _future_horizon_note = (
+            f"Official NBRO, DMC/Irrigation, and Met Dept bulletins cover real-time short-horizon (12–24h) conditions only and are NOT applicable to future travel date {travel_date.isoformat()}; absence or expiration of current bulletins does NOT confirm future safety."
+            if _is_future_beyond_realtime and travel_date
+            else None
+        )
 
         ls_has = bool(ls_places) or ls_peak >= 25.0 or ls_official_active
         fl_has = (
             highest_flood_lvl in ("FLOOD_WATCH", "FLOOD_WARNING", "SEVERE_FLOOD_WARNING")
-            or fl_peak >= 35.0
+            or (fl_peak is not None and fl_peak >= 35.0)
             or fl_official_active
         )
         wx_has = bool(wx_places) or (wx_peak is not None and wx_peak >= 25.0) or wx_official_active
+
+        # Classify explicit hydrological flood telemetry state (never conflate unavailable/timeout with assessed zero)
+        if not fl_data_available:
+            seg_fl_states = {str(s.get("flood_telemetry_state") or "").upper() for s in evaluated_segments}
+            seg_fl_srcs = {str(s.get("flood_source") or "").upper() for s in evaluated_segments}
+            if "SOURCE_TIMEOUT" in seg_fl_states or "TIMEOUT" in seg_fl_srcs:
+                fl_telemetry_state = "SOURCE_TIMEOUT"
+            elif "SOURCE_FAILED" in seg_fl_states or "FAILED" in seg_fl_srcs or "ERROR" in seg_fl_srcs:
+                fl_telemetry_state = "SOURCE_FAILED"
+            elif "INSUFFICIENT_DATA" in seg_fl_states:
+                fl_telemetry_state = "INSUFFICIENT_DATA"
+            else:
+                fl_telemetry_state = "SOURCE_UNAVAILABLE"
+        elif fl_cov < 99.9:
+            fl_telemetry_state = "INSUFFICIENT_DATA"
+        elif fl_peak == 0.0 and highest_flood_lvl == "NONE" and not fl_official_active:
+            fl_telemetry_state = "ASSESSED_ZERO_RISK"
+        else:
+            fl_telemetry_state = "ASSESSED"
+
+        if flood_srcs:
+            fl_sources_display = ", ".join(flood_srcs)
+        elif fl_telemetry_state == "SOURCE_TIMEOUT":
+            fl_sources_display = "Timed out (GloFAS/Flood Hub not reached)"
+        elif fl_telemetry_state == "SOURCE_FAILED":
+            fl_sources_display = "Failed (external flood feed error)"
+        elif fl_telemetry_state == "INSUFFICIENT_DATA":
+            fl_sources_display = "Insufficient river discharge data"
+        else:
+            fl_sources_display = "Unavailable (Not reached)"
 
         def _tier(val: Optional[float], present: bool) -> str:
             if val is None:
@@ -1017,15 +1307,23 @@ class BestRouteSelector:
                 else "No active landslide warning or high susceptibility zone detected along this route."
             )
         )
-        fl_msg = (
-            f"ACTIVE Flood Warning: {fl_bulletins[0]['headline']}."
-            if fl_bulletins
-            else (
-                f"Flood alert ({highest_flood_lvl}) near {', '.join(fl_places[:4]) or 'corridor rivers'} (peak {fl_peak}/100)."
-                if fl_has
-                else "No active flood warning along this route."
-            )
-        )
+        if fl_bulletins:
+            fl_msg = f"ACTIVE Flood Warning: {fl_bulletins[0]['headline']}."
+        elif fl_has and fl_peak is not None:
+            fl_msg = f"Flood alert ({highest_flood_lvl}) near {', '.join(fl_places[:4]) or 'corridor rivers'} (peak {fl_peak}/100)."
+        elif not fl_data_available:
+            if fl_telemetry_state == "SOURCE_TIMEOUT":
+                fl_msg = "Hydrological flood telemetry timed out (GloFAS/Flood Hub not reached — flood risk UNKNOWN, NOT assumed zero risk)."
+            elif fl_telemetry_state == "SOURCE_FAILED":
+                fl_msg = "Hydrological flood telemetry failed (external source error — flood risk UNKNOWN, NOT assumed zero risk)."
+            elif fl_telemetry_state == "INSUFFICIENT_DATA":
+                fl_msg = "Insufficient hydrological discharge data for this corridor (flood risk UNKNOWN, NOT assumed zero risk)."
+            else:
+                fl_msg = "Hydrological flood telemetry unavailable (source not reached — flood risk UNKNOWN, NOT assumed zero risk)."
+        elif fl_telemetry_state == "ASSESSED_ZERO_RISK":
+            fl_msg = "Assessed hydrological flood risk is 0.0/100 (verified normal discharge; no active flood warning along this route)."
+        else:
+            fl_msg = "No active flood warning along this route."
         wx_msg = (
             f"ACTIVE Met Advisory: {wx_bulletins[0]['headline']}."
             if wx_bulletins
@@ -1068,6 +1366,12 @@ class BestRouteSelector:
             "safety_score": overall_saf,
             "data_coverage_pct": cov_pct,
             "missing_data_pct": miss_pct,
+            "coverage_breakdown": {
+                "overall_data_coverage_pct": cov_pct,
+                "flood_coverage_pct": fl_cov,
+                "weather_coverage_pct": wx_cov_pct,
+                "landslide_lhzm_coverage_pct": ls_lhzm_cov_pct,
+            },
             "risk_confidence": agg.get("risk_confidence", "UNKNOWN"),
             "unassessed_coverage_status": "UNKNOWN_OR_UNAVAILABLE_NOT_ASSUMED_SAFE",
             "overall_status": "HAZARD_PRESENT" if any_present else "CLEAR_OR_LOW_RISK",
@@ -1075,8 +1379,34 @@ class BestRouteSelector:
                 "landslide_warning_status": ls_warn.warning_status,
                 "flood_warning_status": fl_warn.warning_status,
                 "weather_warning_status": wx_warn.warning_status,
+                "landslide_bulletin_state": getattr(ls_warn, "bulletin_state", "NO_ACTIVE_WARNING"),
+                "flood_bulletin_state": getattr(fl_warn, "bulletin_state", "NO_ACTIVE_WARNING"),
+                "weather_bulletin_state": getattr(wx_warn, "bulletin_state", "NO_ACTIVE_WARNING"),
+                "landslide_valid_for_travel_date": ls_valid_for_travel_date,
+                "flood_valid_for_travel_date": fl_valid_for_travel_date,
                 "weather_valid_for_travel_date": wx_valid_for_travel_date,
                 "travel_date": travel_date.isoformat() if travel_date else None,
+                "future_date_applicability_disclosure": _future_horizon_note,
+                "retrieval_timestamps_utc": {
+                    "landslide": ls_warn.retrieval_time_utc,
+                    "flood": fl_warn.retrieval_time_utc,
+                    "weather": wx_warn.retrieval_time_utc,
+                },
+                "data_freshness_seconds": {
+                    "landslide": round(float(ls_warn.data_freshness_seconds or 0.0), 1),
+                    "flood": round(float(fl_warn.data_freshness_seconds or 0.0), 1),
+                    "weather": round(float(wx_warn.data_freshness_seconds or 0.0), 1),
+                },
+                "source_statuses": {
+                    "landslide": ls_warn.source_status,
+                    "flood": fl_warn.source_status,
+                    "weather": wx_warn.source_status,
+                },
+                "expired_bulletins_present": bool(
+                    getattr(ls_warn, "latest_bulletin_is_expired", False)
+                    or getattr(fl_warn, "latest_bulletin_is_expired", False)
+                    or getattr(wx_warn, "latest_bulletin_is_expired", False)
+                ),
                 "any_active_warning": bool(all_route_bulletins),
                 "active_warnings_count": len(all_route_bulletins),
                 "active_warnings": all_route_bulletins,
@@ -1086,24 +1416,36 @@ class BestRouteSelector:
                 "has_risk": ls_has,
                 "score_0_100": ls_weighted,
                 "peak_segment_score": ls_peak,
+                "lhzm_coverage_pct": ls_lhzm_cov_pct,
                 "status": _tier(max(ls_peak, 40.0 if ls_official_active else 0.0), ls_has),
                 "affected_places": ls_places,
                 "official_warning_status": ls_warn.warning_status,
+                "bulletin_state": getattr(ls_warn, "bulletin_state", "NO_ACTIVE_WARNING"),
                 "official_source": ls_warn.official_source,
+                "retrieval_time_utc": ls_warn.retrieval_time_utc,
+                "data_freshness_seconds": round(float(ls_warn.data_freshness_seconds or 0.0), 1),
+                "source_status": ls_warn.source_status,
+                "latest_bulletin_is_expired": getattr(ls_warn, "latest_bulletin_is_expired", False),
+                "latest_bulletin_age_hours": getattr(ls_warn, "latest_bulletin_age_hours", None),
+                "expired_hours_ago": getattr(ls_warn, "expired_hours_ago", None),
+                "valid_for_travel_date": ls_valid_for_travel_date,
                 "active_bulletins": ls_bulletins,
                 "latest_bulletin_info": ls_warn.latest_bulletin_info,
-                "official_disclosure": ls_warn.disclosures_and_limitations,
+                "official_disclosure": (
+                    f"{ls_warn.disclosures_and_limitations} {_future_horizon_note}"
+                    if _future_horizon_note else ls_warn.disclosures_and_limitations
+                ),
                 "message": ls_msg,
             },
             "flood": {
                 "has_risk": fl_has,
                 "score_0_100": fl_weighted,
                 "peak_segment_score": fl_peak,
+                "flood_data_available": fl_data_available,
+                "telemetry_state": fl_telemetry_state,
+                "status": _tier(fl_peak, fl_has),
                 "warning_level": highest_flood_lvl,
-                "flood_coverage_pct": (fl_cov := round(
-                    100.0 * sum(1 for s in evaluated_segments if s.get("flood_warning_level", "UNKNOWN") != "UNKNOWN") / max(1, len(evaluated_segments)),
-                    1,
-                )),
+                "flood_coverage_pct": fl_cov,
                 "flood_data_status": (
                     "COMPLETE"
                     if fl_cov >= 99.9
@@ -1112,15 +1454,27 @@ class BestRouteSelector:
                 "flood_confidence": "HIGH" if fl_cov >= 90.0 else ("PARTIAL" if fl_cov > 0 else "UNAVAILABLE"),
                 "peak_discharge_m3s": peak_q,
                 "sources": flood_srcs,
+                "sources_display": fl_sources_display,
                 "affected_places": fl_places,
                 "official_warning_status": fl_warn.warning_status,
+                "bulletin_state": getattr(fl_warn, "bulletin_state", "NO_ACTIVE_WARNING"),
                 "official_source": fl_warn.official_source,
+                "retrieval_time_utc": fl_warn.retrieval_time_utc,
+                "data_freshness_seconds": round(float(fl_warn.data_freshness_seconds or 0.0), 1),
+                "source_status": fl_warn.source_status,
+                "latest_bulletin_is_expired": getattr(fl_warn, "latest_bulletin_is_expired", False),
+                "latest_bulletin_age_hours": getattr(fl_warn, "latest_bulletin_age_hours", None),
+                "expired_hours_ago": getattr(fl_warn, "expired_hours_ago", None),
+                "valid_for_travel_date": fl_valid_for_travel_date,
                 "active_bulletins": fl_bulletins,
                 "latest_bulletin_info": fl_warn.latest_bulletin_info,
-                "official_disclosure": fl_warn.disclosures_and_limitations,
+                "official_disclosure": (
+                    f"{fl_warn.disclosures_and_limitations} {_future_horizon_note}"
+                    if _future_horizon_note else fl_warn.disclosures_and_limitations
+                ),
                 "message": (
-                    f"{fl_msg} (Partial flood telemetry: {fl_cov}% of segments assessed)"
-                    if fl_cov < 99.9 else fl_msg
+                    f"{fl_msg} (Partial flood telemetry: {fl_cov}% of route distance assessed; remaining {round(100.0 - fl_cov, 1)}% unavailable — NOT assumed zero risk)"
+                    if (0.0 < fl_cov < 99.9) else fl_msg
                 ),
             },
             "weather": {
@@ -1130,6 +1484,32 @@ class BestRouteSelector:
                 "weather_forecast_available": wx_forecast_available,
                 "weather_data_status": wx_data_status,
                 "weather_coverage_pct": wx_cov_pct,
+                "provider": (
+                    ", ".join(sorted({
+                        str(s.get("weather_provider"))
+                        for s in evaluated_segments
+                        if s.get("weather_available") and s.get("weather_provider") not in (None, "", "UNAVAILABLE")
+                    })) or "UNAVAILABLE"
+                ),
+                "timestamp_utc": max(
+                    (str(s["weather_timestamp_utc"]) for s in evaluated_segments if s.get("weather_timestamp_utc")),
+                    default=None,
+                ),
+                "forecast_horizon_days": max(
+                    (int(s["weather_forecast_horizon_days"]) for s in evaluated_segments if s.get("weather_forecast_horizon_days") is not None),
+                    default=None,
+                ),
+                "visibility_m": (
+                    wx_vis_min := min(
+                        (float(s["weather_visibility_m"]) for s in evaluated_segments if s.get("weather_available") and s.get("weather_visibility_m") is not None),
+                        default=None,
+                    )
+                ),
+                "visibility_disclosure": (
+                    "Visibility data unavailable from forecast provider (not assumed clear or zero risk)."
+                    if (wx_forecast_available and wx_vis_min is None)
+                    else None
+                ),
                 "status": _tier(wx_peak, wx_has),
                 "valid_for_travel_date": wx_valid_for_travel_date,
                 "travel_date": travel_date.isoformat() if travel_date else None,
@@ -1137,10 +1517,20 @@ class BestRouteSelector:
                 "calibration_note": "Official warning floors: Level 1 Yellow=35, Level 2 Amber=55, Level 3 Red=80 (temporally & spatially matched).",
                 "affected_places": wx_places,
                 "official_warning_status": wx_warn.warning_status,
+                "bulletin_state": getattr(wx_warn, "bulletin_state", "NO_ACTIVE_WARNING"),
                 "official_source": wx_warn.official_source,
+                "retrieval_time_utc": wx_warn.retrieval_time_utc,
+                "data_freshness_seconds": round(float(wx_warn.data_freshness_seconds or 0.0), 1),
+                "source_status": wx_warn.source_status,
+                "latest_bulletin_is_expired": getattr(wx_warn, "latest_bulletin_is_expired", False),
+                "latest_bulletin_age_hours": getattr(wx_warn, "latest_bulletin_age_hours", None),
+                "expired_hours_ago": getattr(wx_warn, "expired_hours_ago", None),
                 "active_bulletins": wx_bulletins,
                 "latest_bulletin_info": wx_warn.latest_bulletin_info,
-                "official_disclosure": wx_warn.disclosures_and_limitations,
+                "official_disclosure": (
+                    f"{wx_warn.disclosures_and_limitations} {_future_horizon_note}"
+                    if _future_horizon_note else wx_warn.disclosures_and_limitations
+                ),
                 "message": wx_msg,
             },
             "place_breakdown": place_breakdown,
@@ -1262,6 +1652,21 @@ class BestRouteSelector:
             # Hard walking constraints
             wk = c.get("walking_distance_km", 0.0)
             wt = c.get("walking_time_min", 0.0)
+            c_modes_set = {str(m).lower() for m in (c.get("modes") or [])}
+            req_modes_set = {str(m).lower() for m in (prefs.allowed_modes or [])}
+            wants_public_transit = bool(req_modes_set & {"bus", "train", "rail"})
+            if (
+                wants_public_transit
+                and req_modes_set != {"walking"}
+                and c_modes_set == {"walking"}
+                and max(wk, float(c.get("distance_km") or 0.0)) > DEFAULT_MAX_CONNECTOR_WALK_KM
+            ):
+                reasons.append(
+                    f"WALKING_ONLY_EXCEEDS_MAX_WALK_CONNECTOR: Public transport requested, but no bus/rail stop "
+                    f"is within {DEFAULT_MAX_CONNECTOR_WALK_KM:.1f} km (walking-only fallback "
+                    f"{max(wk, float(c.get('distance_km') or 0.0)):.2f} km)."
+                )
+                failed_keys.append("walking_only_no_transit")
             if prefs.max_walking_km is not None and wk > prefs.max_walking_km:
                 reasons.append(f"Walking distance ({wk:.2f} km) exceeds max_walking_km ({prefs.max_walking_km:.2f} km).")
                 failed_keys.append("max_walking")
@@ -1521,6 +1926,50 @@ class BestRouteSelector:
             prefs.custom_weights,
         )
 
+        # D5: Pre-populate weather_by_point once across all candidates when omitted
+        if weather_by_point is None and candidates_raw and hasattr(self.env_service, "weather_service"):
+            w_svc = self.env_service.weather_service
+            if hasattr(w_svc, "assess_point_weather"):
+                from datetime import datetime as _dt_cls, timedelta as _td_cls, timezone as _tz_cls
+                _sl_tz = _tz_cls(_td_cls(hours=5, minutes=30))
+                _dep_utc = (
+                    _dt_cls(prefs.travel_date.year, prefs.travel_date.month, prefs.travel_date.day, 8, 0, tzinfo=_sl_tz).astimezone(_tz_cls.utc)
+                    if prefs.travel_date is not None
+                    else None
+                )
+                pts_to_fetch: Dict[Tuple[float, float], Optional[_dt_cls]] = {}
+                for raw in candidates_raw:
+                    cand_elapsed = 0.0
+                    for seg in raw.get("segments", []):
+                        seg_t = seg.get("travel_time_min")
+                        seg_t_val = float(seg_t) if isinstance(seg_t, (int, float)) and math.isfinite(float(seg_t)) and float(seg_t) >= 0 else 0.0
+                        pts = seg.get("coords") or seg.get("coordinates") or []
+                        if not pts:
+                            fc, tc = seg.get("from_coord"), seg.get("to_coord")
+                            pts = [p for p in (fc, tc) if isinstance(p, (list, tuple)) and len(p) >= 2]
+                        if pts:
+                            mid = pts[len(pts) // 2]
+                            if isinstance(mid, (list, tuple)) and len(mid) >= 2:
+                                key = (round(float(mid[0]), 2), round(float(mid[1]), 2))
+                                if key not in pts_to_fetch and len(pts_to_fetch) < 12:
+                                    arr_dt = (_dep_utc + _td_cls(minutes=cand_elapsed + 0.5 * seg_t_val)) if _dep_utc is not None else None
+                                    pts_to_fetch[key] = arr_dt
+                        cand_elapsed += seg_t_val
+                if pts_to_fetch:
+                    populated: Dict[Tuple[float, float], Dict[str, Any]] = {}
+                    for key, arr_dt in pts_to_fetch.items():
+                        try:
+                            try:
+                                pa = w_svc.assess_point_weather(key[0], key[1], travel_date=prefs.travel_date, arrival_time_utc=arr_dt)
+                            except TypeError:
+                                pa = w_svc.assess_point_weather(key[0], key[1], travel_date=prefs.travel_date)
+                            if hasattr(pa, "to_dict"):
+                                populated[key] = pa.to_dict()
+                        except Exception:
+                            pass
+                    if populated:
+                        weather_by_point = populated
+
         # 1. Evaluate segment-level risk & route aggregation for every candidate
         evaluated: List[Dict[str, Any]] = []
         for idx, raw in enumerate(candidates_raw):
@@ -1591,14 +2040,26 @@ class BestRouteSelector:
                 w_score += cov_penalty
             c["weighted_score"] = round(w_score, 4)
 
-        feasible.sort(
-            key=lambda c: (
-                c["weighted_score"],
-                not c["is_pareto_optimal"],
-                -(c.get("data_coverage_pct") or 0.0),
-                c.get("travel_time_min") if c.get("travel_time_min") is not None else float("inf"),
+        if canonical_profile == "min_transfer":
+            feasible.sort(
+                key=lambda c: (
+                    int(c.get("transfers") if c.get("transfers") is not None else 999),
+                    float(c.get("route_risk") if c.get("route_risk") is not None else 100.0),
+                    float(c.get("travel_time_min") if c.get("travel_time_min") is not None else float("inf")),
+                    float(c.get("distance_km") if c.get("distance_km") is not None else float("inf")),
+                    float(c.get("total_cost_lkr") if c.get("total_cost_lkr") is not None else float("inf")),
+                    not c["is_pareto_optimal"],
+                )
             )
-        )
+        else:
+            feasible.sort(
+                key=lambda c: (
+                    c["weighted_score"],
+                    not c["is_pareto_optimal"],
+                    -(c.get("data_coverage_pct") or 0.0),
+                    c.get("travel_time_min") if c.get("travel_time_min") is not None else float("inf"),
+                )
+            )
 
         _PROFILE_TITLES = {
             "safest": "Safest Recommended Route",

@@ -332,3 +332,72 @@ def test_orchestrator_nested_contract_and_dataset_inventory(monkeypatch):
     assert rec["total_cost_lkr"] <= 2000.0
     assert "car" not in rec["modes"]
     assert data["scope_and_assumptions"]["dataset_inventory"]["historical_incidents_year_count"] >= 16
+
+
+def test_neutral_mode_factor_and_sensitivity_override():
+    """Neutral mode_factor=1.00 by default; optional mode_factors enables sensitivity testing."""
+    from app.services.component2.environmental_risk.environmental_risk_service import EnvironmentalRiskService
+
+    env = EnvironmentalRiskService()
+    snap = {"available": True, "status": "LIVE", "precipitation_mm": 35.0, "wind_speed_mps": 12.0, "visibility_m": 2000.0, "weather_descriptions": ["moderate rain"], "risk_level": "MODERATE", "provider": "openweathermap"}
+    coords = [(6.9271, 79.8612), (7.0500, 79.9500)]
+
+    r_bus = env.evaluate_segment_risk(coords, mode="bus", distance_km=20.0, travel_date=date(2027, 1, 8), weather_snapshot=snap)
+    r_car = env.evaluate_segment_risk(coords, mode="car", distance_km=20.0, travel_date=date(2027, 1, 8), weather_snapshot=snap)
+    r_rail = env.evaluate_segment_risk(coords, mode="rail", distance_km=20.0, travel_date=date(2027, 1, 8), weather_snapshot=snap)
+
+    assert r_bus["mode_factor_applied"] == 1.0
+    assert r_car["mode_factor_applied"] == 1.0
+    assert r_rail["mode_factor_applied"] == 1.0
+    assert r_bus["segment_risk"] == r_car["segment_risk"] == r_rail["segment_risk"]
+
+    r_rail_sens = env.evaluate_segment_risk(
+        coords, mode="rail", distance_km=20.0, travel_date=date(2027, 1, 8),
+        weather_snapshot=snap, mode_factors={"rail": 0.70},
+    )
+    assert r_rail_sens["mode_factor_applied"] == 0.70
+    assert r_rail_sens["segment_risk"] < r_rail["segment_risk"]
+
+
+def test_min_transfer_lexicographic_tie_breaking_and_weather_transparency():
+    """min_transfer ranks lowest transfers first, then risk/time/dist/cost; weather summary exposes provider/visibility."""
+    selector = BestRouteSelector()
+    w_om = {
+        (6.93, 79.85): {
+            "available": True,
+            "status": "NO_RISK_DETECTED",
+            "precipitation_mm": 8.0,
+            "wind_speed_mps": 4.0,
+            "visibility_m": None,
+            "weather_descriptions": ["light rain"],
+            "risk_level": "LOW",
+            "provider": "open_meteo",
+            "forecast_horizon_days": 16,
+            "timestamp_utc": "2027-01-08T02:00:00+00:00",
+        }
+    }
+    c_bus_0 = _make_sample_candidate("bus_0", "Direct Bus", "bus", 160.0, 220.0, 750.0, [[6.93, 79.85], [7.20, 79.84]])
+    c_car_0 = _make_sample_candidate("car_0", "Direct Car", "car", 160.0, 160.0, 4600.0, [[6.93, 79.85], [7.20, 79.84]])
+    # Give bus_0 slightly lower risk via flood snapshot or equal risk -> time tie-breaker;
+    # here equal risk -> car_0 wins on time (160 < 220), and both beat 1-transfer rail even if rail is faster!
+    c_rail_1 = {
+        "route_id": "rail_1",
+        "route_name": "Fast 1-Transfer Rail",
+        "source_algorithm": "DIJKSTRA",
+        "segments": [
+            {"from_node": "A", "to_node": "B", "mode": "walking", "distance_km": 0.4, "travel_time_min": 5.0, "fare_lkr": 0.0, "coords": [[6.93, 79.85], [6.94, 79.85]]},
+            {"from_node": "B", "to_node": "C", "mode": "rail", "distance_km": 100.0, "travel_time_min": 90.0, "fare_lkr": 300.0, "coords": [[6.94, 79.85], [7.20, 79.84]]},
+        ],
+        "nodes": ["A", "B", "C"],
+    }
+    res = selector.select_best_routes(
+        [c_rail_1, c_bus_0, c_car_0],
+        RouteSelectionPreferences(optimization_preference="min_transfer", travel_date=date(2027, 1, 8)),
+        weather_by_point=w_om,
+    )
+    assert res["recommended_route"]["transfers"] == 0
+    wx_sum = res["recommended_route"]["route_risk_profile"]["weather"]
+    assert wx_sum["provider"] == "open_meteo"
+    assert wx_sum["timestamp_utc"] == "2027-01-08T02:00:00+00:00"
+    assert wx_sum["visibility_m"] is None
+    assert wx_sum["visibility_disclosure"] is not None

@@ -408,6 +408,30 @@ async def select_best_multimodal_route(
         except Exception:
             t_date = None
 
+    def _reprice_segments_in_place(segs_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Applies shared official SLR Gazette & NTC tariffs to Sri Lanka transit segments."""
+        has_sl_transit = any(
+            str(s.get("from_node", "")).startswith(("rail_", "bus_"))
+            or str(s.get("to_node", "")).startswith(("rail_", "bus_"))
+            or str(s.get("mode", "")).lower() in ("rail", "bus")
+            for s in segs_list
+        )
+        if not has_sl_transit or not segs_list:
+            return segs_list
+        try:
+            from app.services.rail_graph_loader import reprice_transit_segments_with_official_tariffs
+            repriced_fares, _ = reprice_transit_segments_with_official_tariffs(segs_list)
+            out: List[Dict[str, Any]] = []
+            for seg_d, rf in zip(segs_list, repriced_fares):
+                sc = dict(seg_d)
+                m_low = str(sc.get("mode", "")).lower()
+                if m_low in ("rail", "bus", "walking", "transfer", "bike"):
+                    sc["fare_lkr"] = rf
+                out.append(sc)
+            return out
+        except Exception:
+            return segs_list
+
     candidates_raw: List[Dict[str, Any]] = []
     for obj in ("shortest", "fastest", "cheapest", "slower", "scenic", "safety", "min_transfer"):
         try:
@@ -439,7 +463,7 @@ async def select_best_multimodal_route(
                     "route_name": f"{obj.replace('_', ' ').title()} Dijkstra Baseline",
                     "source_algorithm": "DIJKSTRA",
                     "nodes": all_nodes,
-                    "segments": segs,
+                    "segments": _reprice_segments_in_place(segs),
                 })
         except Exception:
             continue
@@ -452,32 +476,52 @@ async def select_best_multimodal_route(
                     population_size=16,
                     max_generations=12,
                     max_detour_ratio=payload.max_detour_ratio,
+                    max_budget_lkr=payload.max_budget_lkr,
+                    max_duration_min=payload.max_duration_min,
+                    max_transfers=payload.max_transfers,
+                    max_walking_km=payload.max_walking_km,
                     max_acceptable_risk=payload.max_acceptable_risk,
                     max_acceptable_segment_risk=payload.max_acceptable_segment_risk,
                 ),
                 allowed_modes=eff_modes,
             ).optimize(origin_node, dest_node)
-            for idx_c, chrom in enumerate(ragro_res.get("distinct_alternatives", [])):
-                segs = [
-                    {
+
+            def _chrom_to_segs(chrom_obj: Any) -> List[Dict[str, Any]]:
+                raw_segs = []
+                for s in chrom_obj.segments:
+                    fn = active_graph.get_node(s.from_node)
+                    tn = active_graph.get_node(s.to_node)
+                    m_low = str(s.mode or "").lower()
+                    raw_segs.append({
                         "from_node": s.from_node,
                         "to_node": s.to_node,
-                        "from_name": s.from_node,
-                        "to_name": s.to_node,
-                        "mode": s.mode,
+                        "from_name": (fn.properties.get("name") if fn else None) or s.from_node,
+                        "to_name": (tn.properties.get("name") if tn else None) or s.to_node,
+                        "mode": "walking" if m_low == "transfer" else m_low,
                         "distance_km": s.distance_km,
                         "travel_time_min": s.travel_time_min,
                         "fare_lkr": s.cost_lkr,
                         "coords": [[pt[0], pt[1]] for pt in s.coordinates],
-                    }
-                    for s in chrom.segments
-                ]
+                    })
+                return _reprice_segments_in_place(raw_segs)
+
+            rec_chrom = ragro_res.get("recommended_lowest_risk_route")
+            if rec_chrom:
+                candidates_raw.append({
+                    "route_id": "ragro_optimized",
+                    "route_name": "RAGRO Risk-Aware Optimized Route",
+                    "source_algorithm": "RAGRO",
+                    "nodes": list(rec_chrom.nodes),
+                    "segments": _chrom_to_segs(rec_chrom),
+                })
+
+            for idx_c, chrom in enumerate(ragro_res.get("distinct_alternatives", [])):
                 candidates_raw.append({
                     "route_id": f"ragro_alt_{idx_c + 1}",
                     "route_name": f"RAGRO Optimized Route #{idx_c + 1}",
                     "source_algorithm": "RAGRO",
-                    "nodes": chrom.nodes,
-                    "segments": segs,
+                    "nodes": list(chrom.nodes),
+                    "segments": _chrom_to_segs(chrom),
                 })
         except Exception:
             pass

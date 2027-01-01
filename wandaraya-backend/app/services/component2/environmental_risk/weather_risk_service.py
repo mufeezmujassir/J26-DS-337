@@ -20,7 +20,7 @@ import math
 import os
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -68,6 +68,12 @@ class WeatherPointAssessment:
     weather_context_score: float = 0.0  # Normalized W (0-100, non-rainfall)
     wind_speed_mps: Optional[float] = None
     visibility_m: Optional[float] = None
+    r72_mm: Optional[float] = None
+    r7_mm: Optional[float] = None
+    horizon_completeness: str = "UNAVAILABLE"
+    provider: str = "UNAVAILABLE"
+    forecast_horizon_days: Optional[int] = None
+    matched_by: str = "daily_aggregated"
     cached: bool = False
     fetched_at: float = field(default_factory=time.time)
     error_message: Optional[str] = None
@@ -81,10 +87,17 @@ class WeatherPointAssessment:
             "status": self.status,
             "precipitation_mm": self.precipitation_mm,
             "precipitation_probability": self.precipitation_prob,
+            "r72_mm": self.r72_mm,
+            "r7_mm": self.r7_mm,
+            "horizon_completeness": self.horizon_completeness,
             "rainfall_risk_score": round(self.rainfall_risk_score, 2),
             "weather_context_score": round(self.weather_context_score, 2),
             "wind_speed_mps": self.wind_speed_mps,
             "visibility_m": self.visibility_m,
+            "provider": self.provider,
+            "forecast_horizon_days": self.forecast_horizon_days,
+            "matched_by": self.matched_by,
+            "timestamp_utc": datetime.fromtimestamp(self.fetched_at, tz=timezone.utc).isoformat(),
             "temperature_range_c": (
                 [self.temperature_min_c, self.temperature_max_c]
                 if self.temperature_min_c is not None and self.temperature_max_c is not None
@@ -134,6 +147,10 @@ class WeatherRiskService:
         if r24_mm is not None and r72_mm is not None and r7_mm is not None:
             completeness = "COMPLETE"
             combined_r = round(w24 * norm_r24 + w72 * norm_r72 + w7 * norm_r7, 2)
+        elif r24_mm is not None and r72_mm is not None:
+            completeness = "R24_R72_ONLY"
+            denom = (w24 + w72) or 1.0
+            combined_r = round((w24 * norm_r24 + w72 * norm_r72) / denom, 2)
         elif r24_mm is not None:
             completeness = "R24_ONLY"
             combined_r = norm_r24
@@ -271,23 +288,315 @@ class WeatherRiskService:
                 pass
         return None
 
+    OWM_FORECAST_URL = "https://api.openweathermap.org/data/2.5/forecast"
+    OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+    OWM_MAX_HORIZON_DAYS = 5
+    OPEN_METEO_MAX_HORIZON_DAYS = 16
+    SL_TZ = timezone(timedelta(hours=5, minutes=30))
+    WMO_CODE_DESCRIPTIONS: Dict[int, str] = {
+        0: "clear sky",
+        1: "mainly clear",
+        2: "partly cloudy",
+        3: "overcast clouds",
+        45: "fog",
+        48: "dense fog",
+        51: "light drizzle",
+        53: "moderate drizzle",
+        55: "dense drizzle",
+        61: "light rain",
+        63: "moderate rain",
+        65: "heavy intensity rain",
+        80: "light rain showers",
+        81: "moderate rain showers",
+        82: "very heavy rain showers",
+        95: "thunderstorm",
+        96: "thunderstorm with hail",
+        99: "heavy thunderstorm",
+    }
+
     def __init__(
         self,
         client: Optional[LiveWeatherClient] = None,
         cache_ttl_seconds: float = CACHE_TTL_SECONDS,
+        http_client: Optional[httpx.Client] = None,
+        api_key: Optional[str] = None,
     ) -> None:
-        resolved_key = self._resolve_api_key()
-        self._client = client or LiveWeatherClient(api_key=resolved_key)
+        resolved_key = api_key if api_key is not None else self._resolve_api_key()
+        self._api_key = resolved_key
+        self._http_client = http_client or httpx.Client(timeout=3.5)
+        self._owns_http_client = http_client is None
+        self._client = client or LiveWeatherClient(api_key=resolved_key, http_client=self._http_client)
         self._owns_client = client is None
         self.cache_ttl_seconds = cache_ttl_seconds
-        # In-memory cache: (lat_rounded, lon_rounded, date_str) -> (WeatherPointAssessment, timestamp)
-        self._cache: Dict[Tuple[float, float, str], Tuple[WeatherPointAssessment, float]] = {}
+        # In-memory cache: (lat_rounded, lon_rounded, date_str[, hour_bucket]) -> (WeatherPointAssessment, timestamp)
+        self._cache: Dict[Tuple[Any, ...], Tuple[WeatherPointAssessment, float]] = {}
 
     def close(self) -> None:
         if self._owns_client and self._client:
             self._client.close()
+        if self._owns_http_client and self._http_client:
+            self._http_client.close()
 
-    def _cache_key(self, lat: float, lon: float, d: date) -> Tuple[float, float, str]:
+    @staticmethod
+    def _num(val: Any) -> Optional[float]:
+        if isinstance(val, bool) or val is None:
+            return None
+        try:
+            f_val = float(val)
+            return f_val if math.isfinite(f_val) else None
+        except (TypeError, ValueError):
+            return None
+
+    def _owm_interval_date(self, item: Any) -> Optional[date]:
+        if not isinstance(item, dict):
+            return None
+        ts = self._num(item.get("dt"))
+        if ts is None:
+            return None
+        try:
+            return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone(self.SL_TZ).date()
+        except (OverflowError, OSError, ValueError):
+            return None
+
+    def _fetch_open_meteo_point(
+        self,
+        latitude: float,
+        longitude: float,
+        travel_date: date,
+        days_ahead: int,
+        arrival_time_utc: Optional[datetime],
+    ) -> Optional[Dict[str, Any]]:
+        if days_ahead < 0 or days_ahead >= self.OPEN_METEO_MAX_HORIZON_DAYS:
+            return None
+        params: Dict[str, Any] = {
+            "latitude": round(float(latitude), 4),
+            "longitude": round(float(longitude), 4),
+            "daily": "precipitation_sum,precipitation_probability_max,weather_code,wind_speed_10m_max,temperature_2m_min,temperature_2m_max",
+            "wind_speed_unit": "ms",
+            "timezone": "Asia/Colombo",
+            "forecast_days": self.OPEN_METEO_MAX_HORIZON_DAYS,
+        }
+        if arrival_time_utc is not None:
+            params["hourly"] = "precipitation,weather_code,wind_speed_10m,visibility"
+        try:
+            resp = self._http_client.get(self.OPEN_METEO_FORECAST_URL, params=params)
+        except httpx.HTTPError:
+            return None
+        if resp.status_code != httpx.codes.OK:
+            return None
+        try:
+            payload = resp.json()
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+
+        daily = payload.get("daily")
+        if not isinstance(daily, dict):
+            return None
+        times = daily.get("time") or []
+        target_iso = travel_date.isoformat()
+        if target_iso not in times:
+            return None
+        idx = times.index(target_iso)
+
+        def _pick_daily(field: str) -> Optional[float]:
+            arr = daily.get(field) or []
+            return self._num(arr[idx]) if idx < len(arr) else None
+
+        precip_day = _pick_daily("precipitation_sum")
+        prob_pct = _pick_daily("precipitation_probability_max")
+        prob = round(min(1.0, max(0.0, prob_pct / 100.0)), 3) if prob_pct is not None else None
+        wind_mps = _pick_daily("wind_speed_10m_max")
+        temp_min = _pick_daily("temperature_2m_min")
+        temp_max = _pick_daily("temperature_2m_max")
+        wmo = _pick_daily("weather_code")
+        descriptions: List[str] = []
+        if wmo is not None and int(wmo) in self.WMO_CODE_DESCRIPTIONS:
+            descriptions.append(self.WMO_CODE_DESCRIPTIONS[int(wmo)])
+
+        precip_arr = daily.get("precipitation_sum") or []
+        r72_mm: Optional[float] = None
+        if idx >= 2 and idx < len(precip_arr):
+            vals_3 = [self._num(precip_arr[j]) for j in range(idx - 2, idx + 1)]
+            if all(v is not None for v in vals_3):
+                r72_mm = round(sum(v for v in vals_3 if v is not None), 2)
+        r7_mm: Optional[float] = None
+        if idx >= 6 and idx < len(precip_arr):
+            vals_7 = [self._num(precip_arr[j]) for j in range(idx - 6, idx + 1)]
+            if all(v is not None for v in vals_7):
+                r7_mm = round(sum(v for v in vals_7 if v is not None), 2)
+
+        matched_by = "daily_open_meteo"
+        vis_m: Optional[float] = None
+        hourly = payload.get("hourly")
+        if arrival_time_utc is not None and isinstance(hourly, dict):
+            h_times = hourly.get("time") or []
+            target_hr_prefix = arrival_time_utc.astimezone(self.SL_TZ).strftime("%Y-%m-%dT%H:00")
+            if target_hr_prefix in h_times:
+                h_idx = h_times.index(target_hr_prefix)
+                matched_by = "arrival_window_hourly"
+                h_wind = self._num((hourly.get("wind_speed_10m") or [None])[h_idx]) if h_idx < len(hourly.get("wind_speed_10m") or []) else None
+                if h_wind is not None:
+                    wind_mps = h_wind
+                h_vis = self._num((hourly.get("visibility") or [None])[h_idx]) if h_idx < len(hourly.get("visibility") or []) else None
+                if h_vis is not None:
+                    vis_m = h_vis
+                h_wmo = self._num((hourly.get("weather_code") or [None])[h_idx]) if h_idx < len(hourly.get("weather_code") or []) else None
+                if h_wmo is not None and int(h_wmo) in self.WMO_CODE_DESCRIPTIONS:
+                    desc_h = self.WMO_CODE_DESCRIPTIONS[int(h_wmo)]
+                    if desc_h not in descriptions:
+                        descriptions.append(desc_h)
+
+        return {
+            "available": True,
+            "provider": "open_meteo",
+            "forecast_horizon_days": self.OPEN_METEO_MAX_HORIZON_DAYS,
+            "matched_by": matched_by,
+            "precipitation_mm": round(precip_day, 2) if precip_day is not None else 0.0,
+            "precipitation_prob": prob,
+            "temperature_min_c": temp_min,
+            "temperature_max_c": temp_max,
+            "wind_speed_mps": round(wind_mps, 2) if wind_mps is not None else None,
+            "visibility_m": round(vis_m, 1) if vis_m is not None else None,
+            "r72_mm": r72_mm,
+            "r7_mm": r7_mm,
+            "weather_descriptions": descriptions,
+            "error_message": None,
+        }
+
+    def _fetch_component2_point_forecast(
+        self,
+        latitude: float,
+        longitude: float,
+        travel_date: date,
+        arrival_time_utc: Optional[datetime],
+    ) -> Dict[str, Any]:
+        days_ahead = (travel_date - datetime.now(self.SL_TZ).date()).days
+
+        if not self._api_key:
+            om = self._fetch_open_meteo_point(latitude, longitude, travel_date, days_ahead, arrival_time_utc)
+            if om is not None:
+                return om
+            return {"available": False, "error_message": "OpenWeatherMap API key is not configured."}
+
+        try:
+            resp = self._http_client.get(
+                self.OWM_FORECAST_URL,
+                params={"lat": latitude, "lon": longitude, "appid": self._api_key, "units": "metric"},
+            )
+        except httpx.HTTPError:
+            om = self._fetch_open_meteo_point(latitude, longitude, travel_date, days_ahead, arrival_time_utc)
+            if om is not None:
+                return om
+            return {"available": False, "error_message": "OpenWeatherMap could not be reached for a live forecast."}
+
+        if resp.status_code != httpx.codes.OK:
+            om = self._fetch_open_meteo_point(latitude, longitude, travel_date, days_ahead, arrival_time_utc)
+            if om is not None:
+                return om
+            return {"available": False, "error_message": f"OpenWeatherMap returned status {resp.status_code}."}
+
+        try:
+            payload = resp.json()
+        except ValueError:
+            return {"available": False, "error_message": "OpenWeatherMap returned an invalid forecast response."}
+
+        intervals = payload.get("list") if isinstance(payload, dict) else None
+        if not isinstance(intervals, list):
+            return {"available": False, "error_message": "OpenWeatherMap returned no usable forecast intervals."}
+
+        selected = [item for item in intervals if self._owm_interval_date(item) == travel_date]
+        if not selected:
+            om = self._fetch_open_meteo_point(latitude, longitude, travel_date, days_ahead, arrival_time_utc)
+            if om is not None:
+                return om
+            return {"available": False, "error_message": "No live forecast intervals are available for the requested date."}
+
+        matched_by = "daily_aggregated"
+        eval_intervals = selected
+        if arrival_time_utc is not None:
+            target_ts = arrival_time_utc.timestamp()
+            windowed = [
+                item for item in selected
+                if (dt_val := self._num(item.get("dt"))) is not None and abs(dt_val - target_ts) <= 10800.0
+            ]
+            if windowed:
+                eval_intervals = windowed
+                matched_by = "arrival_window_3h"
+
+        minimums: List[float] = []
+        maximums: List[float] = []
+        probabilities: List[float] = []
+        wind_speeds: List[float] = []
+        visibilities: List[float] = []
+        descriptions: set[str] = set()
+        precip_daily = 0.0
+        for item in selected:
+            rain = item.get("rain") if isinstance(item.get("rain"), dict) else {}
+            precip_daily += self._num(rain.get("3h")) or 0.0
+
+        for item in eval_intervals:
+            main = item.get("main") if isinstance(item.get("main"), dict) else {}
+            low = self._num(main.get("temp_min", main.get("temp")))
+            high = self._num(main.get("temp_max", main.get("temp")))
+            if low is not None:
+                minimums.append(low)
+            if high is not None:
+                maximums.append(high)
+            prob = self._num(item.get("pop"))
+            if prob is not None:
+                probabilities.append(prob)
+            wind = item.get("wind") if isinstance(item.get("wind"), dict) else {}
+            wind_spd = self._num(wind.get("speed"))
+            if wind_spd is not None and wind_spd >= 0.0:
+                wind_speeds.append(wind_spd)
+            vis = self._num(item.get("visibility"))
+            if vis is not None and vis >= 0.0:
+                visibilities.append(vis)
+            weather = item.get("weather")
+            if isinstance(weather, list):
+                descriptions.update(str(e["description"]) for e in weather if isinstance(e, dict) and e.get("description"))
+
+        r72_dates = {travel_date - timedelta(days=offset) for offset in (0, 1, 2)}
+        covered_dates: set[date] = set()
+        r72_sum = 0.0
+        for item in intervals:
+            d_item = self._owm_interval_date(item)
+            if d_item in r72_dates:
+                covered_dates.add(d_item)
+                rain = item.get("rain") if isinstance(item.get("rain"), dict) else {}
+                r72_sum += self._num(rain.get("3h")) or 0.0
+        r72_mm = round(r72_sum, 2) if len(covered_dates) == 3 else None
+
+        return {
+            "available": True,
+            "provider": "openweathermap",
+            "forecast_horizon_days": self.OWM_MAX_HORIZON_DAYS,
+            "matched_by": matched_by,
+            "precipitation_mm": round(precip_daily, 2),
+            "precipitation_prob": max(probabilities) if probabilities else None,
+            "temperature_min_c": min(minimums) if minimums else None,
+            "temperature_max_c": max(maximums) if maximums else None,
+            "wind_speed_mps": round(max(wind_speeds), 2) if wind_speeds else None,
+            "visibility_m": round(min(visibilities), 1) if visibilities else None,
+            "r72_mm": r72_mm,
+            "r7_mm": None,
+            "weather_descriptions": sorted(descriptions),
+            "error_message": None,
+        }
+
+    def _cache_key(
+        self,
+        lat: float,
+        lon: float,
+        d: date,
+        arrival_time_utc: Optional[datetime] = None,
+    ) -> Tuple[Any, ...]:
+        if arrival_time_utc is not None:
+            sl_tz = timezone(timedelta(hours=5, minutes=30))
+            hour_bucket = arrival_time_utc.astimezone(sl_tz).hour // 3
+            return (round(lat, 2), round(lon, 2), d.isoformat(), hour_bucket)
         return (round(lat, 2), round(lon, 2), d.isoformat())
 
     def assess_point_weather(
@@ -296,13 +605,14 @@ class WeatherRiskService:
         longitude: float,
         travel_date: Optional[date] = None,
         force_fresh: bool = False,
+        arrival_time_utc: Optional[datetime] = None,
     ) -> WeatherPointAssessment:
         """
-        Assesses weather risk at a single coordinate for a given date.
+        Assesses weather risk at a single coordinate for a given date (and optional segment arrival time).
         Uses in-memory cache if valid within TTL.
         """
-        req_date = travel_date or date.today()
-        cache_key = self._cache_key(latitude, longitude, req_date)
+        req_date = arrival_time_utc.astimezone(timezone(timedelta(hours=5, minutes=30))).date() if arrival_time_utc else (travel_date or date.today())
+        cache_key = self._cache_key(latitude, longitude, req_date, arrival_time_utc=arrival_time_utc)
         now = time.time()
 
         if not force_fresh and cache_key in self._cache:
@@ -327,46 +637,105 @@ class WeatherRiskService:
                     weather_context_score=entry.weather_context_score,
                     wind_speed_mps=entry.wind_speed_mps,
                     visibility_m=entry.visibility_m,
+                    r72_mm=entry.r72_mm,
+                    r7_mm=entry.r7_mm,
+                    horizon_completeness=entry.horizon_completeness,
+                    provider=entry.provider,
+                    forecast_horizon_days=entry.forecast_horizon_days,
+                    matched_by=entry.matched_by,
                     cached=True,
                     fetched_at=timestamp,
                     error_message=entry.error_message,
                 )
 
-        # Call LiveWeatherClient
-        try:
-            res: LiveWeatherResult = self._client.get_forecast(
-                latitude=latitude,
-                longitude=longitude,
-                travel_date=req_date,
-            )
-        except Exception as e:
-            logger.error(f"Weather API exception for ({latitude}, {longitude}): {e}")
-            return WeatherPointAssessment(
-                latitude=latitude,
-                longitude=longitude,
-                travel_date=req_date,
-                available=False,
-                status="RISK_DATA_UNAVAILABLE",
-                error_message=f"Weather service error: {str(e)}",
-            )
+        # Fetch forecast (Component 2 OWM+Open-Meteo direct path when owning client, else injected mock client)
+        if self._owns_client:
+            try:
+                fc = self._fetch_component2_point_forecast(latitude, longitude, req_date, arrival_time_utc)
+            except Exception as e:
+                logger.error(f"Weather API exception for ({latitude}, {longitude}): {e}")
+                return WeatherPointAssessment(
+                    latitude=latitude,
+                    longitude=longitude,
+                    travel_date=req_date,
+                    available=False,
+                    status="RISK_DATA_UNAVAILABLE",
+                    error_message=f"Weather service error: {str(e)}",
+                )
+            if not fc.get("available"):
+                assessment = WeatherPointAssessment(
+                    latitude=latitude,
+                    longitude=longitude,
+                    travel_date=req_date,
+                    available=False,
+                    status="RISK_DATA_UNAVAILABLE",
+                    error_message=fc.get("error_message") or "Weather data unavailable from provider.",
+                )
+                self._cache[cache_key] = (assessment, now)
+                return assessment
+            precip = fc.get("precipitation_mm")
+            prob = fc.get("precipitation_prob")
+            descriptions = fc.get("weather_descriptions") or []
+            temp_min = fc.get("temperature_min_c")
+            temp_max = fc.get("temperature_max_c")
+            wind_mps = fc.get("wind_speed_mps")
+            vis_m = fc.get("visibility_m")
+            r72_val = fc.get("r72_mm")
+            r7_val = fc.get("r7_mm")
+            provider_name = fc.get("provider") or "openweathermap"
+            horizon_days = fc.get("forecast_horizon_days")
+            matched_by = fc.get("matched_by") or "daily_aggregated"
+        else:
+            try:
+                try:
+                    res: LiveWeatherResult = self._client.get_forecast(
+                        latitude=latitude,
+                        longitude=longitude,
+                        travel_date=req_date,
+                        arrival_time_utc=arrival_time_utc,
+                    )
+                except TypeError:
+                    res = self._client.get_forecast(
+                        latitude=latitude,
+                        longitude=longitude,
+                        travel_date=req_date,
+                    )
+            except Exception as e:
+                logger.error(f"Weather API exception for ({latitude}, {longitude}): {e}")
+                return WeatherPointAssessment(
+                    latitude=latitude,
+                    longitude=longitude,
+                    travel_date=req_date,
+                    available=False,
+                    status="RISK_DATA_UNAVAILABLE",
+                    error_message=f"Weather service error: {str(e)}",
+                )
 
-        if not res.available or not res.forecast:
-            # Explicit unavailable status, never pretend 0 risk (cache briefly to avoid retry storms)
-            assessment = WeatherPointAssessment(
-                latitude=latitude,
-                longitude=longitude,
-                travel_date=req_date,
-                available=False,
-                status="RISK_DATA_UNAVAILABLE",
-                error_message=res.message or "Weather data unavailable from provider.",
-            )
-            self._cache[cache_key] = (assessment, now)
-            return assessment
+            if not res.available or not res.forecast:
+                assessment = WeatherPointAssessment(
+                    latitude=latitude,
+                    longitude=longitude,
+                    travel_date=req_date,
+                    available=False,
+                    status="RISK_DATA_UNAVAILABLE",
+                    error_message=res.message or "Weather data unavailable from provider.",
+                )
+                self._cache[cache_key] = (assessment, now)
+                return assessment
 
-        f = res.forecast
-        precip = f.precipitation_mm_forecast
-        prob = f.max_precipitation_probability
-        descriptions = f.weather_descriptions or []
+            f = res.forecast
+            precip = f.precipitation_mm_forecast
+            prob = f.max_precipitation_probability
+            descriptions = f.weather_descriptions or []
+            temp_min = f.temperature_min_c
+            temp_max = f.temperature_max_c
+            wind_mps = getattr(f, "wind_speed_mps", None)
+            vis_m = getattr(f, "visibility_m", None)
+            r72_val = getattr(f, "r72_mm_forecast", None)
+            r7_val = getattr(f, "r7_mm_forecast", None)
+            provider_name = getattr(res, "source", "openweathermap") or "openweathermap"
+            horizon_days = getattr(res, "forecast_horizon_days", None)
+            matched_by = getattr(f, "matched_by", "daily_aggregated") or "daily_aggregated"
 
         precip_val = precip if precip is not None else 0.0
         prob_val = prob if prob is not None else 0.0
@@ -400,13 +769,29 @@ class WeatherRiskService:
                     risk_level = "MODERATE"
                 risk_factors.append(f"Meteorological phenomenon reported: '{desc}'.")
 
+        # Calculate normalized R and W component scores for this point
+        if wind_mps is not None and math.isfinite(wind_mps) and wind_mps >= 15.0:
+            if risk_level == "NONE":
+                risk_level = "MODERATE" if wind_mps >= 20.0 else "LOW"
+            risk_factors.append(f"High wind speed forecast ({wind_mps:.1f} m/s).")
+        if vis_m is not None and math.isfinite(vis_m) and vis_m < 1000.0:
+            if risk_level == "NONE":
+                risk_level = "MODERATE" if vis_m < 500.0 else "LOW"
+            risk_factors.append(f"Reduced visibility forecast ({vis_m:.0f} m).")
+
         status_code = "RISK_DETECTED" if risk_level in ("HIGH", "MODERATE") else "NO_RISK_DETECTED"
 
-        # Calculate normalized R and W component scores for this point
-        r_calc = self.calculate_rainfall_risk_score(r24_mm=precip_val, is_forecast=True)
+        r_calc = self.calculate_rainfall_risk_score(
+            r24_mm=precip_val,
+            r72_mm=r72_val,
+            r7_mm=r7_val,
+            is_forecast=True,
+        )
         w_calc = self.calculate_weather_context_score(
             weather_descriptions=descriptions,
-            is_severe_alert=(risk_level in ("HIGH", "MODERATE"))
+            wind_speed_mps=wind_mps,
+            visibility_m=vis_m,
+            is_severe_alert=(risk_level in ("HIGH", "MODERATE")),
         )
 
         assessment = WeatherPointAssessment(
@@ -417,13 +802,21 @@ class WeatherRiskService:
             status=status_code,
             precipitation_mm=precip,
             precipitation_prob=prob,
-            temperature_min_c=f.temperature_min_c,
-            temperature_max_c=f.temperature_max_c,
+            temperature_min_c=temp_min,
+            temperature_max_c=temp_max,
             weather_descriptions=descriptions,
             risk_level=risk_level,
             risk_factors=risk_factors,
             rainfall_risk_score=r_calc["rainfall_risk_score"],
             weather_context_score=w_calc["weather_context_score"],
+            wind_speed_mps=wind_mps,
+            visibility_m=vis_m,
+            r72_mm=r72_val,
+            r7_mm=r7_val,
+            horizon_completeness=r_calc["horizon_completeness"],
+            provider=provider_name,
+            forecast_horizon_days=horizon_days,
+            matched_by=matched_by,
             cached=False,
             fetched_at=now,
         )
@@ -514,8 +907,17 @@ class WeatherRiskService:
                 status = "DATA_STALE"
 
         max_precip = max((p.precipitation_mm or 0.0 for p in point_results if p.available), default=0.0)
+        r72_vals = [p.r72_mm for p in point_results if p.available and p.r72_mm is not None]
+        r7_vals = [p.r7_mm for p in point_results if p.available and p.r7_mm is not None]
+        max_r72 = max(r72_vals) if r72_vals else None
+        max_r7 = max(r7_vals) if r7_vals else None
         max_r_score = max((p.rainfall_risk_score for p in point_results if p.available), default=0.0)
         max_w_score = max((p.weather_context_score for p in point_results if p.available), default=0.0)
+        wind_vals = [p.wind_speed_mps for p in point_results if p.available and p.wind_speed_mps is not None]
+        vis_vals = [p.visibility_m for p in point_results if p.available and p.visibility_m is not None]
+        max_wind = max(wind_vals) if wind_vals else None
+        min_vis = min(vis_vals) if vis_vals else None
+        providers_used = sorted({p.provider for p in point_results if p.available and p.provider != "UNAVAILABLE"})
 
         all_descriptions: List[str] = []
         for p in point_results:
@@ -527,15 +929,27 @@ class WeatherRiskService:
             "available": available_count > 0,
             "overall_risk_level": overall_risk,
             "max_precipitation_forecast_mm": round(max_precip, 2),
+            "max_r72_mm": round(max_r72, 2) if max_r72 is not None else None,
+            "max_r7_mm": round(max_r7, 2) if max_r7 is not None else None,
+            "max_wind_speed_mps": round(max_wind, 2) if max_wind is not None else None,
+            "min_visibility_m": round(min_vis, 1) if min_vis is not None else None,
+            "providers_used": providers_used,
             "max_rainfall_risk_score": round(max_r_score, 2),
             "max_weather_context_score": round(max_w_score, 2),
             "points_assessed": available_count,
             "points_total": total_count,
             "weather_points": [p.to_dict() for p in point_results],
-            "rainfall_risk_evaluation": self.calculate_rainfall_risk_score(r24_mm=max_precip, is_forecast=True),
+            "rainfall_risk_evaluation": self.calculate_rainfall_risk_score(
+                r24_mm=max_precip if available_count > 0 else None,
+                r72_mm=max_r72,
+                r7_mm=max_r7,
+                is_forecast=True,
+            ),
             "weather_context_evaluation": self.calculate_weather_context_score(
                 weather_descriptions=all_descriptions,
-                is_severe_alert=(overall_risk in ("HIGH", "MODERATE"))
+                wind_speed_mps=max_wind,
+                visibility_m=min_vis,
+                is_severe_alert=(overall_risk in ("HIGH", "MODERATE")),
             ),
             "summary": summary,
         }

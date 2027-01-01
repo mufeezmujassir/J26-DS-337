@@ -44,7 +44,20 @@ def test_status_risk_detected():
         "summary": "Normal conditions.",
     }
 
-    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w)
+    mock_f = MagicMock()
+    mock_f.assess_route_flood.return_value = {
+        "available": True,
+        "status": "NO_ACTIVE_FLOOD_WARNING",
+        "highest_warning_level": "NONE",
+        "max_flood_risk_score": 0.0,
+        "mean_flood_risk_score": 0.0,
+        "sources_checked": ["MOCK"],
+        "flood_points": [],
+        "warnings": [],
+        "summary": "Normal flow.",
+    }
+
+    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w, flood_svc=mock_f)
     res = service.assess_route([(7.25, 80.52), (7.29, 80.63)], route_id="test_route_01")
 
     assert res.status == "RISK_DETECTED"
@@ -73,7 +86,20 @@ def test_status_no_risk_detected_and_no_guaranteed_safety():
         "summary": "Clear.",
     }
 
-    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w)
+    mock_f = MagicMock()
+    mock_f.assess_route_flood.return_value = {
+        "available": True,
+        "status": "NO_ACTIVE_FLOOD_WARNING",
+        "highest_warning_level": "NONE",
+        "max_flood_risk_score": 0.0,
+        "mean_flood_risk_score": 0.0,
+        "sources_checked": ["MOCK"],
+        "flood_points": [],
+        "warnings": [],
+        "summary": "Normal flow.",
+    }
+
+    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w, flood_svc=mock_f)
     res = service.assess_route([(6.92, 79.86), (6.93, 79.87)])
 
     assert res.status == "NO_RISK_DETECTED"
@@ -105,7 +131,20 @@ def test_status_partial_assessment_when_source_unavailable():
         "summary": "Weather API timed out.",
     }
 
-    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w)
+    mock_f = MagicMock()
+    mock_f.assess_route_flood.return_value = {
+        "available": True,
+        "status": "NO_ACTIVE_FLOOD_WARNING",
+        "highest_warning_level": "NONE",
+        "max_flood_risk_score": 0.0,
+        "mean_flood_risk_score": 0.0,
+        "sources_checked": ["MOCK"],
+        "flood_points": [],
+        "warnings": [],
+        "summary": "Normal flow.",
+    }
+
+    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w, flood_svc=mock_f)
     res = service.assess_route([(6.92, 79.86), (6.93, 79.87)])
 
     # Because weather failed, cannot claim NO_RISK_DETECTED; must be RISK_ASSESSMENT_PARTIAL
@@ -128,7 +167,20 @@ def test_status_all_sources_unavailable():
         "weather_points": [],
     }
 
-    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w)
+    mock_f = MagicMock()
+    mock_f.assess_route_flood.return_value = {
+        "available": True,
+        "status": "NO_ACTIVE_FLOOD_WARNING",
+        "highest_warning_level": "NONE",
+        "max_flood_risk_score": 0.0,
+        "mean_flood_risk_score": 0.0,
+        "sources_checked": ["MOCK"],
+        "flood_points": [],
+        "warnings": [],
+        "summary": "Normal flow.",
+    }
+
+    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w, flood_svc=mock_f)
     res = service.assess_route([(6.92, 79.86), (6.93, 79.87)])
 
     assert res.status == "RISK_DATA_UNAVAILABLE"
@@ -150,7 +202,20 @@ def test_status_data_stale():
         "weather_points": [],
     }
 
-    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w)
+    mock_f = MagicMock()
+    mock_f.assess_route_flood.return_value = {
+        "available": True,
+        "status": "NO_ACTIVE_FLOOD_WARNING",
+        "highest_warning_level": "NONE",
+        "max_flood_risk_score": 0.0,
+        "mean_flood_risk_score": 0.0,
+        "sources_checked": ["MOCK"],
+        "flood_points": [],
+        "warnings": [],
+        "summary": "Normal flow.",
+    }
+
+    service = EnvironmentalRiskService(landslide_svc=mock_ls, weather_svc=mock_w, flood_svc=mock_f)
     res = service.assess_route([(6.92, 79.86), (6.93, 79.87)])
 
     assert res.status == "DATA_STALE"

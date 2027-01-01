@@ -377,3 +377,95 @@ class RailGraphLoader:
         return edges_added
 
 rail_graph_loader = RailGraphLoader()
+
+
+def reprice_transit_segments_with_official_tariffs(
+    segments: List[object],
+    car_graph_cost_lkr: float = 0.0,
+    driving_distance_km: float = 1.0,
+    loader: Optional[RailGraphLoader] = None,
+) -> Tuple[List[float], float]:
+    """
+    Shared Component 2 tariff repricer computing official Sri Lanka Railways
+    (SLR Gazette distance tariff, 3rd class) and calibrated National Transport
+    Commission (NTC post-2024 normal stage fallback via `estimate_ntc_bus_fare`)
+    fares proportionally across route segments while preserving
+    `VERIFIED_OFFICIAL_TABLE` vs `ESTIMATED_FALLBACK` provenance on dict segments.
+    Used consistently across Dijkstra, RAGRO (both internal chromosome evaluation
+    and post-evolution conversion), run_swagger.py, and app/routers/routes.py.
+    """
+    from app.services.component2.transit_timetables.fare_verifier import (
+        NTC_NORMAL_TARIFF_EFFECTIVE_DATE,
+        estimate_ntc_bus_fare,
+    )
+
+    active_loader = loader or rail_graph_loader
+
+    def _seg_mode(seg: object) -> str:
+        raw = seg.get("mode") if isinstance(seg, dict) else getattr(seg, "mode", "")
+        if hasattr(raw, "value"):
+            raw = raw.value
+        return str(raw or "").lower()
+
+    def _seg_dist(seg: object) -> float:
+        raw = seg.get("distance_km") if isinstance(seg, dict) else getattr(seg, "distance_km", 0.0)
+        return float(raw or 0.0)
+
+    def _seg_cost(seg: object) -> float:
+        if isinstance(seg, dict):
+            raw = seg.get("fare_lkr") if "fare_lkr" in seg else seg.get("cost_lkr")
+        else:
+            raw = getattr(seg, "cost_lkr", 0.0)
+        return float(raw or 0.0)
+
+    def _is_verified_bus_table_seg(seg: object) -> bool:
+        return (
+            isinstance(seg, dict)
+            and _seg_mode(seg) == "bus"
+            and seg.get("fare_status") == "VERIFIED_OFFICIAL_TABLE"
+            and not bool(seg.get("is_estimated_fallback", False))
+            and _seg_cost(seg) > 0.0
+        )
+
+    total_rail_km = sum(_seg_dist(s) for s in segments if _seg_mode(s) == "rail")
+    rail_ticket_fare = (
+        float(active_loader.lookup_distance_tariff(total_rail_km)["3rd_class_rs"])
+        if total_rail_km > 0.0
+        else 0.0
+    )
+
+    fallback_bus_km = sum(
+        _seg_dist(s) for s in segments if _seg_mode(s) == "bus" and not _is_verified_bus_table_seg(s)
+    )
+    bus_est = estimate_ntc_bus_fare(fallback_bus_km, service_type="normal") if fallback_bus_km > 0.0 else None
+    bus_fallback_fare = float(bus_est["fare_lkr"] or 0.0) if bus_est else 0.0
+
+    leg_fares: List[float] = []
+    for s in segments:
+        m_str = _seg_mode(s)
+        d_km = _seg_dist(s)
+        if m_str == "rail" and total_rail_km > 0.0:
+            lf = rail_ticket_fare * (d_km / total_rail_km)
+        elif m_str == "bus":
+            if _is_verified_bus_table_seg(s):
+                lf = _seg_cost(s)
+                if isinstance(s, dict):
+                    s["is_estimated_fallback"] = False
+                    s["is_confirmed_price"] = True
+            elif fallback_bus_km > 0.0:
+                lf = bus_fallback_fare * (d_km / fallback_bus_km)
+                if isinstance(s, dict):
+                    s["fare_status"] = "ESTIMATED_FALLBACK"
+                    s["is_estimated_fallback"] = True
+                    s["is_confirmed_price"] = False
+                    s["fare_source"] = "NTC_STAGE_DISTANCE_FALLBACK_MODEL"
+                    s["fare_effective_date"] = NTC_NORMAL_TARIFF_EFFECTIVE_DATE
+            else:
+                lf = 0.0
+        elif m_str in ("car", "road"):
+            lf = _seg_cost(s) or (car_graph_cost_lkr * (d_km / max(1.0, driving_distance_km)))
+        else:
+            lf = 0.0
+        leg_fares.append(round(float(lf), 2))
+
+    return leg_fares, round(sum(leg_fares), 2)

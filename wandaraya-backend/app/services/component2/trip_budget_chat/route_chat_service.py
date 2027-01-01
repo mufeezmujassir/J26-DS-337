@@ -23,6 +23,9 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
+from fastapi import HTTPException
+from pydantic import ValidationError
+
 from app.services.island_geocoder import IslandGeocoder
 
 logger = logging.getLogger(__name__)
@@ -69,6 +72,8 @@ class RouteChatbotService:
                 "max_transfers": None,
                 "travel_date": None,
                 "return_date": None,
+                "return_mode_policy": "auto",  # "consistent_with_outbound" | "independent" | "auto"
+                "return_mode_fallback_note": None,
                 "avoid_high_susceptibility": False,
                 "avoid_known_hazards": False,
                 "created_at": datetime.now(timezone.utc).isoformat(),
@@ -228,13 +233,20 @@ class RouteChatbotService:
 
         if session["step"] == STEP_ASK_MODES:
             self._apply_mode_answer(session, user_text)
-            has_pref = self._mentions_preference(user_text)
-            has_cons = self._mentions_constraint(user_text)
-            if has_pref:
+            has_pref_now = self._mentions_preference(user_text)
+            has_cons_now = self._mentions_constraint(user_text)
+            if has_pref_now:
                 self._apply_preference_answer(session, user_text)
-            if has_cons:
+            if has_cons_now:
                 self._apply_constraints_answer(session, user_text)
-            if has_pref and (has_cons or session.get("max_budget_lkr") is not None):
+            has_pref = has_pref_now or bool(session.get("preference_explicitly_set"))
+            has_cons = (
+                has_cons_now
+                or session.get("max_budget_lkr") is not None
+                or bool(session.get("travel_date"))
+                or int(session.get("num_travellers") or 1) > 1
+            )
+            if has_pref and has_cons:
                 session["step"] = STEP_COMPLETED
                 return self._ready_response(session)
             if has_pref:
@@ -245,8 +257,15 @@ class RouteChatbotService:
 
         if session["step"] == STEP_ASK_PREFERENCE:
             self._apply_preference_answer(session, user_text)
-            if self._mentions_constraint(user_text):
+            has_cons_now = self._mentions_constraint(user_text)
+            if has_cons_now:
                 self._apply_constraints_answer(session, user_text)
+            if (
+                has_cons_now
+                or session.get("max_budget_lkr") is not None
+                or bool(session.get("travel_date"))
+                or int(session.get("num_travellers") or 1) > 1
+            ):
                 session["step"] = STEP_COMPLETED
                 return self._ready_response(session)
             session["step"] = STEP_ASK_CONSTRAINTS
@@ -351,6 +370,31 @@ class RouteChatbotService:
 
         return self._prompt_origin(session)
 
+    @staticmethod
+    def _is_same_origin_and_destination(
+        origin_name: Optional[str],
+        origin_coord: Optional[Tuple[float, float]],
+        dest_name: Optional[str],
+        dest_coord: Optional[Tuple[float, float]],
+    ) -> bool:
+        """Return True when origin and destination resolve to the same place or coordinates."""
+        if not origin_name or not dest_name:
+            return False
+        if origin_name.strip().lower() == dest_name.strip().lower():
+            return True
+        if (
+            origin_coord is not None
+            and dest_coord is not None
+            and len(origin_coord) >= 2
+            and len(dest_coord) >= 2
+        ):
+            if (
+                abs(float(origin_coord[0]) - float(dest_coord[0])) < 1e-4
+                and abs(float(origin_coord[1]) - float(dest_coord[1])) < 1e-4
+            ):
+                return True
+        return False
+
     async def handle_chat_turn(
         self,
         session_id: str,
@@ -364,12 +408,38 @@ class RouteChatbotService:
         live multi-objective recommendations and formats an evidence-based bot answer.
         """
         turn = self.process_message(session_id=session_id, message=message, reset=reset)
+        session = self.get_or_create_session(session_id)
+
+        if self._is_same_origin_and_destination(
+            session.get("origin"),
+            session.get("origin_coord"),
+            session.get("destination"),
+            session.get("destination_coord"),
+        ):
+            same_label = session.get("origin") or session.get("destination") or "selected location"
+            session["destination"] = None
+            session["destination_coord"] = None
+            session["step"] = STEP_ASK_DESTINATION
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Origin and destination must be different (both resolved to '{same_label}'). "
+                    "Please enter a different destination city or town."
+                ),
+            )
+
         if not turn.get("ready_for_optimization") or optimizer_fn is None:
             return turn
 
         payload = turn["best_select_request"]
-        session = self.get_or_create_session(session_id)
-        opt_res = await optimizer_fn(payload)
+        try:
+            opt_res = await optimizer_fn(payload)
+        except ValidationError as exc:
+            first_msg = exc.errors()[0].get("msg") if exc.errors() else str(exc)
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid route request: {first_msg}",
+            ) from exc
         if session.get("public_preferred_fallback") and (
             opt_res.get("status") == "NO_FEASIBLE_ROUTE" or not opt_res.get("recommended_route")
         ):
@@ -384,7 +454,11 @@ class RouteChatbotService:
         session["last_result"] = opt_res
 
         # Independently calculate return journey when trip_days >= 2 (never assume return_fare == outbound_fare)
+        # Supports two explicit journey policies:
+        # - "consistent_with_outbound": keeps outbound mode (default when outbound is private CAR/BIKE or explicitly requested)
+        # - "independent": optimizes reverse direction across all allowed modes
         return_opt_res: Optional[Dict[str, Any]] = None
+        session["return_mode_fallback_note"] = None
         if int(session.get("trip_days") or 1) >= 2:
             try:
                 ret_payload = dict(payload)
@@ -392,15 +466,52 @@ class RouteChatbotService:
                 ret_payload["destination"] = payload["origin"]
                 if session.get("return_date"):
                     ret_payload["travel_date"] = session["return_date"]
+
+                out_modes = [
+                    str(m).lower()
+                    for m in ((opt_res.get("recommended_route") or {}).get("modes") or [])
+                    if str(m).lower() not in ("walking", "transfer", "")
+                ]
+                policy = str(session.get("return_mode_policy") or "auto").lower()
+                out_is_private = any(m in ("car", "bike") for m in out_modes)
+                out_is_public = any(m in ("bus", "rail", "train") for m in out_modes) and not out_is_private
+                use_consistent = (
+                    policy == "consistent_with_outbound"
+                    or (policy == "auto" and out_is_private)
+                )
+                use_public_return = (policy == "auto" and out_is_public)
+                if use_consistent and out_modes:
+                    ret_payload["transport_modes"] = list(out_modes)
+                    ret_payload["allowed_modes"] = list(out_modes)
+                elif use_public_return:
+                    base_allowed = list(ret_payload.get("allowed_modes") or ret_payload.get("transport_modes") or ALL_MODES)
+                    pub_allowed = [m for m in base_allowed if str(m).lower() not in ("car", "bike")]
+                    if not pub_allowed:
+                        pub_allowed = ["bus", "train", "walking"]
+                    ret_payload["transport_modes"] = list(pub_allowed)
+                    ret_payload["allowed_modes"] = list(pub_allowed)
+                    excl = set(str(m).lower() for m in (ret_payload.get("excluded_modes") or []))
+                    excl.update({"car", "bike"})
+                    ret_payload["excluded_modes"] = sorted(excl)
+
                 return_opt_res = await optimizer_fn(ret_payload)
-                if session.get("public_preferred_fallback") and (
-                    not return_opt_res or return_opt_res.get("status") == "NO_FEASIBLE_ROUTE" or not return_opt_res.get("recommended_route")
-                ):
-                    ret_fb = dict(ret_payload)
-                    ret_fb["transport_modes"] = list(ALL_MODES)
-                    ret_fb["allowed_modes"] = list(ALL_MODES)
-                    ret_fb.pop("excluded_modes", None)
-                    return_opt_res = await optimizer_fn(ret_fb)
+                if (not return_opt_res or return_opt_res.get("status") == "NO_FEASIBLE_ROUTE" or not return_opt_res.get("recommended_route")):
+                    if (use_consistent or use_public_return) and out_modes:
+                        ret_fb = dict(ret_payload)
+                        ret_fb["transport_modes"] = list(ALL_MODES)
+                        ret_fb["allowed_modes"] = list(ALL_MODES)
+                        ret_fb.pop("excluded_modes", None)
+                        return_opt_res = await optimizer_fn(ret_fb)
+                        session["return_mode_fallback_note"] = (
+                            f"Consistent return mode ({', '.join(m.upper() for m in out_modes)}) was unavailable on the return journey; "
+                            "showing the best feasible alternative mode."
+                        )
+                    elif session.get("public_preferred_fallback"):
+                        ret_fb = dict(ret_payload)
+                        ret_fb["transport_modes"] = list(ALL_MODES)
+                        ret_fb["allowed_modes"] = list(ALL_MODES)
+                        ret_fb.pop("excluded_modes", None)
+                        return_opt_res = await optimizer_fn(ret_fb)
             except Exception as exc:
                 logger.warning(f"Independent return-route calculation failed: {exc}")
 
@@ -496,8 +607,20 @@ class RouteChatbotService:
                     ),
                 )
                 rec_obj = opt_res.get("recommended_route") or {}
+                ret_obj_budget = (return_opt_res or {}).get("recommended_route") or {}
                 rec_cost = float(rec_obj.get("total_cost_lkr") or 0.0)
                 uses_car = "car" in [str(m).lower() for m in (rec_obj.get("modes") or [])]
+                ret_uses_car = "car" in [str(m).lower() for m in (ret_obj_budget.get("modes") or [])]
+                _est_cost_statuses = {"ESTIMATED", "ESTIMATED_FALLBACK", "MIXED_SCHEDULED_AND_ESTIMATED"}
+                out_cost_status = str((rec_obj.get("data_quality") or {}).get("cost_status") or "").upper()
+                ret_cost_status = str((ret_obj_budget.get("data_quality") or {}).get("cost_status") or "").upper()
+                transport_has_estimated = bool(
+                    uses_car
+                    or ret_uses_car
+                    or (out_cost_status in _est_cost_statuses)
+                    or (ret_cost_status in _est_cost_statuses)
+                    or (rental_info and rental_info.get("status") == "ESTIMATED")
+                )
                 day_plan_rows = itinerary.get("day_by_day_plan") or []
                 if day_plan_rows:
                     rt_dist = round(sum(float(d.get("distance_km") or 0.0) for d in day_plan_rows), 2)
@@ -523,7 +646,7 @@ class RouteChatbotService:
                     max_budget_lkr=session.get("max_budget_lkr"),
                     days=days_cnt,
                     guests=pax_cnt,
-                    transport_is_estimated=bool(uses_car or (rental_info and rental_info.get("status") == "ESTIMATED")),
+                    transport_is_estimated=transport_has_estimated,
                     extra_unverified_items=extra_unverified,
                 )
                 itinerary["accommodation_recommendations"] = accom_res
@@ -841,7 +964,17 @@ class RouteChatbotService:
                     if d < int(trip_days)
                     else f"Trip concludes at {origin} (no overnight stay needed)"
                 )
-                day_date = session.get("travel_date") if d == 1 else (session.get("return_date") if d == int(trip_days) else None)
+                day_date = None
+                if d == 1:
+                    day_date = session.get("travel_date")
+                elif d == int(trip_days) and session.get("return_date"):
+                    day_date = session.get("return_date")
+                elif session.get("travel_date"):
+                    try:
+                        from datetime import date as _dt_date, timedelta as _td
+                        day_date = (_dt_date.fromisoformat(str(session["travel_date"])[:10]) + _td(days=d - 1)).isoformat()
+                    except ValueError:
+                        day_date = None
                 day_by_day_plan.append({
                     "day": d,
                     "date": day_date,
@@ -881,6 +1014,8 @@ class RouteChatbotService:
                 "risk_confidence": ret_rec_full.get("risk_confidence"),
                 "transfers": ret_rec_full.get("transfers", 0),
                 "fare_source": (ret_rec_full.get("data_quality") or {}).get("cost_status"),
+                "return_mode_policy": session.get("return_mode_policy", "auto"),
+                "return_mode_fallback_note": session.get("return_mode_fallback_note"),
                 "coordinates_count": len(ret_rec_full.get("coordinates") or []),
                 "steps": ret_steps,
                 "segments": [
@@ -1152,34 +1287,123 @@ class RouteChatbotService:
             wx_score_v = wx_info.get("score_0_100")
             wx_avail = wx_info.get("weather_forecast_available", wx_score_v is not None)
             wx_tdate = wx_info.get("travel_date")
+            wx_basis_note = ""
             if not wx_avail or wx_score_v is None:
                 wx_score_txt = (
                     f"Forecast Unavailable for {wx_tdate or 'requested date'} (outside forecast horizon — NOT assumed zero risk)"
                 )
             else:
-                wx_score_txt = f"Numerical Score **{wx_score_v}/100** (Peak {wx_info.get('peak_segment_score', 0)}/100"
-            wx_basis_note = ""
+                wx_prov = wx_info.get("provider")
+                prov_tag = f", Provider: `{wx_prov}`" if wx_prov and wx_prov != "UNAVAILABLE" else ""
+                wx_vis_note = f" — {wx_info['visibility_disclosure']}" if wx_info.get("visibility_disclosure") else ""
+                wx_score_txt = f"Numerical Score **{wx_score_v}/100** (Peak {wx_info.get('peak_segment_score', 0)}/100{prov_tag}"
+                wx_basis_note = f"{wx_vis_note}"
             if wx_w_st == "ACTIVE_WARNING" and (wx_score_v is None or float(wx_score_v or 0.0) == 0.0):
                 wx_valid_td = wx_info.get("valid_for_travel_date", False)
                 if not wx_valid_td and wx_tdate:
                     wx_basis_note = f" — Current live bulletin separate from {wx_tdate} travel date"
+            def _exp_tag(info_d: Dict[str, Any]) -> str:
+                b_st = str(info_d.get("bulletin_state") or "").upper()
+                is_exp_flag = bool(info_d.get("latest_bulletin_is_expired")) or b_st == "EXPIRED"
+                if is_exp_flag:
+                    exp_h = info_d.get("expired_hours_ago")
+                    if exp_h is None and isinstance(info_d.get("latest_bulletin_info"), dict):
+                        exp_h = info_d["latest_bulletin_info"].get("expired_hours_ago")
+                    return f" [latest bulletin EXPIRED {float(exp_h):.0f}h ago]" if exp_h is not None else " [latest bulletin EXPIRED]"
+                if b_st == "UNAVAILABLE":
+                    return " [feed UNAVAILABLE — does not confirm safety]"
+                return ""
+
+            ls_exp_tag = _exp_tag(ls_info)
+            fl_exp_tag = _exp_tag(fl_info)
+            wx_exp_tag = _exp_tag(wx_info)
+            future_horizon_disc = ow_info.get("future_date_applicability_disclosure")
+            future_warn_line = (
+                f"\n• ⏳ **Official Warning Horizon:** {future_horizon_disc}"
+                if future_horizon_disc else ""
+            )
+
+            fl_score_v = fl_info.get("score_0_100")
+            fl_peak_v = fl_info.get("peak_segment_score")
+            fl_lvl_disp = fl_info.get("warning_level", flood_lvl)
+            fl_tstate = str(fl_info.get("telemetry_state") or "").upper()
+            fl_cov_v = fl_info.get("flood_coverage_pct")
+            fl_avail = fl_info.get(
+                "flood_data_available",
+                fl_score_v is not None and str(fl_lvl_disp or "UNKNOWN") != "UNKNOWN",
+            )
+            fl_srcs_disp = fl_info.get("sources_display") or (
+                ", ".join(fl_info.get("sources") or []) or flood_srcs
+            )
+
+            if fl_info.get("has_risk"):
+                fl_badge = "⚠️ YES"
+                if fl_avail and fl_score_v is not None:
+                    fl_part_note = (
+                        f" ({fl_cov_v}% assessed; {round(100.0 - float(fl_cov_v), 1)}% unavailable — NOT assumed safe)"
+                        if (fl_cov_v is not None and float(fl_cov_v) < 99.9)
+                        else ""
+                    )
+                    fl_line_body = (
+                        f"Score **{fl_score_v}/100** (Peak {fl_peak_v}/100{fl_part_note}, "
+                        f"Hydrology: `{fl_lvl_disp}`, Official DMC/Irrig: `{fl_w_st}`{fl_exp_tag}, Sources: {fl_srcs_disp})"
+                    )
+                else:
+                    fl_line_body = (
+                        f"**Official Flood Warning ACTIVE** (Hydrology `{fl_tstate or 'SOURCE_UNAVAILABLE'}` — NOT assumed zero risk; "
+                        f"Official DMC/Irrig: `{fl_w_st}`{fl_exp_tag}, Sources: {fl_srcs_disp})"
+                    )
+            elif not fl_avail or fl_score_v is None:
+                fl_badge = "❓ HYDROLOGY UNAVAILABLE"
+                if fl_tstate == "SOURCE_TIMEOUT":
+                    fl_reason = "Hydrology Timed Out (GloFAS/Flood Hub timed out — NOT assumed zero flood risk)"
+                elif fl_tstate == "SOURCE_FAILED":
+                    fl_reason = "Hydrology Source Failed (external flood feed error — NOT assumed zero flood risk)"
+                elif fl_tstate == "INSUFFICIENT_DATA":
+                    fl_reason = "Insufficient Hydrological Data (river discharge unavailable for corridor — NOT assumed zero flood risk)"
+                else:
+                    fl_reason = "Hydrology Unavailable (flood source not reached — NOT assumed zero flood risk)"
+                fl_line_body = (
+                    f"**{fl_reason}** • Hydrology: `{fl_lvl_disp}`, Official DMC/Irrig: `{fl_w_st}`{fl_exp_tag}, Sources: {fl_srcs_disp}"
+                )
+            elif fl_cov_v is not None and float(fl_cov_v) < 99.9:
+                fl_badge = f"⚠️ PARTIAL HYDROLOGY ({fl_cov_v}% assessed)"
+                fl_line_body = (
+                    f"Score **{fl_score_v}/100** (Peak {fl_peak_v}/100 across {fl_cov_v}% assessed segments; "
+                    f"{round(100.0 - float(fl_cov_v), 1)}% unavailable — NOT assumed zero flood risk; "
+                    f"Hydrology: `{fl_lvl_disp}`, Official DMC/Irrig: `{fl_w_st}`{fl_exp_tag}, Sources: {fl_srcs_disp})"
+                )
+            elif fl_tstate == "ASSESSED_ZERO_RISK" or (float(fl_score_v) == 0.0 and str(fl_lvl_disp) == "NONE"):
+                fl_badge = "✓ ASSESSED ZERO RISK"
+                fl_line_body = (
+                    f"Score **{fl_score_v}/100** (Peak {fl_peak_v}/100, Verified Normal Flow, "
+                    f"Hydrology: `{fl_lvl_disp}`, Official DMC/Irrig: `{fl_w_st}`{fl_exp_tag}, Sources: {fl_srcs_disp})"
+                )
+            else:
+                fl_badge = "✓ NO ACTIVE RISK"
+                fl_line_body = (
+                    f"Score **{fl_score_v}/100** (Peak {fl_peak_v}/100, "
+                    f"Hydrology: `{fl_lvl_disp}`, Official DMC/Irrig: `{fl_w_st}`{fl_exp_tag}, Sources: {fl_srcs_disp})"
+                )
+
             wx_line_body = (
-                f"{wx_score_txt}, Official Met Dept: `{wx_w_st}`{wx_basis_note})"
+                f"{wx_score_txt}, Official Met Dept: `{wx_w_st}`{wx_exp_tag}{wx_basis_note})"
                 if (wx_avail and wx_score_v is not None)
-                else f"**{wx_score_txt}** • Official Met Dept: `{wx_w_st}`{wx_basis_note}"
+                else f"**{wx_score_txt}** • Official Met Dept: `{wx_w_st}`{wx_exp_tag}{wx_basis_note}"
             )
             route_risk_block = (
                 f"\n\n**Current Route Hazard & Safety Check (This Route Only{dist_note}):**\n"
-                f"• 🌊 **Flood Risk & Warning:** {'⚠️ YES' if fl_info.get('has_risk') else '✓ NO ACTIVE RISK'}{fl_where} — Score **{fl_info.get('score_0_100', 0)}/100** (Peak {fl_info.get('peak_segment_score', 0)}/100, Hydrology: `{fl_info.get('warning_level', flood_lvl)}`, Official DMC/Irrig: `{fl_w_st}`, Sources: {flood_srcs})\n"
-                f"• ⛰️ **Landslide Risk & Warning:** {'⚠️ YES' if ls_info.get('has_risk') else '✓ NO ACTIVE RISK'}{ls_where} — Score **{ls_info.get('score_0_100', 0)}/100** (Peak {ls_info.get('peak_segment_score', 0)}/100, Official NBRO/DMC: `{ls_w_st}`)\n"
+                f"• 🌊 **Flood Risk & Warning:** {fl_badge}{fl_where} — {fl_line_body}\n"
+                f"• ⛰️ **Landslide Risk & Warning:** {'⚠️ YES' if ls_info.get('has_risk') else '✓ NO ACTIVE RISK'}{ls_where} — Score **{ls_info.get('score_0_100', 0)}/100** (Peak {ls_info.get('peak_segment_score', 0)}/100, Official NBRO/DMC: `{ls_w_st}`{ls_exp_tag})\n"
                 f"• 🌧️ **Weather Risk & Advisory:** {'⚠️ YES' if wx_info.get('has_risk') else ('❓ FORECAST UNAVAILABLE' if not wx_avail else '✓ NORMAL WEATHER')}{wx_where} — {wx_line_body}"
-                f"{bulletin_line}\n"
+                f"{bulletin_line}{future_warn_line}\n"
                 f"• 🛡️ **Total Route Risk & Safety:** Length-Weighted Risk **{risk_str}** • Safety Score **{safety_str}** • Assessed Coverage **{cov}% ({conf})** • **{miss_pct}% Unknown/Unavailable (NOT assumed safe)** *(Note: Weighted route risk averages all segments, whereas corridor/peak environmental risk reflects localized highland landslide exposure; 100% coverage does not guarantee absolute safety; DMC/Irrigation HTML flood bulletins are integrated while DMC CAP XML feed is NOT_INTEGRATED)*"
             )
         else:
             flood_line = (
                 f"\n• **Flood Hazard Check:** **{flood_lvl}** (Peak Flood Risk {float(flood_risk):.1f}/100 • Sources: {flood_srcs})"
-                if flood_risk is not None else ""
+                if flood_risk is not None
+                else f"\n• **Flood Hazard Check:** **HYDROLOGY UNAVAILABLE** (Sources: {flood_srcs} — NOT assumed zero flood risk)"
             )
             route_risk_block = (
                 f"\n• **Geo Risk & Safety:** Risk **{risk_str}** • Safety **{safety_str}** • Coverage **{cov}% ({conf})**{flood_line}"
@@ -1397,13 +1621,16 @@ class RouteChatbotService:
         for src, dst in replacements:
             if src in out:
                 out = out.replace(src, dst)
-        # Clean up "X from Y [rest]" (Sinhala/Tamil postpositional order) -> "from X to Y [rest]"
-        # Only rewrite when the text does NOT already contain an English "from ... to ..." clause
-        if not re.search(r"\bfrom\s+.+?\s+(?:to|->|→)\s+[A-Za-z]", out, flags=re.I):
-            m_post = re.match(r"^\s*([A-Za-z][A-Za-z\s]*?)\s+from\s+([A-Za-z]+(?:\s+Eliya|\s+Pedro|\s+Fort)?)\b(.*)$", out, flags=re.I)
-            if m_post:
-                tail = re.sub(r"^\s*to\b", "", m_post.group(3), flags=re.I)
-                out = f"from {m_post.group(1).strip()} to {m_post.group(2).strip()}{tail}"
+        # Clean up "X from Y to [rest]" (Sinhala/Tamil postpositional order) -> "from X to Y [rest]"
+        # Only rewrite when the text does NOT already start with English "from ..." or contain an English clause before "from"
+        m_post = re.match(r"^\s*([A-Za-z][A-Za-z\s]*?)\s+from\s+([A-Za-z]+(?:\s+Eliya|\s+Pedro|\s+Fort)?)\s+to\b(.*)$", out, flags=re.I)
+        if m_post and not re.match(r"^\s*(?:plan|find|i\s+want|travel|journey|trip|from|assess|route)\b", m_post.group(1), flags=re.I):
+            out = f"from {m_post.group(1).strip()} to {m_post.group(2).strip()}{m_post.group(3)}"
+        elif not re.search(r"\bfrom\s+.+?\s+(?:to|->|→)\s+[A-Za-z]", out, flags=re.I):
+            m_post2 = re.match(r"^\s*([A-Za-z][A-Za-z\s]*?)\s+from\s+([A-Za-z]+(?:\s+Eliya|\s+Pedro|\s+Fort)?)\b(.*)$", out, flags=re.I)
+            if m_post2:
+                tail = re.sub(r"^\s*to\b", "", m_post2.group(3), flags=re.I)
+                out = f"from {m_post2.group(1).strip()} to {m_post2.group(2).strip()}{tail}"
         return re.sub(r"\s+", " ", out).strip()
 
     @staticmethod
@@ -1419,7 +1646,7 @@ class RouteChatbotService:
             return m_struct.group(1).strip(), m_struct.group(2).strip()
         # First check explicit "from <origin> to <destination>" before splitting on trailing clauses/punctuation
         m_explicit = re.search(
-            r"\bfrom\s+([A-Za-z0-9\s\-']+?)\s+(?:to|->|→)\s+([A-Za-z0-9\s\-']+?)(?=\s*(?:\.|,|;|\n|$|\b(?:my preferences|preferences|transport|priority|budget|travel date|departure|avoid|by|via|using|for|with|under|within|on\s+20\d{2}|safest|cheapest|fastest|shortest|balanced)\b))",
+            r"\bfrom\s+([A-Za-z0-9\s\-']+?)\s+(?:to|->|→)\s+([A-Za-z0-9\s\-']+?)(?=\s*(?:\.|,|;|\n|$|\b(?:my preferences|preferences|transport|priority|budget|travel date|departure|avoid|by|via|using|for|with|under|within|on\s+20\d{2}|train|bus|car|rail|safest|cheapest|fastest|shortest|balanced)\b))",
             stripped,
             flags=re.IGNORECASE,
         )
@@ -1453,7 +1680,7 @@ class RouteChatbotService:
     def _mentions_mode(text: str) -> bool:
         return bool(
             re.search(
-                r"\b(trains?|rail|railway|bus(?:es)?|cars?|driving|bikes?|bicycle|walk|walking|multimodal|public\s+transport(?:ation)?|no car|exclude)\b",
+                r"\b(trains?|rail|railway|bus(?:es)?|cars?|driving|bikes?|bicycle|walk|walking|multimodal|public\s+transport(?:ation)?|no\s+car|exclude|do\s+not\s+include|don't\s+include)\b",
                 text,
                 re.I,
             )
@@ -1461,77 +1688,162 @@ class RouteChatbotService:
 
     @staticmethod
     def _mentions_preference(text: str) -> bool:
-        return bool(re.search(r"\b(balance|balanced|best\s+overall|safe|safest|safety|fast|fastest|quickest|cheap|cheapest|short|shortest|scenic|transfer|transfers)\b", text, re.I))
+        return bool(
+            re.search(
+                r"\b(balance|balanced|best[- ]balanced|best\s+overall|safe|safest|safety|fast|fastest|quickest|minimum\s+(?:journey|travel)\s+time|cheap|cheapest|lowest\s+(?:transport\s+)?cost|short|shortest|scenic|transfer|transfers)\b",
+                text,
+                re.I,
+            )
+        )
 
     @staticmethod
     def _mentions_constraint(text: str) -> bool:
         return bool(re.search(r"\b(\d+|lkr|rs|budget|min|minute|hour|hr|traveller|traveler|person|people|avoid\s+high|avoid\s+risk|avoid\s+landslide|avoid\s+hazard|no limit|skip)\b", text, re.I))
+
+    @staticmethod
+    def _extract_mode_tokens(fragment: str) -> List[str]:
+        found: List[str] = []
+        if re.search(r"\b(trains?|rail|railway)\b", fragment):
+            found.append("train")
+        if re.search(r"\bbus(?:es)?\b", fragment):
+            found.append("bus")
+        if re.search(r"\b(cars?|drive|driving|taxi|cab|rental)\b", fragment):
+            found.append("car")
+        if re.search(r"\b(bikes?|bicycles?|cycling)\b", fragment):
+            found.append("bike")
+        if re.search(r"\b(walk|walking)\b", fragment):
+            found.append("walking")
+        return found
 
     def _apply_mode_answer(self, session: Dict[str, Any], text: str) -> None:
         t = text.lower()
         has_conditional_fallback = any(
             k in t for k in ("only if necessary", "only when necessary", "if necessary", "if needed", "if no public")
         )
-        if "no car" in t or "exclude car" in t:
+
+        # 1. Parse explicit exclusion / negation clauses FIRST and strip them from positive text
+        #    so excluded modes (e.g. "Exclude buses and trains", "Do not include train, private car or bicycle")
+        #    can NEVER be matched positively.
+        neg_pattern = re.compile(
+            r"\b(?:exclude|excluding|without|no|avoid|don'?t\s+(?:use|include|want|allow)|do\s+not\s+(?:use|include|want|allow)|not\s+including|except(?:\s+for)?)\s+([^.;!\n]+)",
+            re.I,
+        )
+        explicit_excluded: set[str] = set()
+        for m in neg_pattern.finditer(t):
+            clause = m.group(1)
+            # Only treat as a transport-mode exclusion if the clause actually names a transport mode
+            # (so "avoid high landslide risk" or "no limit" is NOT treated as mode exclusion).
+            clause_modes = self._extract_mode_tokens(clause)
+            if "public transport" in clause or "public transit" in clause:
+                clause_modes.extend(["bus", "train"])
+            if clause_modes:
+                explicit_excluded.update(clause_modes)
+
+        def _strip_mode_neg_clause(match: re.Match) -> str:
+            clause = match.group(1)
+            if self._extract_mode_tokens(clause) or "public transport" in clause or "public transit" in clause:
+                return " "
+            return match.group(0)
+
+        t_pos = neg_pattern.sub(_strip_mode_neg_clause, t)
+
+        if re.search(r"\b(rental\s*car|rent\s*a\s*car|self[- ]drive)\b", t_pos):
+            session["is_rental_car"] = True
+
+        # 2. Check explicit strict "<mode>-only" / "only <mode>" requests on positive text
+        if re.search(r"\b(?:private\s+car\s+only|car[- ]only|only\s+(?:by\s+)?(?:private\s+)?car)\b", t_pos):
+            chosen = ["car"]
+            if re.search(r"\b(walk|walking)\b", t_pos) and "walking" not in explicit_excluded:
+                chosen.append("walking")
+            session["allowed_modes"] = [m for m in chosen if m not in explicit_excluded] or ["car"]
+            session["excluded_modes"] = [m for m in ALL_MODES if m not in session["allowed_modes"]]
+            session["public_preferred_fallback"] = False
+            return
+        if re.search(r"\b(?:bus[- ]only|only\s+(?:by\s+)?bus(?:es)?)\b", t_pos):
+            chosen = ["bus"] + ([] if "walking" in explicit_excluded else ["walking"])
+            session["allowed_modes"] = [m for m in chosen if m not in explicit_excluded] or ["bus"]
+            session["excluded_modes"] = [m for m in ALL_MODES if m not in session["allowed_modes"]]
+            session["public_preferred_fallback"] = False
+            return
+        if re.search(r"\b(?:train[- ]only|rail[- ]only|only\s+(?:by\s+)?(?:train|rail|railway))\b", t_pos):
+            chosen = ["train"] + ([] if "walking" in explicit_excluded else ["walking"])
+            session["allowed_modes"] = [m for m in chosen if m not in explicit_excluded] or ["train"]
+            session["excluded_modes"] = [m for m in ALL_MODES if m not in session["allowed_modes"]]
+            session["public_preferred_fallback"] = False
+            return
+
+        # 3. Check explicit "no car" / "exclude car" (when no other positive restriction overrides it)
+        if explicit_excluded == {"car"} and not re.search(r"\b(bus(?:es)?|trains?|rail|railway|bikes?|bicycle)\b", t_pos):
             session["allowed_modes"] = ["bus", "train", "walking"]
             session["excluded_modes"] = ["car", "bike"]
             session["public_preferred_fallback"] = False
             return
+
+        has_car_kw = bool(re.search(r"\b(cars?|drive|driving|taxi|cab|rental)\b", t_pos)) and "car" not in explicit_excluded
         if (
-            "public" in t
-            or (re.search(r"\btrains?\b", t) and re.search(r"\bbus(?:es)?\b", t))
-        ) and (has_conditional_fallback or "prefer" in t):
-            session["allowed_modes"] = ["bus", "train", "walking"]
-            session["excluded_modes"] = ["car", "bike"]
+            "public" in t_pos
+            or (re.search(r"\btrains?\b", t_pos) and re.search(r"\bbus(?:es)?\b", t_pos) and not has_car_kw)
+        ) and (has_conditional_fallback or ("prefer" in t_pos and not has_car_kw)):
+            chosen = [m for m in ("bus", "train", "walking") if m not in explicit_excluded]
+            session["allowed_modes"] = chosen or ["bus", "train", "walking"]
+            session["excluded_modes"] = [m for m in ALL_MODES if m not in session["allowed_modes"]]
             session["public_preferred_fallback"] = has_conditional_fallback
             return
+
         if (
-            re.search(r"\b(all\s+modes|all\s+transport|multimodal|any\s+mode|any\s+transport)\b", t)
-            or "include other transport" in t
-            or "other transport modes" in t
-        ):
+            re.search(r"\b(all\s+modes|all\s+transport\s+modes|multimodal|any\s+mode|any\s+transport\s+mode)\b", t_pos)
+            or "include other transport" in t_pos
+            or "other transport modes" in t_pos
+        ) and not explicit_excluded:
             session["allowed_modes"] = list(ALL_MODES)
             session["excluded_modes"] = []
             session["public_preferred_fallback"] = False
             return
-        if "public" in t or (re.search(r"\btrains?\b", t) and re.search(r"\bbus(?:es)?\b", t)):
-            session["allowed_modes"] = ["bus", "train", "walking"]
-            session["excluded_modes"] = ["car", "bike"]
+
+        if ("public" in t_pos or (re.search(r"\btrains?\b", t_pos) and re.search(r"\bbus(?:es)?\b", t_pos) and not has_car_kw)) and not (
+            "car" in self._extract_mode_tokens(t_pos)
+        ):
+            chosen = [m for m in ("bus", "train", "walking") if m not in explicit_excluded]
+            session["allowed_modes"] = chosen or ["bus", "train", "walking"]
+            session["excluded_modes"] = [m for m in ALL_MODES if m not in session["allowed_modes"]]
             session["public_preferred_fallback"] = False
             return
-        chosen: List[str] = []
-        if re.search(r"\b(trains?|rail|railway)\b", t):
-            chosen.append("train")
-        if re.search(r"\bbus(?:es)?\b", t):
-            chosen.append("bus")
-        if re.search(r"\b(rental\s*car|rent\s*a\s*car|self[- ]drive)\b", t):
-            session["is_rental_car"] = True
-        if re.search(r"\b(car|drive|driving|taxi|cab|rental)\b", t):
-            chosen.append("car")
-        if re.search(r"\b(bike|bicycle|cycling)\b", t):
-            chosen.append("bike")
-        if re.search(r"\b(walk|walking)\b", t):
-            chosen.append("walking")
+
+        chosen = [m for m in self._extract_mode_tokens(t_pos) if m not in explicit_excluded]
         if chosen:
-            if any(m in chosen for m in ("train", "bus")) and "walking" not in chosen:
+            if any(m in chosen for m in ("train", "bus")) and "walking" not in chosen and "walking" not in explicit_excluded:
                 chosen.append("walking")
             session["allowed_modes"] = chosen
             session["excluded_modes"] = [m for m in ALL_MODES if m not in chosen]
+            session["public_preferred_fallback"] = False
+        elif explicit_excluded:
+            chosen = [m for m in ALL_MODES if m not in explicit_excluded]
+            session["allowed_modes"] = chosen
+            session["excluded_modes"] = [m for m in ALL_MODES if m not in chosen]
+            session["public_preferred_fallback"] = False
         else:
             session["allowed_modes"] = list(ALL_MODES)
             session["excluded_modes"] = []
+            session["public_preferred_fallback"] = False
 
     def _apply_preference_answer(self, session: Dict[str, Any], text: str) -> None:
         t = text.lower()
+        # Strip secondary "also show ... alternatives" clauses so they never override the primary preference
+        t_primary = re.sub(
+            r"\b(?:but\s+)?(?:also\s+)?(?:show|include|display|list)\s+(?:the\s+)?[^.;\n]*?\balternatives?\b",
+            " ",
+            t,
+        )
+        t = t_primary if t_primary.strip() else t
 
         def _map_pref_kw(kw: str) -> str:
             if "balanc" in kw or "overall" in kw:
                 return "best_balanced"
-            if kw.startswith("safe"):
+            if "safe" in kw:
                 return "safest"
-            if kw.startswith("fast") or kw.startswith("quick"):
+            if kw.startswith("fast") or kw.startswith("quick") or "time" in kw:
                 return "fastest"
-            if kw.startswith("cheap") or "low" in kw:
+            if kw.startswith("cheap") or "low" in kw or "cost" in kw:
                 return "cheapest"
             if kw.startswith("short"):
                 return "shortest"
@@ -1544,15 +1856,16 @@ class RouteChatbotService:
         # 1. Explicit preference/goal/switch phrases take precedence; if conflicting
         #    explicit preferences appear, the last explicit instruction wins.
         explicit_matches = list(re.finditer(
-            r"(?:\b(?:priorit(?:ize|ise)|prefer|choose|select|want|recommend|show|switch\s+to|goal\s*[:=]?|preference\s*[:=]?)\s+(?:the\s+|a\s+)?)"
-            r"(best[- ]balanced|balanced|best\s+overall|safest|safe|fastest|fast|quickest|cheapest|cheap|lowest[- ]cost|shortest|short|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\b"
-            r"|\b(best[- ]balanced|balanced|best\s+overall|safest|fastest|cheapest|shortest|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\s+(?:route|option|way|path|journey)\b",
+            r"(?:\b(?:priorit(?:ize|ise)|prefer|choose|select|find|want|recommend|show|switch\s+to|goal\s*[:=]?|preference\s*[:=]?)\s+(?:the\s+|a\s+)?)"
+            r"(best[- ]balanced|balanced|best\s+overall|safest|safe|(?:environmental\s+)?safety|fastest|fast|quickest|minimum\s+(?:journey|travel)\s+time|cheapest|cheap|lowest[- ]cost|lowest\s+(?:transport\s+)?cost|shortest|short|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\b"
+            r"|\b(best[- ]balanced|balanced|best\s+overall|safest|fastest|cheapest|shortest|scenic|min[- ]transfers?|minimum[- ]transfers?|fewest[- ]transfers?)\s+(?:feasible\s+)?(?:route|option|way|path|journey)\b",
             t,
         ))
         if explicit_matches:
             last_m = explicit_matches[-1]
             kw = last_m.group(1) or last_m.group(2)
             session["optimization_preference"] = _map_pref_kw(kw)
+            session["preference_explicitly_set"] = True
             return
 
         # 2. Standalone word-boundary preference keywords (never match generic factor
@@ -1567,8 +1880,10 @@ class RouteChatbotService:
             kws = [m.group(1) for m in standalone_matches]
             if any("balanc" in k or "overall" in k for k in kws) and not any(k == "safest" for k in kws):
                 session["optimization_preference"] = "best_balanced"
+                session["preference_explicitly_set"] = True
                 return
             session["optimization_preference"] = _map_pref_kw(kws[-1])
+            session["preference_explicitly_set"] = True
             return
 
         session["optimization_preference"] = session.get("optimization_preference") or "best_balanced"

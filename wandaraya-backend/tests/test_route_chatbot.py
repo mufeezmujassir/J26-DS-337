@@ -186,3 +186,83 @@ def test_preference_parsing_preserves_balanced_and_all_six_profiles():
         sess = {"optimization_preference": None}
         svc._apply_preference_answer(sess, msg)
         assert sess["optimization_preference"] == expected_pref, f"Failed for: {msg}"
+
+
+def test_colombo_jaffna_mode_and_preference_preservation():
+    """Confirm 'all transport fares' never forces bike, 'Prefer bus, train and car' keeps car, and 'Find cheapest... also show safest/fastest alternatives' stays cheapest."""
+    from app.services.component2.trip_budget_chat.route_chat_service import route_chat_service
+    svc = route_chat_service
+
+    msg = (
+        "I want to travel from Colombo to Jaffna from 20 January 2027 to 24 January 2027 with 2 travellers "
+        "and a total budget of LKR 25,000. Compare bus, train and car transport options where available. "
+        "Find the cheapest feasible route, but also show the safest and fastest alternatives. "
+        "Calculate all transport fares for two travellers."
+    )
+    sess = {"optimization_preference": None, "allowed_modes": [], "excluded_modes": []}
+    svc._apply_mode_answer(sess, msg)
+    svc._apply_preference_answer(sess, msg)
+    assert set(sess["allowed_modes"]) == {"train", "bus", "car", "walking"}
+    assert "bike" not in sess["allowed_modes"]
+    assert "bike" in sess["excluded_modes"]
+    assert sess["optimization_preference"] == "cheapest"
+
+
+def test_outbound_return_mode_consistency_and_fallback():
+    """Outbound private CAR enforces consistent CAR return, falling back with disclosure if unavailable."""
+    import asyncio
+    from app.services.component2.trip_budget_chat.route_chat_service import RouteChatbotService
+
+    svc = RouteChatbotService()
+    calls = []
+
+    async def _mock_opt(payload):
+        calls.append(dict(payload))
+        # Outbound (Colombo -> Kandy) returns CAR
+        if (payload["origin"].get("name") if isinstance(payload["origin"], dict) else payload["origin"]) == "Colombo":
+            return {
+                "status": "OPTIMAL",
+                "optimization_preference": "safest",
+                "recommended_route": {
+                    "route_id": "out_car",
+                    "route_name": "Safest Recommended Route",
+                    "modes": ["car"],
+                    "distance_km": 113.0,
+                    "travel_time_formatted": "2h 10m",
+                    "total_cost_lkr": 3180.0,
+                    "transfers": 0,
+                    "segments": [],
+                },
+                "ranked_routes": [],
+            }
+        # Return (Kandy -> Colombo): reject CAR-only to exercise fallback disclosure
+        if payload.get("allowed_modes") == ["car"]:
+            return {"status": "NO_FEASIBLE_ROUTE", "recommended_route": None, "ranked_routes": []}
+        return {
+            "status": "OPTIMAL",
+            "optimization_preference": "safest",
+            "recommended_route": {
+                "route_id": "ret_bus",
+                "route_name": "Safest Recommended Route",
+                "modes": ["bus"],
+                "distance_km": 115.0,
+                "travel_time_formatted": "2h 50m",
+                "total_cost_lkr": 520.0,
+                "transfers": 0,
+                "segments": [],
+            },
+            "ranked_routes": [],
+        }
+
+    res = asyncio.run(
+        svc.handle_chat_turn(
+            session_id="test_return_consistency_fb",
+            message="Plan a 2-day trip from Colombo to Kandy for 2 travellers from 2027-01-08 to 2027-01-09 with a budget of LKR 20,000. Compare bus, train and car, safest route.",
+            optimizer_fn=_mock_opt,
+        )
+    )
+    assert len(calls) == 3  # outbound + consistent CAR return attempt + ALL_MODES fallback
+    assert calls[1]["allowed_modes"] == ["car"]
+    ret_sum = res["itinerary"]["return_summary"]
+    assert ret_sum["modes"] == ["bus"]
+    assert "consistent return mode" in (ret_sum.get("return_mode_fallback_note") or "").lower()
