@@ -1,5 +1,6 @@
 import os
 import logging
+import time
 from typing import Dict, Any, Optional
 import httpx
 
@@ -76,9 +77,12 @@ class FareVerifier:
             "temperature": 0.1
         }
 
-        if not getattr(self, "_groq_invalid_key", False):
+        now_mono = time.monotonic()
+        cooldown_until = float(getattr(self, "_groq_cooldown_until", 0.0) or 0.0)
+        if self.api_key and not getattr(self, "_groq_invalid_key", False) and now_mono >= cooldown_until:
             try:
-                with httpx.Client(timeout=3.0) as client:
+                groq_timeout = httpx.Timeout(connect=1.0, read=1.5, write=1.0, pool=1.0)
+                with httpx.Client(timeout=groq_timeout) as client:
                     resp = client.post(self.GROQ_API_URL, json=payload, headers=headers)
                     if resp.status_code == 200:
                         msg = resp.json()["choices"][0]["message"]
@@ -97,6 +101,9 @@ class FareVerifier:
                         logger.info("Groq API key invalid or unauthorized. Using official SLR/NTC tariff audit baseline.")
                     else:
                         logger.warning(f"Groq API returned status {resp.status_code}: {resp.text}")
+            except (httpx.TimeoutException, httpx.ConnectError) as e:
+                self._groq_cooldown_until = time.monotonic() + 300.0
+                logger.warning(f"Groq API transport/timeout failure (cooling down 300s): {e}")
             except Exception as e:
                 logger.warning(f"Groq API call failed: {e}")
 

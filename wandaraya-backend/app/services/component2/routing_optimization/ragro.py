@@ -474,6 +474,25 @@ class RAGROOptimizer:
                 restriction_reason=restr_reason,
             ))
 
+        # Official SLR Gazette & NTC stage tariff repricing for Sri Lanka rail/bus corridors
+        # BEFORE hard budget constraints and fitness scoring so RAGRO internal selection
+        # never uses uncalibrated 1.80 LKR/km rail edge costs or raw bus edge costs.
+        has_sl_transit = any(
+            (e.attributes.get("source_dataset") == "sri_lanka_railway_train_price")
+            or str(e.from_node).startswith(("rail_", "bus_"))
+            or str(e.to_node).startswith(("rail_", "bus_"))
+            for e in edges
+        )
+        if has_sl_transit and segments:
+            try:
+                from app.services.rail_graph_loader import reprice_transit_segments_with_official_tariffs
+                repriced_fares, repriced_total = reprice_transit_segments_with_official_tariffs(segments)
+                for seg_obj, rf in zip(segments, repriced_fares):
+                    seg_obj.cost_lkr = rf
+                total_cost = repriced_total
+            except Exception:
+                pass
+
         # Route-level risk aggregation
         # RouteRisk = sum(segment_risk * segment_travel_time) / sum(segment_travel_time)
         # (or distance-weighted if time is 0)
