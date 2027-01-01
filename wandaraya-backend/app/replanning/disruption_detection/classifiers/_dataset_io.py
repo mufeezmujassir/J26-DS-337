@@ -97,11 +97,11 @@ def stratified_split(
     test_ratio: float = 0.1,
     seed: int = 42,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Split ``rows`` into train/dev/test, stratified by ``(label, severity)``.
+    """Split ``rows`` into train/dev/test, stratified by ``label``.
 
     Ratios must sum to 1.0 (within a small tolerance). The split is fully
-    deterministic for a given ``seed`` and preserves the ``(label, severity)``
-    proportion in every subset.
+    deterministic for a given ``seed`` and preserves the ``label`` proportion
+    in every subset.
     """
     ratio_sum = train_ratio + dev_ratio + test_ratio
     if abs(ratio_sum - 1.0) > 1e-9:
@@ -112,10 +112,10 @@ def stratified_split(
     total = len(rows)
     rng = random.Random(seed + 1)
 
-    bucket_keys = sorted({(row["label"], row["severity"]) for row in rows})
-    buckets: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    bucket_keys = sorted({row["label"] for row in rows})
+    buckets: Dict[str, List[Dict[str, Any]]] = {}
     for row in rows:
-        buckets.setdefault((row["label"], row["severity"]), []).append(row)
+        buckets.setdefault(row["label"], []).append(row)
 
     sizes = [len(buckets[key]) for key in bucket_keys]
     dev_target = int(round(total * dev_ratio))

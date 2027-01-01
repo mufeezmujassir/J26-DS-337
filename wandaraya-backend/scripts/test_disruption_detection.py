@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import json
 import logging
 import sys
 from datetime import datetime, timezone
@@ -490,12 +492,13 @@ def test_gps_missing_fix_is_neutral() -> None:
     """No GPS fix degrades to a neutral signal without raising."""
     signal = GpsMonitor().monitor(latitude=None, longitude=None)
 
-    assert signal == {
-        "gps_deviation_km": 0.0,
-        "time_delay_minutes": 0,
-        "off_route": False,
-        "running_late": False,
-    }
+    assert signal["gps_deviation_km"] == 0.0
+    assert signal["time_delay_minutes"] == 0
+    assert signal["off_route"] is False
+    assert signal["running_late"] is False
+    assert signal["status"] == "no_fix"
+    assert signal["deviation_known"] is False
+    assert signal["delay_known"] is False
 
 
 def test_gps_no_waypoints_zero_deviation() -> None:
@@ -1440,3 +1443,1357 @@ def test_detector_graceful_without_api_keys(
 if __name__ == "__main__":
     logging.basicConfig(level=logging.DEBUG)
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_places_open_now_missing_is_unknown_not_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing open_now yields unknown (is_open=True, no closure)."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {},  # no open_now
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "unknown"
+    assert signal["closure_flag"] is False
+
+
+def test_places_open_now_explicit_false_is_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit open_now=False is a definite closure."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = places_payload(open_now=False, total_ratings=500)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+    assert signal["closure_flag"] is True
+
+
+def test_places_time_slot_closed_via_regular_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slot outside regular opening hours is closed."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [{"open": {"time": "0900"},
+                         "close": {"time": "1700"}}]
+        },
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx",
+                                         time_slot="18:00-19:00")
+
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+    assert signal["closure_flag"] is True
+
+
+def test_places_time_slot_open_via_regular_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slot inside regular opening hours is open."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [{"open": {"time": "0900"},
+                         "close": {"time": "1700"}}]
+        },
+        "user_ratings_total": 10,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx",
+                                         time_slot="09:00-11:00")
+
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "open"
+    assert signal["closure_flag"] is False
+
+
+def test_places_crowd_thresholds_from_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Crowd thresholds are read from config, not hardcoded."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    cfg = {"places": {"crowd_high_min": 100, "crowd_medium_min": 10}}
+    payload = places_payload(total_ratings=150)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor(config=cfg).monitor(place_id="ChIJx")
+
+    assert signal["crowd_level"] == "high"
+
+
+def test_places_find_prefers_exact_name_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exact normalized name match is preferred over candidates[0]."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    find_response = FakeResponse({"candidates": [
+        {"place_id": "WRONG", "name": "Other Place"},
+        {"place_id": "RIGHT", "name": "Temple of the Tooth"},
+    ]})
+    detail_response = FakeResponse(places_payload(total_ratings=200))
+    with mock.patch.object(
+        places_mod.requests, "get",
+        side_effect=[find_response, detail_response],
+    ) as fake_get:
+        signal = PlacesMonitor().monitor(
+            place_name="Temple of the Tooth", time_slot="09:00-11:00"
+        )
+
+    # second call (details) should use the exact-matched place_id
+    details_call_params = fake_get.call_args_list[1].kwargs["params"]
+    assert details_call_params["place_id"] == "RIGHT"
+    assert signal["is_open"] is True    
+
+
+# Places monitor — P1 reliability
+
+def test_places_retry_on_transient_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """First GET fails; retry succeeds and returns a valid signal."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise requests.RequestException("transient")
+        return FakeResponse(places_payload(total_ratings=200))
+
+    with mock.patch.object(places_mod.requests, "get", fake_get):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+
+    assert calls["n"] == 2
+    assert signal["crowd_level"] == "medium"
+
+
+def test_places_cache_hit_avoids_second_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two calls with the same place_id hit the cache; only one HTTP call."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        calls["n"] += 1
+        return FakeResponse(places_payload(total_ratings=200))
+
+    with mock.patch.object(places_mod.requests, "get", fake_get):
+        monitor = PlacesMonitor()
+        monitor.monitor(place_id="ChIJx")
+        monitor.monitor(place_id="ChIJx")
+
+    assert calls["n"] == 1
+
+
+def test_places_missing_key_single_warning(monkeypatch, caplog, tmp_path) -> None:
+    """Missing key logs a single warning and returns neutral."""
+    import logging
+    monkeypatch.setattr(dm_utils, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("GOOGLE_PLACES_API_KEY", raising=False)
+    caplog.set_level(logging.WARNING)
+    signal = PlacesMonitor().monitor(place_name="X")
+    assert signal["open_status"] == "unknown"
+    warnings = [
+        r for r in caplog.records
+        if r.levelno == logging.WARNING and "GOOGLE_PLACES_API_KEY" in r.message
+    ]
+    assert len(warnings) == 1
+
+
+def test_places_weekday_open_at_slot(monkeypatch) -> None:
+    """Regular hours evaluated for a weekday + slot returns open."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Temple",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [
+                {"open": {"day": 1, "time": "0900"},
+                 "close": {"day": 1, "time": "1700"}}
+            ]
+        },
+        "user_ratings_total": 100,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(
+            place_id="ChIJx", time_slot="10:00-11:00", day="monday"
+        )
+    assert signal["is_open"] is True
+    assert signal["open_status"] == "open"
+
+
+def test_places_weekday_slot_closed(monkeypatch) -> None:
+    """A slot on a non-opening weekday is closed."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Temple",
+        "business_status": "OPERATIONAL",
+        "regular_opening_hours": {
+            "periods": [
+                {"open": {"day": 1, "time": "0900"},
+                 "close": {"day": 1, "time": "1700"}}
+            ]
+        },
+        "user_ratings_total": 100,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(
+            place_id="ChIJx", time_slot="10:00-11:00", day="tuesday"
+        )
+    assert signal["is_open"] is False
+    assert signal["open_status"] == "closed"
+
+
+def test_places_rating_and_price_level_in_signal(monkeypatch) -> None:
+    """rating and price_level are surfaced (additive signal keys)."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    payload = {"result": {
+        "place_id": "ChIJx", "name": "Test Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {"open_now": True},
+        "user_ratings_total": 200,
+        "rating": 4.6,
+        "price_level": 2,
+    }}
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        signal = PlacesMonitor().monitor(place_id="ChIJx")
+    assert signal["rating"] == 4.6
+    assert signal["price_level"] == 2
+
+
+def test_places_name_mismatch_flagged(monkeypatch) -> None:
+    """A resolved name far from the requested name flags name_mismatch."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    find_response = FakeResponse({"candidates": [
+        {"place_id": "WRONG", "name": "Completely Different Place"}
+    ]})
+    detail_response = FakeResponse({"result": {
+        "place_id": "WRONG", "name": "Completely Different Place",
+        "business_status": "OPERATIONAL",
+        "current_opening_hours": {"open_now": True},
+        "user_ratings_total": 10,
+    }})
+    with mock.patch.object(
+        places_mod.requests, "get",
+        side_effect=[find_response, detail_response],
+    ):
+        signal = PlacesMonitor().monitor(place_name="Temple of the Tooth")
+    assert signal["name_mismatch"] is True
+
+
+def test_places_counters_track_requests_and_cache_hits(monkeypatch):
+    """Counters record requests and cache hits across calls."""
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "k")
+    monitor = PlacesMonitor()
+    payload = places_payload(total_ratings=200)
+    with mock.patch.object(
+        places_mod.requests, "get", return_value=FakeResponse(payload)
+    ):
+        monitor.monitor(place_id="ChIJx")
+        monitor.monitor(place_id="ChIJx")  # cache hit
+
+    assert monitor.stats["requests"] == 1
+    assert monitor.stats["cache_hits"] == 1  
+
+
+def test_gps_segment_deviation_between_sparse_waypoints() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=7.11,
+        longitude=80.25,
+        planned_waypoints=[
+            {"lat": 6.9271, "lon": 79.8612},
+            {"lat": 7.2906, "lon": 80.6337},
+        ],
+    )
+    assert signal["off_route"] is False
+    assert signal["gps_deviation_km"] < 5.0
+    assert signal["deviation_known"] is True
+
+
+def test_gps_invalid_coordinates_is_no_fix() -> None:
+    signal = GpsMonitor().monitor(latitude=999, longitude=999)
+    assert signal["status"] == "no_fix"
+    assert signal["off_route"] is False
+    assert signal["deviation_known"] is False
+
+
+def test_gps_waypoint_validation_skips_malformed() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[
+            {"lat": "bad", "lon": 79.8612},
+            {"lat": 6.9271, "lon": 79.8612},
+        ],
+    )
+    assert signal["off_route"] is False
+    assert signal["status"] == "degraded"
+
+
+def test_gps_tz_aware_delay_no_phantom() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="2026-10-08 09:00",
+        actual_at="2026-10-08 10:30",
+        tz_offset_minutes=330,
+    )
+    assert signal["time_delay_minutes"] == 90
+    assert signal["delay_known"] is True
+    assert signal["running_late"] is True
+
+
+def test_gps_parse_error_sets_delay_unknown() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="not-a-time",
+        actual_at="10:30",
+    )
+    assert signal["time_delay_minutes"] == 0
+    assert signal["delay_known"] is False
+    assert signal["status"] == "degraded"
+
+
+def test_gps_accuracy_too_low_distrusts_deviation() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=7.2906,
+        longitude=80.6337,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        accuracy_m=500,
+    )
+    assert signal["status"] == "degraded"
+    assert signal["deviation_known"] is False
+
+
+def test_gps_accuracy_good_trusts_deviation() -> None:
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        accuracy_m=20,
+    )
+    assert signal["status"] == "ok"
+    assert signal["deviation_known"] is True
+
+
+
+def test_gps_counters_track_off_route_and_late() -> None:
+    """Counters increment for off-route and late hits."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        planned_waypoints=[{"lat": 7.2906, "lon": 80.6337}],
+        scheduled_at="09:00",
+        actual_at="10:30",
+    )
+    assert monitor.stats["off_route_hits"] == 1
+    assert monitor.stats["late_hits"] == 1
+
+
+def test_gps_counters_track_fix_missing() -> None:
+    """Counters increment when no fix is provided."""
+    monitor = GpsMonitor()
+    monitor.monitor(latitude=None, longitude=None)
+    assert monitor.stats["fix_missing"] == 1
+
+
+def test_gps_counters_track_parse_errors() -> None:
+    """Counters increment on malformed time input."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        scheduled_at="not-a-time",
+        actual_at="10:30",
+    )
+    assert monitor.stats["parse_errors"] == 1
+    assert monitor.stats["degraded"] == 1
+
+
+def test_gps_missing_fix_single_debug_log(caplog) -> None:
+    """Missing fix logs at DEBUG, not a second WARNING."""
+    import logging
+    caplog.set_level(logging.WARNING)
+    monitor = GpsMonitor()
+    monitor.monitor(latitude=None, longitude=None)
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    # No WARNING should mention "no fix available" anymore.
+    assert not any("no fix available" in r.message for r in warnings)    
+
+
+
+
+def test_gps_route_progress_and_remaining() -> None:
+    """Midpoint between two waypoints is ~50% progress."""
+    signal = GpsMonitor().monitor(
+        latitude=7.11,
+        longitude=80.25,
+        planned_waypoints=[
+            {"lat": 6.9271, "lon": 79.8612},
+            {"lat": 7.2906, "lon": 80.6337},
+        ],
+    )
+    assert 40.0 <= signal["progress_pct"] <= 60.0
+    assert signal["remaining_km"] > 0.0
+
+
+def test_gps_mode_aware_threshold_walking() -> None:
+    """Walking mode uses a tighter deviation threshold."""
+    signal = GpsMonitor().monitor(
+        latitude=6.94,
+        longitude=79.88,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        mode="walking",
+    )
+    # ~2.5 km away: off-route for walking (1 km) though on-route for car (5 km)
+    assert signal["off_route"] is True
+    assert signal["deviation_threshold_km"] == 1.0
+
+
+def test_gps_mode_aware_threshold_car() -> None:
+    """Car mode keeps the default 5 km threshold."""
+    signal = GpsMonitor().monitor(
+        latitude=6.94,
+        longitude=79.88,
+        planned_waypoints=[{"lat": 6.9271, "lon": 79.8612}],
+        mode="car",
+    )
+    assert signal["off_route"] is False
+    assert signal["deviation_threshold_km"] == 5.0
+
+
+def test_gps_speed_recorded() -> None:
+    """Speed input is passed through to the signal."""
+    signal = GpsMonitor().monitor(
+        latitude=6.9271, longitude=79.8612, speed_kmh=42.567
+    )
+    assert signal["speed_kmh"] == 42.6
+
+
+def test_gps_stale_fix_flagged() -> None:
+    """An old fix timestamp marks stale_fix and degraded status."""
+    signal = GpsMonitor().monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        fix_timestamp="2020-01-01T00:00:00+00:00",
+    )
+    assert signal["stale_fix"] is True
+    assert signal["status"] == "degraded"
+
+
+def test_gps_fresh_fix_not_stale() -> None:
+    """A fresh fix timestamp is not stale."""
+    now = datetime.now(timezone.utc).isoformat()
+    signal = GpsMonitor().monitor(
+        latitude=6.9271, longitude=79.8612, fix_timestamp=now
+    )
+    assert signal["stale_fix"] is False
+
+
+def test_gps_counters_track_stale_fix() -> None:
+    """Stale-fix counter increments."""
+    monitor = GpsMonitor()
+    monitor.monitor(
+        latitude=6.9271,
+        longitude=79.8612,
+        fix_timestamp="2020-01-01T00:00:00+00:00",
+    )
+    assert monitor.stats["stale_fix"] == 1
+
+
+    
+
+def test_complaint_explicit_floors_score() -> None:
+    """Explicit report floors the complaint score high."""
+    signal = ComplaintDetector().monitor("the temple is closed", explicit=True)
+    assert signal["complaint_score"] >= 0.8
+    assert signal["explicit"] is True
+
+
+def test_complaint_category_hint_overrides_guess() -> None:
+    """category_hint from a button chip takes precedence."""
+    signal = ComplaintDetector().monitor(
+        "something is wrong", explicit=True, category_hint="transport"
+    )
+    assert signal["category"] == "transport"
+
+
+def test_complaint_negation_does_not_count() -> None:
+    """'not crowded' should not count as a crowded complaint."""
+    signal = ComplaintDetector().monitor("the place is not crowded")
+    assert "crowded" not in signal["keywords_found"]
+    assert signal["complaint_score"] == 0.0
+
+
+def test_complaint_apostrophe_normalized() -> None:
+    """'lets go' matches the 'let's go' change-request keyword."""
+    signal = ComplaintDetector().monitor("lets go somewhere else instead")
+    assert signal["change_request"] is True
+
+
+def test_complaint_repeated_chars_collapsed() -> None:
+    """'sooo tired' still matches 'tired'."""
+    signal = ComplaintDetector().monitor("I am sooo tired")
+    assert "tired" in signal["keywords_found"]
+
+
+def test_complaint_length_cap_truncates() -> None:
+    """Long messages are truncated and flagged."""
+    long_msg = "closed " * 1000
+    signal = ComplaintDetector().monitor(long_msg)
+    assert signal["status"] == "truncated"
+
+
+def test_complaint_counters_track() -> None:
+    """Counters record scored, complaint and change-request events."""
+    monitor = ComplaintDetector()
+    monitor.monitor("we are late and stuck")
+    monitor.monitor("let's go instead")
+    monitor.monitor("")
+    assert monitor.stats["messages_scored"] == 2
+    assert monitor.stats["complaints_detected"] >= 1
+    assert monitor.stats["change_requests"] >= 1
+    assert monitor.stats["empty_messages"] == 1
+
+
+def test_complaint_category_keywords_from_config() -> None:
+    """Category keywords can be overridden via config."""
+    cfg = {"complaints": {"category_keywords": {"transport": ["ferry"]}}}
+    signal = ComplaintDetector(config=cfg).monitor("the ferry is late")
+    assert signal["category"] == "transport"    
+
+def test_rules_config_override_rain_threshold_fires() -> None:
+    """Lower rain threshold makes rain_3h_outdoor fire at lower duration (I-1)."""
+    signals = {
+        "weather": {"rain_duration_hours": 1.5},
+        "context": {"is_outdoor": True},
+    }
+    # Default-like threshold (3) should NOT fire at 1.5h.
+    default_names = [
+        r["name"]
+        for r in apply_rules(
+            signals,
+            config={"weather": {"rain_threshold_hours": 3}, "gps": {}},
+        )
+    ]
+    assert "rain_3h_outdoor" not in default_names
+
+    # Lower threshold (1.0) SHOULD fire at 1.5h.
+    fired = apply_rules(
+        signals,
+        config={"weather": {"rain_threshold_hours": 1.0}, "gps": {}},
+    )
+    names = [r["name"] for r in fired]
+    assert "rain_3h_outdoor" in names
+
+
+def test_fusion_gps_score_uses_config_thresholds() -> None:
+    """GPS fusion score normalizes using configured deviation/delay thresholds (I-1)."""
+    engine = FusionEngine(
+        config={
+            "fusion": {
+                "weights": {
+                    "weather": 0.3,
+                    "places": 0.3,
+                    "complaint": 0.25,
+                    "gps": 0.15,
+                },
+                "confirmation_threshold": 0.75,
+            },
+            "gps": {"deviation_threshold_km": 10.0, "delay_threshold_minutes": 120},
+        }
+    )
+    # 5km deviation is 100% of default (5km) but only 50% of configured 10km.
+    score = engine.source_score(
+        {"gps": {"gps_deviation_km": 5.0, "time_delay_minutes": 0}}, "gps"
+    )
+    assert score == 0.5
+
+    # 60min delay is 100% of default but 50% of configured 120min.
+    delay_score = engine.source_score(
+        {"gps": {"gps_deviation_km": 0.0, "time_delay_minutes": 60}}, "gps"
+    )
+    assert delay_score == 0.5
+
+
+def test_detector_rule_thresholds_respect_config(tmp_path: Path) -> None:
+    """DisruptionDetector(config_path=...) makes rule thresholds respect config (I-1)."""
+    import yaml
+
+    config = {
+        "weather": {"rain_threshold_hours": 1.0, "api_key_env": "OPENWEATHER_API_KEY"},
+        "gps": {"deviation_threshold_km": 5, "delay_threshold_minutes": 60},
+        "fusion": {
+            "weights": {"weather": 0.3, "places": 0.3, "complaint": 0.25, "gps": 0.15},
+            "confirmation_threshold": 0.75,
+        },
+        "complaints": {"keywords": ["late"], "change_request_keywords": ["change"]},
+        "places": {"api_key_env": "GOOGLE_PLACES_API_KEY"},
+    }
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    detector = DisruptionDetector(config_path=str(config_path))
+    # rain 1.5h would not fire at default threshold 3, but should fire at 1.0
+    signals = {
+        "weather": {
+            "rain_duration_hours": 1.5,
+            "rain_intensity": "heavy",
+            "temperature_celsius": 30.0,
+            "heat_warning": False,
+        },
+        "places": {
+            "is_open": True,
+            "open_status": "open",
+            "closure_flag": False,
+            "capacity_issue": False,
+            "crowd_level": "low",
+        },
+        "gps": {
+            "gps_deviation_km": 0.0,
+            "time_delay_minutes": 0,
+            "off_route": False,
+            "running_late": False,
+        },
+        "complaint": {
+            "complaint_score": 0.0,
+            "keywords_found": [],
+            "category": "other",
+            "change_request": False,
+        },
+        "context": {
+            "is_outdoor": True,
+            "closures_today": 0,
+            "hotel_overbooked": False,
+            "city_change_requested": False,
+        },
+    }
+    triggered = apply_rules(signals, detector.config)
+    names = [r["name"] for r in triggered]
+    assert "rain_3h_outdoor" in names
+
+
+def test_detector_passes_monitor_params() -> None:
+    """Detector passes new monitor params through check_source (I-2)."""
+    detector = DisruptionDetector()
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {}
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {}
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {}
+    detector.complaint_detector = mock.Mock()
+    detector.complaint_detector.monitor.return_value = {}
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8, "accuracy_m": 12.5},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "time_slot": "09:00-11:00",
+            "day": "2026-12-31",
+            "scheduled_at": "09:00",
+            "actual_at": "09:10",
+        },
+        "route_waypoints": [{"lat": 7.0, "lon": 80.0}],
+        "chat_message": "too crowded",
+        "tz_offset_minutes": 330,
+        "complaint_explicit": True,
+        "category_hint": "attraction",
+        "speed_kmh": 25.0,
+        "mode": "car",
+        "fix_timestamp": "2026-12-31T09:10:00+05:30",
+    }
+
+    detector.check_source("places", context)
+    detector.places_monitor.monitor.assert_called_once_with(
+        place_name="Sigiriya",
+        place_id="p1",
+        time_slot="09:00-11:00",
+        day="2026-12-31",
+    )
+
+    detector.check_source("gps", context)
+    gps_kwargs = detector.gps_monitor.monitor.call_args.kwargs
+    assert gps_kwargs["tz_offset_minutes"] == 330
+    assert gps_kwargs["accuracy_m"] == 12.5
+    assert gps_kwargs["speed_kmh"] == 25.0
+    assert gps_kwargs["mode"] == "car"
+    assert gps_kwargs["fix_timestamp"] == "2026-12-31T09:10:00+05:30"
+
+    detector.check_source("complaint", context)
+    detector.complaint_detector.monitor.assert_called_once_with(
+        "too crowded", explicit=True, category_hint="attraction"
+    )
+
+
+def test_detector_populates_detected_by() -> None:
+    """Each disruption carries detected_by provenance (I-2)."""
+    detector = DisruptionDetector()
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {
+        "rain_duration_hours": 4.0,
+        "rain_intensity": "heavy",
+        "temperature_celsius": 30.0,
+        "heat_warning": False,
+    }
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {
+        "is_open": False,
+        "open_status": "closed",
+        "closure_flag": True,
+        "capacity_issue": False,
+        "crowd_level": "low",
+    }
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {
+        "gps_deviation_km": 0.0,
+        "time_delay_minutes": 0,
+        "off_route": False,
+        "running_late": False,
+    }
+    detector.complaint_detector = mock.Mock()
+    detector.complaint_detector.monitor.return_value = {
+        "complaint_score": 0.0,
+        "keywords_found": [],
+        "category": "other",
+        "change_request": False,
+    }
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "day": "Day 2",
+            "activity_name": "Sigiriya climb",
+            "time_slot": "09:00-11:00",
+            "location": "Sigiriya",
+            "is_outdoor": True,
+        },
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+    disruptions = detector.detect(context)
+    assert disruptions
+    for disruption in disruptions:
+        assert disruption.detected_by is not None
+        assert isinstance(disruption.detected_by.rules, list)
+        assert len(disruption.detected_by.rules) >= 1
+        assert disruption.detected_by.ml_classifier is False
+        assert disruption.detected_by.ml_severity == "none"
+
+
+def test_detector_deterministic_disruption_ids() -> None:
+    """Same trip twice yields same disruption_id (I-3)."""
+    def make_detector() -> DisruptionDetector:
+        detector = DisruptionDetector()
+        detector.weather_monitor = mock.Mock()
+        detector.weather_monitor.monitor.return_value = {
+            "rain_duration_hours": 4.0,
+            "rain_intensity": "heavy",
+            "temperature_celsius": 30.0,
+            "heat_warning": False,
+        }
+        detector.places_monitor = mock.Mock()
+        detector.places_monitor.monitor.return_value = {
+            "is_open": True,
+            "open_status": "open",
+            "closure_flag": False,
+            "capacity_issue": False,
+            "crowd_level": "low",
+        }
+        detector.gps_monitor = mock.Mock()
+        detector.gps_monitor.monitor.return_value = {
+            "gps_deviation_km": 0.0,
+            "time_delay_minutes": 0,
+            "off_route": False,
+            "running_late": False,
+        }
+        detector.complaint_detector = mock.Mock()
+        detector.complaint_detector.monitor.return_value = {
+            "complaint_score": 0.0,
+            "keywords_found": [],
+            "category": "other",
+            "change_request": False,
+        }
+        return detector
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "day": "Day 2",
+            "activity_name": "Sigiriya climb",
+            "time_slot": "09:00-11:00",
+            "location": "Sigiriya",
+            "is_outdoor": True,
+        },
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+
+    first = make_detector().detect(context)
+    second = make_detector().detect(context)
+    assert first
+    assert second
+    assert [d.disruption_id for d in first] == [d.disruption_id for d in second]
+    assert all("rain-3h-outdoor" in d.disruption_id for d in first if d.source == "weather")
+
+
+def test_detector_dedup_suppresses_within_window() -> None:
+    """Duplicate disruption is suppressed within dedup window (I-3)."""
+    detector = DisruptionDetector()
+    detector.dedup_window_seconds = 300
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {
+        "rain_duration_hours": 4.0,
+        "rain_intensity": "heavy",
+        "temperature_celsius": 30.0,
+        "heat_warning": False,
+    }
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {
+        "is_open": True,
+        "open_status": "open",
+        "closure_flag": False,
+        "capacity_issue": False,
+        "crowd_level": "low",
+    }
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {
+        "gps_deviation_km": 0.0,
+        "time_delay_minutes": 0,
+        "off_route": False,
+        "running_late": False,
+    }
+    detector.complaint_detector = mock.Mock()
+    detector.complaint_detector.monitor.return_value = {
+        "complaint_score": 0.0,
+        "keywords_found": [],
+        "category": "other",
+        "change_request": False,
+    }
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "day": "Day 2",
+            "activity_name": "Sigiriya climb",
+            "time_slot": "09:00-11:00",
+            "location": "Sigiriya",
+            "is_outdoor": True,
+        },
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+
+    first = detector.detect(context)
+    second = detector.detect(context)
+    assert len(first) >= 1
+    assert second == []
+
+
+def test_detector_different_element_gets_different_id() -> None:
+    """Different affected element produces a different deterministic ID (I-3)."""
+    detector = DisruptionDetector()
+    detector.dedup_window_seconds = 300
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {
+        "rain_duration_hours": 4.0,
+        "rain_intensity": "heavy",
+        "temperature_celsius": 30.0,
+        "heat_warning": False,
+    }
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {
+        "is_open": True,
+        "open_status": "open",
+        "closure_flag": False,
+        "capacity_issue": False,
+        "crowd_level": "low",
+    }
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {
+        "gps_deviation_km": 0.0,
+        "time_delay_minutes": 0,
+        "off_route": False,
+        "running_late": False,
+    }
+    detector.complaint_detector = mock.Mock()
+    detector.complaint_detector.monitor.return_value = {
+        "complaint_score": 0.0,
+        "keywords_found": [],
+        "category": "other",
+        "change_request": False,
+    }
+
+    base = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+    ctx_a = {**base, "itinerary": {"day": "Day 2", "activity_name": "Sigiriya climb", "time_slot": "09:00-11:00", "location": "Sigiriya", "is_outdoor": True}}
+    ctx_b = {**base, "itinerary": {"day": "Day 3", "activity_name": "Pidurangala hike", "time_slot": "09:00-11:00", "location": "Sigiriya", "is_outdoor": True}}
+
+    first = detector.detect(ctx_a)
+    second = detector.detect(ctx_b)
+    assert first and second
+    assert first[0].disruption_id != second[0].disruption_id
+
+
+def test_disruption_adapter_output_shape() -> None:
+    """Adapter returns the replanner-compatible disruption dict (I-4)."""
+    from app.replanning.disruption_detection.adapter import disruption_to_replanner_dict
+
+    disruption = Disruption(
+        disruption_id="rain-3h-outdoor-sigiriya-climb-day-2",
+        source="weather",
+        category="weather",
+        severity="step",
+        affected_element=AffectedElement(
+            activity_name="Sigiriya climb",
+            time_slot="09:00-11:00",
+            day="Day 2",
+            location="Sigiriya",
+        ),
+        reason=DisruptionReason(short="Rain", description="Heavy rain", details="rule=rain_3h_outdoor"),
+        confidence=0.9,
+        requires_confirmation=False,
+        detected_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        detected_by=None,
+    )
+
+    payload = disruption_to_replanner_dict(disruption)
+
+    assert payload["disruption_id"] == "rain-3h-outdoor-sigiriya-climb-day-2"
+    assert payload["severity"] == "step"
+    assert payload["source"] == "weather"
+    assert payload["category"] == "weather"
+    assert isinstance(payload["affected_element"], dict)
+    assert payload["affected_element"]["activity_name"] == "Sigiriya climb"
+    assert payload["affected_element"]["time_slot"] == "09:00-11:00"
+    assert payload["affected_element"]["day"] == "Day 2"
+    assert payload["affected_element"]["location"] == "Sigiriya"
+
+
+def test_disruption_adapter_replanner_extracts_affected() -> None:
+    """Replanner can extract affected element from adapter output (I-4)."""
+    from app.replanning.disruption_detection.adapter import disruption_to_replanner_dict
+    from app.replanning.dynamic_replanning.replanner import DynamicReplanner
+
+    disruption = Disruption(
+        disruption_id="attraction-closed-sigiriya-climb-day-2",
+        source="places",
+        category="attraction",
+        severity="step",
+        affected_element=AffectedElement(
+            activity_name="Sigiriya climb",
+            time_slot="09:00-11:00",
+            day="Day 2",
+            location="Sigiriya",
+        ),
+        reason=DisruptionReason(short="Closed", description="Closed", details="rule=attraction_closed"),
+        confidence=0.8,
+        requires_confirmation=False,
+        detected_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+    )
+
+    payload = disruption_to_replanner_dict(disruption)
+    affected = DynamicReplanner._extract_affected(payload)
+
+    assert affected.activity_name == "Sigiriya climb"
+    assert affected.time_slot == "09:00-11:00"
+    assert affected.day == "Day 2"
+    assert affected.location == "Sigiriya"
+
+
+def _make_disruption_test_client():
+    """Build a minimal FastAPI app for disruption router tests."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.routers.disruption import router as disruption_router
+
+    app = FastAPI()
+    app.include_router(disruption_router, prefix="/disruptions", tags=["disruptions"])
+    return TestClient(app)
+
+
+def test_disruption_api_check_disrupted_and_clean() -> None:
+    """POST /disruptions/check returns disrupted and clean batches (I-5)."""
+    from app.services import disruption_service
+
+    client = _make_disruption_test_client()
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {
+            "day": "Day 2",
+            "activity_name": "Sigiriya climb",
+            "time_slot": "09:00-11:00",
+            "location": "Sigiriya",
+            "is_outdoor": True,
+        },
+        "route_waypoints": [],
+        "chat_message": "",
+        "planner": {},
+    }
+
+    disrupted = Disruption(
+        disruption_id="weather-test-day-2",
+        source="weather",
+        category="weather",
+        severity="step",
+        affected_element=AffectedElement(
+            activity_name="Sigiriya climb",
+            time_slot="09:00-11:00",
+            day="Day 2",
+            location="Sigiriya",
+        ),
+        reason=DisruptionReason(short="Rain", description="Heavy rain", details="rule=rain_3h_outdoor"),
+        confidence=0.9,
+        requires_confirmation=False,
+        detected_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+    )
+
+    original_detect = disruption_service.detector.detect
+    try:
+        disruption_service.detector.detect = mock.Mock(return_value=[disrupted])  # type: ignore[method-assign]
+        resp = client.post("/disruptions/check", json=context)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["disruptions"]) == 1
+        assert body["disruptions"][0]["disruption_id"] == "weather-test-day-2"
+
+        disruption_service.detector.detect = mock.Mock(return_value=[])  # type: ignore[method-assign]
+        resp2 = client.post("/disruptions/check", json=context)
+        assert resp2.status_code == 200
+        body2 = resp2.json()
+        assert body2["disruptions"] == []
+    finally:
+        disruption_service.detector.detect = original_detect  # type: ignore[method-assign]
+
+
+def test_disruption_api_report_explicit_high_confidence() -> None:
+    """POST /disruptions/report returns explicit high-confidence disruption (I-5)."""
+    client = _make_disruption_test_client()
+    payload = {
+        "trip_context": {
+            "itinerary": {"day": "Day 2", "activity_name": "Sigiriya climb", "time_slot": "09:00-11:00", "location": "Sigiriya"},
+            "place": {"name": "Sigiriya"},
+        },
+        "category_chip": "attraction",
+        "text": "This place is closed",
+        "user_id": "u1",
+    }
+    resp = client.post("/disruptions/report", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source"] == "user_report"
+    assert body["requires_confirmation"] is False
+    assert body["confidence"] >= 0.8
+    assert body["detected_by"]["rules"] == ["user_report"]
+
+
+def test_disruption_api_confirm_yes_no() -> None:
+    """POST /disruptions/confirm resolves pending prompts (I-5)."""
+    from app.schemas.disruption import DetectedBy
+    from app.services import disruption_service
+
+    client = _make_disruption_test_client()
+    disruption_service.reset_state_for_tests()
+
+    disruption = Disruption(
+        disruption_id="complaint-test-day-2",
+        source="complaint",
+        category="user_report",
+        severity="step",
+        affected_element=AffectedElement(activity_name="Sigiriya climb", time_slot="09:00-11:00", day="Day 2", location="Sigiriya"),
+        reason=DisruptionReason(short="Complaint", description="Possible complaint", details="score=0.5"),
+        confidence=0.5,
+        requires_confirmation=True,
+        detected_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        detected_by=DetectedBy(rules=["complaint_detected"], ml_classifier=False, ml_severity="none"),
+    )
+
+    prompt_id = disruption_service.store_pending_prompt(disruption)
+    yes = client.post("/disruptions/confirm", json={"prompt_id": prompt_id, "answer": "yes"})
+    assert yes.status_code == 200
+    yes_body = yes.json()
+    assert yes_body["accepted"] is True
+    assert yes_body["disruption"]["requires_confirmation"] is False
+
+    prompt_id2 = disruption_service.store_pending_prompt(disruption)
+    no = client.post("/disruptions/confirm", json={"prompt_id": prompt_id2, "answer": "no"})
+    assert no.status_code == 200
+    no_body = no.json()
+    assert no_body["accepted"] is False
+    assert "disruption" not in no_body
+
+
+def test_detector_confirm_band_flags_maybe_complaint() -> None:
+    """Auto-scan complaint in confirm band gets prompt_id + requires_confirmation (I-6)."""
+    from app.services import disruption_service
+
+    disruption_service.reset_state_for_tests()
+    detector = DisruptionDetector()
+    detector.dedup_window_seconds = 0
+    detector.weather_monitor = mock.Mock()
+    detector.weather_monitor.monitor.return_value = {
+        "rain_duration_hours": 0.0, "rain_intensity": "none",
+        "temperature_celsius": 28.0, "heat_warning": False,
+    }
+    detector.places_monitor = mock.Mock()
+    detector.places_monitor.monitor.return_value = {
+        "is_open": True, "open_status": "open", "closure_flag": False,
+        "capacity_issue": False, "crowd_level": "low",
+    }
+    detector.gps_monitor = mock.Mock()
+    detector.gps_monitor.monitor.return_value = {
+        "gps_deviation_km": 0.0, "time_delay_minutes": 0,
+        "off_route": False, "running_late": False,
+    }
+    # No complaint detector mock: use real detector for score/band logic.
+
+    context = {
+        "location": {"lat": 6.9, "lon": 79.8},
+        "place": {"name": "Sigiriya", "place_id": "p1"},
+        "itinerary": {"day": "Day 2", "activity_name": "Sigiriya climb", "time_slot": "09:00-11:00", "location": "Sigiriya", "is_outdoor": False},
+        "route_waypoints": [],
+        "chat_message": "lets go somewhere else instead",
+        "planner": {},
+        "complaint_explicit": False,
+    }
+
+    disruptions = detector.detect(context)
+    complaint_disruptions = [d for d in disruptions if d.source == "complaint"]
+    assert complaint_disruptions
+    maybe = complaint_disruptions[0]
+    assert maybe.requires_confirmation is True
+    assert maybe.prompt_id is not None
+    assert maybe.prompt_id.startswith("prompt-")
+
+
+def test_service_check_stores_confirm_band_prompt() -> None:
+    """Service.check stores maybe-complaint prompt for confirm endpoint (I-6)."""
+    from app.services import disruption_service
+
+    disruption_service.reset_state_for_tests()
+    original = disruption_service.detector
+    try:
+        detector = DisruptionDetector()
+        detector.dedup_window_seconds = 0
+        detector.weather_monitor = mock.Mock()
+        detector.weather_monitor.monitor.return_value = {
+            "rain_duration_hours": 0.0, "rain_intensity": "none",
+            "temperature_celsius": 28.0, "heat_warning": False,
+        }
+        detector.places_monitor = mock.Mock()
+        detector.places_monitor.monitor.return_value = {
+            "is_open": True, "open_status": "open", "closure_flag": False,
+            "capacity_issue": False, "crowd_level": "low",
+        }
+        detector.gps_monitor = mock.Mock()
+        detector.gps_monitor.monitor.return_value = {
+            "gps_deviation_km": 0.0, "time_delay_minutes": 0,
+            "off_route": False, "running_late": False,
+        }
+        disruption_service.detector = detector
+
+        context = {
+            "location": {"lat": 6.9, "lon": 79.8},
+            "place": {"name": "Sigiriya", "place_id": "p1"},
+            "itinerary": {"day": "Day 2", "activity_name": "Sigiriya climb", "time_slot": "09:00-11:00", "location": "Sigiriya", "is_outdoor": False},
+            "route_waypoints": [],
+            "chat_message": "lets go somewhere else instead",
+            "planner": {},
+            "complaint_explicit": False,
+        }
+
+        batch = disruption_service.check(context)
+        maybe = [d for d in batch.disruptions if d.prompt_id]
+        assert maybe
+        prompt_id = maybe[0].prompt_id
+        assert disruption_service.get_pending_prompt(prompt_id) is not None
+
+        yes = disruption_service.confirm(prompt_id, "yes")
+        assert yes["accepted"] is True
+        assert yes["disruption"].requires_confirmation is False
+
+        # No -> increments false positive counter
+        batch2 = disruption_service.check(context)
+        maybe2 = [d for d in batch2.disruptions if d.prompt_id]
+        assert maybe2
+        no = disruption_service.confirm(maybe2[0].prompt_id, "no")
+        assert no["accepted"] is False
+        assert disruption_service.false_positive_count() >= 1
+    finally:
+        disruption_service.detector = original
+        disruption_service.reset_state_for_tests()
+
+
+def test_disruption_detection_package_version() -> None:
+    """Integration housekeeping keeps the public module version bumped."""
+    from app.replanning import disruption_detection as dd
+
+    assert dd.__version__ == "0.5.0"
+
+
+def test_detector_main_mock_trip_uses_integration_context() -> None:
+    """The `__main__` demo trip mirrors the fields consumed by the API."""
+    source = (
+        BACKEND_ROOT
+        / "app/replanning/disruption_detection/detector.py"
+    ).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    mock_trip = None
+    for node in tree.body:
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+            for stmt in node.body:
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and any(
+                        isinstance(target, ast.Name)
+                        and target.id == "MOCK_TRIP_CONTEXT"
+                        for target in stmt.targets
+                    )
+                ):
+                    mock_trip = ast.literal_eval(stmt.value)
+    assert mock_trip is not None
+    assert mock_trip["trip_id"] == "demo-trip-001"
+    assert mock_trip["itinerary"]["scheduled_start"]
+    assert "chat_message" in mock_trip
+    assert "planner" in mock_trip
+
+    from app.replanning.disruption_detection.detector import DisruptionDetector
+
+    detector = DisruptionDetector()
+    detector.check_source = mock.Mock(  # type: ignore[method-assign]
+        side_effect=lambda source, ctx: (
+            {"complaint_score": 0.9, "explicit": False, "change_request": False}
+            if source == "complaint"
+            else {}
+        )
+    )
+    disruptions = detector.detect_and_fuse(mock_trip)
+    assert disruptions
+    assert all(d.detected_by.ml_severity == "none" for d in disruptions)
+
+
+def test_integration_detector_service_adapter_confirm_flow() -> None:
+    """End-to-end: check -> adapter -> confirm -> report (I-9)."""
+    from app.replanning.disruption_detection.adapter import (
+        disruption_to_replanner_dict,
+    )
+    from app.services import disruption_service
+
+    disruption_service.reset_state_for_tests()
+    original = disruption_service.detector
+    try:
+        detector = DisruptionDetector()
+        detector.dedup_window_seconds = 0
+        detector.weather_monitor = mock.Mock()
+        detector.weather_monitor.monitor.return_value = {
+            "rain_duration_hours": 0.0,
+            "rain_intensity": "none",
+            "temperature_celsius": 31.0,
+            "heat_warning": False,
+        }
+        detector.places_monitor = mock.Mock()
+        detector.places_monitor.monitor.return_value = {
+            "is_open": True,
+            "open_status": "open",
+            "closure_flag": False,
+            "capacity_issue": False,
+            "crowd_level": "low",
+        }
+        detector.gps_monitor = mock.Mock()
+        detector.gps_monitor.monitor.return_value = {
+            "gps_deviation_km": 0.0,
+            "time_delay_minutes": 0,
+            "off_route": False,
+            "running_late": False,
+        }
+        disruption_service.detector = detector
+
+        context = {
+            "trip_id": "demo-trip-001",
+            "location": {"lat": 6.9271, "lon": 79.8612},
+            "place": {"name": "Sigiriya Rock Fortress", "place_id": ""},
+            "itinerary": {
+                "day": "Day 2",
+                "activity_name": "Sigiriya climb",
+                "time_slot": "09:00-11:00",
+                "location": "Sigiriya",
+                "scheduled_start": "2026-04-04T09:00:00+05:30",
+                "is_outdoor": True,
+            },
+            "route_waypoints": [{"lat": 7.9570, "lon": 80.7603}],
+            "chat_message": "lets go somewhere else instead",
+            "planner": {},
+            "complaint_explicit": False,
+        }
+
+        batch = disruption_service.check(context)
+        assert batch.disruptions
+        ids = [d.disruption_id for d in batch.disruptions]
+        assert len(ids) == len(set(ids))
+
+        adapted = [disruption_to_replanner_dict(d) for d in batch.disruptions]
+        assert adapted[0]["disruption_id"] == batch.disruptions[0].disruption_id
+        assert adapted[0]["affected_element"]["activity_name"] == "Sigiriya climb"
+
+        prompted = [d for d in batch.disruptions if d.prompt_id]
+        assert prompted
+        confirmed = disruption_service.confirm(prompted[0].prompt_id, "yes")
+        assert confirmed["accepted"] is True
+        assert confirmed["disruption"].requires_confirmation is False
+
+        report = disruption_service.report(
+            category_chip="attraction",
+            text="This place is closed",
+            trip_context=context,
+            user_id="demo-user",
+        )
+        assert report.source == "user_report"
+        assert report.requires_confirmation is False
+        assert report.confidence >= 0.9
+    finally:
+        disruption_service.detector = original
+        disruption_service.reset_state_for_tests()
+

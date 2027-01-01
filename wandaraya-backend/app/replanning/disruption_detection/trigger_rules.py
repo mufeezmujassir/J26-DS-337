@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
@@ -13,13 +14,36 @@ LOGGER = logging.getLogger(__name__)
 #: Module-level configuration (thresholds come from config.yaml).
 _CONFIG = load_config("config.yaml")
 
-RAIN_THRESHOLD_HOURS = _CONFIG["weather"].get("rain_threshold_hours", 3)
-GPS_DEVIATION_THRESHOLD_KM = _CONFIG["gps"].get("deviation_threshold_km", 5)
-DELAY_THRESHOLD_MINUTES = _CONFIG["gps"].get(
-    "delay_threshold_minutes", 60
+
+def _resolve_thresholds(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Resolve rule thresholds from config with backward-compatible defaults."""
+    cfg = config or _CONFIG
+    weather = cfg.get("weather", {}) if isinstance(cfg, dict) else {}
+    gps = cfg.get("gps", {}) if isinstance(cfg, dict) else {}
+    return {
+        "rain_threshold_hours": weather.get("rain_threshold_hours", 3),
+        "gps_deviation_threshold_km": gps.get("deviation_threshold_km", 5),
+        "delay_threshold_minutes": gps.get("delay_threshold_minutes", 60),
+    }
+
+
+_DEFAULT_THRESHOLDS = _resolve_thresholds(_CONFIG)
+_ACTIVE_THRESHOLDS: ContextVar[Dict[str, Any]] = ContextVar(
+    "disruption_rule_thresholds",
+    default=_DEFAULT_THRESHOLDS,
 )
+
+# Backward-compatible module defaults (read-only; active evaluation uses contextvar).
+RAIN_THRESHOLD_HOURS = _DEFAULT_THRESHOLDS["rain_threshold_hours"]
+GPS_DEVIATION_THRESHOLD_KM = _DEFAULT_THRESHOLDS["gps_deviation_threshold_km"]
+DELAY_THRESHOLD_MINUTES = _DEFAULT_THRESHOLDS["delay_threshold_minutes"]
 MULTI_CLOSURE_COUNT = 2
 COMPLAINT_SCORE_THRESHOLD = 0.7
+
+
+def _thresholds() -> Dict[str, Any]:
+    """Return the active threshold set for the current evaluation context."""
+    return _ACTIVE_THRESHOLDS.get()
 
 
 def _get(signals: Dict[str, Any], *path: str, default: Any = None) -> Any:
@@ -58,7 +82,7 @@ RULES: List[Rule] = [
         category="weather",
         condition=lambda s: (
             _get(s, "weather", "rain_duration_hours", default=0.0)
-            > RAIN_THRESHOLD_HOURS
+            > _thresholds()["rain_threshold_hours"]
             and _get(s, "context", "is_outdoor", default=False) is True
         ),
         describe=lambda s: {
@@ -115,7 +139,7 @@ RULES: List[Rule] = [
         source="gps",
         category="transport",
         condition=lambda s: _get(s, "gps", "gps_deviation_km", default=0.0)
-        > GPS_DEVIATION_THRESHOLD_KM,
+        > _thresholds()["gps_deviation_threshold_km"],
         describe=lambda s: {
             "short": "Off planned route",
             "description": "GPS position deviates too far from the planned route",
@@ -133,7 +157,7 @@ RULES: List[Rule] = [
         condition=lambda s: _get(
             s, "gps", "time_delay_minutes", default=0
         )
-        > DELAY_THRESHOLD_MINUTES,
+        > _thresholds()["delay_threshold_minutes"],
         describe=lambda s: {
             "short": "Major schedule delay",
             "description": "Running more than 60 minutes behind schedule",
@@ -208,33 +232,48 @@ RULES: List[Rule] = [
 _RULES_BY_NAME = {rule.name: rule for rule in RULES}
 
 
-def apply_rules(signals: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Evaluate every rule against the merged signals and return fired triggers."""
+def apply_rules(
+    signals: Dict[str, Any],
+    config: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Evaluate every rule against the merged signals and return fired triggers.
+
+    ``config`` optionally overrides the module config used to resolve
+    thresholds (rain duration, GPS deviation, delay). When omitted, the
+    module's loaded config is used (backward compatible).
+
+    Thresholds are applied via a contextvar so concurrent evaluations are safe.
+    """
+    thresholds = _resolve_thresholds(config)
+    token = _ACTIVE_THRESHOLDS.set(thresholds)
+
     triggered: List[Dict[str, Any]] = []
+    try:
+        for rule in RULES:
+            try:
+                fired = rule.condition(signals)
+            except Exception as exc:
+                LOGGER.error("Rule %s raised while evaluating: %s", rule.name, exc)
+                continue
 
-    for rule in RULES:
-        try:
-            fired = rule.condition(signals)
-        except Exception as exc:
-            LOGGER.error("Rule %s raised while evaluating: %s", rule.name, exc)
-            continue
+            if fired:
+                category = rule.category
+                if callable(category):
+                    category = category(signals)
+                reason = rule.describe(signals)
 
-        if fired:
-            category = rule.category
-            if callable(category):
-                category = category(signals)
-            reason = rule.describe(signals)
-
-            LOGGER.info("Rule fired: %s (severity=%s)", rule.name, rule.severity)
-            triggered.append(
-                {
-                    "name": rule.name,
-                    "severity": rule.severity,
-                    "source": rule.source,
-                    "category": category,
-                    "reason": reason,
-                }
-            )
+                LOGGER.info("Rule fired: %s (severity=%s)", rule.name, rule.severity)
+                triggered.append(
+                    {
+                        "name": rule.name,
+                        "severity": rule.severity,
+                        "source": rule.source,
+                        "category": category,
+                        "reason": reason,
+                    }
+                )
+    finally:
+        _ACTIVE_THRESHOLDS.reset(token)
 
     return triggered
 

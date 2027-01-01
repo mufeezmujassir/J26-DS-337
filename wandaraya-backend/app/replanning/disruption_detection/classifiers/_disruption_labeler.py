@@ -1,36 +1,27 @@
-"""Rule-based labelling (with injected noise) for built datasets.
+"""Rule-based presence labelling (with injected noise) for built datasets.
 
 The labeller mirrors the deterministic bootstrap rules used by the rule engine
 so the supervised target is always consistent with the signals the detector
-observes at inference time.
+observes at inference time. Severity is owned by the active rule-based
+severity module, not by an ML model.
 """
 
 from __future__ import annotations
 
 import logging
 import random
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Sequence
 
 from app.replanning.disruption_detection.classifiers import (
     LABEL_DISRUPTION,
     LABEL_NORMAL,
-    SEVERITY_LEVELS,
-    SEVERITY_NONE,
 )
 
 LOGGER = logging.getLogger(__name__)
 
-# Severity ranking (weakest to strongest) used when several rules match.
-_SEVERITY_RANK: Dict[str, int] = {
-    SEVERITY_NONE: 0,
-    "step": 1,
-    "day": 2,
-    "plan": 3,
-}
-
 
 class DisruptionLabeler:
-    """Derive ``(label, severity)`` pairs and optionally corrupt them.
+    """Derive binary ``normal`` / ``disruption`` labels and optionally corrupt them.
 
     Parameters
     ----------
@@ -46,10 +37,8 @@ class DisruptionLabeler:
         self.noise_rate = float(noise_rate)
         self.seed = int(seed)
 
-    def label(self, features: Dict[str, Any]) -> Tuple[str, str]:
-        """Return the rule-derived ``(label, severity)`` for a feature vector."""
-        severity = SEVERITY_NONE
-
+    def label(self, features: Dict[str, Any]) -> str:
+        """Return the rule-derived presence label for a feature vector."""
         rain_duration = float(features.get("rain_duration_hours", 0.0))
         is_outdoor = int(features.get("is_outdoor_activity", 0))
         closure_flag = int(features.get("closure_flag", 0))
@@ -62,72 +51,49 @@ class DisruptionLabeler:
         delay = int(features.get("time_delay_minutes", 0))
         num_affected = int(features.get("num_affected_activities", 0))
 
-        def escalate(level: str) -> None:
-            nonlocal severity
-            if _SEVERITY_RANK[level] > _SEVERITY_RANK[severity]:
-                severity = level
-
-        if rain_duration > 3 and is_outdoor == 1:
-            escalate("step")
-        if closure_flag == 1:
-            escalate("step")
-        if capacity_issue == 1 and crowd_level > 0.6:
-            escalate("step")
-        if heat_warning == 1 and is_outdoor == 1:
-            escalate("step")
-        if complaint_score > 0.7:
-            escalate("step")
-        if change_request == 1:
-            escalate("day")
-        if gps_deviation > 5 or delay > 60:
-            escalate("day")
-        if num_affected >= 3:
-            escalate("plan")
-
-        if severity == SEVERITY_NONE:
-            return LABEL_NORMAL, SEVERITY_NONE
-        return LABEL_DISRUPTION, severity
+        disrupted = (
+            (rain_duration > 3 and is_outdoor == 1)
+            or closure_flag == 1
+            or (capacity_issue == 1 and crowd_level > 0.6)
+            or (heat_warning == 1 and is_outdoor == 1)
+            or complaint_score > 0.7
+            or change_request == 1
+            or gps_deviation > 5
+            or delay > 60
+            or num_affected >= 3
+        )
+        return LABEL_DISRUPTION if disrupted else LABEL_NORMAL
 
     def apply_label_noise(
         self,
         labels: Sequence[str],
-        severities: Sequence[str],
-    ) -> Tuple[List[str], List[str]]:
-        """Flip ``noise_rate`` of the labels and return the new sequences."""
+    ) -> List[str]:
+        """Flip ``noise_rate`` of the labels and return the new sequence."""
         labels = list(labels)
-        severities = list(severities)
         num_flips = int(round(len(labels) * self.noise_rate))
         if num_flips <= 0:
-            return labels, severities
+            return labels
 
         rng = random.Random(self.seed)
         indices = rng.sample(range(len(labels)), num_flips)
-        severities_pool = list(SEVERITY_LEVELS)
-
         for index in indices:
-            if labels[index] == LABEL_NORMAL:
-                labels[index] = LABEL_DISRUPTION
-                severities[index] = rng.choice(severities_pool)
-            else:
-                labels[index] = LABEL_NORMAL
-                severities[index] = SEVERITY_NONE
-
-        return labels, severities
+            labels[index] = (
+                LABEL_DISRUPTION
+                if labels[index] == LABEL_NORMAL
+                else LABEL_NORMAL
+            )
+        return labels
 
     def apply_noise_to_rows(self, rows: List[Dict[str, Any]]) -> int:
         """In-place noise injection over ``rows``; returns the flip count."""
-        labels, severities = self.apply_label_noise(
-            [row["label"] for row in rows],
-            [row["severity"] for row in rows],
-        )
+        labels = self.apply_label_noise([row["label"] for row in rows])
         flips = sum(
             1
             for row, label in zip(rows, labels)
             if row["label"] != label
         )
-        for row, label, severity in zip(rows, labels, severities):
+        for row, label in zip(rows, labels):
             row["label"] = label
-            row["severity"] = severity
         return flips
 
 

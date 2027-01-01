@@ -9,7 +9,7 @@ import random
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Sequence
 
 # Allow direct script execution as well as module import.
 if __package__ in (None, ""):  # pragma: no cover - script execution path
@@ -21,8 +21,6 @@ from app.replanning.disruption_detection.classifiers import (  # noqa: E402
     LABEL_DISRUPTION,
     LABEL_NORMAL,
     RAW_DIR,
-    SEVERITY_LEVELS,
-    SEVERITY_NONE,
 )
 from app.replanning.disruption_detection.classifiers._dataset_io import (  # noqa: E402
     compute_sha256,
@@ -51,15 +49,13 @@ ATTRACTIONS_FILE = "sri_lankan_attractions.jsonl"
 WEATHER_FILE = "weather_monthly.jsonl"
 
 # Target class distribution before label noise is applied.
-TARGET_DISTRIBUTION: Dict[Tuple[str, str], float] = {
-    (LABEL_NORMAL, SEVERITY_NONE): 0.40,
-    (LABEL_DISRUPTION, "step"): 0.30,
-    (LABEL_DISRUPTION, "day"): 0.20,
-    (LABEL_DISRUPTION, "plan"): 0.10,
+TARGET_DISTRIBUTION: Dict[str, float] = {
+    LABEL_NORMAL: 0.40,
+    LABEL_DISRUPTION: 0.60,
 }
 
 
-def _allocate_targets(total_rows: int) -> Dict[Tuple[str, str], int]:
+def _allocate_targets(total_rows: int) -> Dict[str, int]:
     """Split ``total_rows`` across the target classes (largest remainders)."""
     keys = sorted(TARGET_DISTRIBUTION)
     ratios = [TARGET_DISTRIBUTION[key] for key in keys]
@@ -85,9 +81,9 @@ def _select_balanced(
     rng = random.Random(seed + 2)
     targets = _allocate_targets(total_rows)
 
-    by_class: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    by_class: Dict[str, List[Dict[str, Any]]] = {}
     for row in pool:
-        by_class.setdefault((row["label"], row["severity"]), []).append(row)
+        by_class.setdefault(row["label"], []).append(row)
 
     selected: List[Dict[str, Any]] = []
     leftover: List[Dict[str, Any]] = []
@@ -118,7 +114,7 @@ def _select_balanced(
 def _count(rows: Sequence[Dict[str, Any]], field: str) -> Dict[str, int]:
     counts: Dict[str, int] = {}
     for row in rows:
-        value = str(row.get(field, SEVERITY_NONE))
+        value = str(row.get(field, ""))
         counts[value] = counts.get(value, 0) + 1
     return counts
 
@@ -159,9 +155,9 @@ sources and are drawn with a seeded RNG (seed `{metadata["random_seed"]}`).
 
 ## Schema
 
-Every row carries the 13 model features plus `label`, `severity` and
-provenance fields (`attraction_id`, `district`, `district_id`, `month`,
-`category`, `is_real_weather`, `is_real_attraction`):
+Every row carries the 13 model features plus `label` and provenance fields
+(`attraction_id`, `district`, `district_id`, `month`, `category`,
+`is_real_weather`, `is_real_attraction`):
 
 | Feature | Source |
 | --- | --- |
@@ -181,13 +177,12 @@ provenance fields (`attraction_id`, `district`, `district_id`, `month`,
 
 ## Labels
 
-`label` is `normal` or `disruption`; `severity` is `none` (for normal rows) or
-one of `step` / `day` / `plan`. Labels are produced by the deterministic rules
-in `_disruption_labeler.py`, balanced to a 40/30/20/10 target, then 5% of the
-labels are flipped to emulate noisy supervision.
+`label` is `normal` or `disruption`. Labels are produced by the deterministic
+presence rules in `_disruption_labeler.py`, balanced to a 40/60 target, then
+5% of the labels are flipped to emulate noisy supervision. Severity is owned
+by the active rule-based `severity_classifier.py` module.
 
 * label distribution: `{metadata["label_distribution"]}`
-* severity distribution: `{metadata["severity_distribution"]}`
 
 ## Reproduce
 
@@ -225,9 +220,7 @@ def build_dataset(
     # Stage 3/4 -- label the pool and balance to the target distribution.
     labeler = DisruptionLabeler(noise_rate=LABEL_NOISE_RATE, seed=seed)
     for row in pool:
-        label, severity = labeler.label(row)
-        row["label"] = label
-        row["severity"] = severity
+        row["label"] = labeler.label(row)
 
     rows = _select_balanced(pool, total_rows, seed)
     LOGGER.info("Selected %d balanced scenarios", len(rows))
@@ -248,10 +241,6 @@ def build_dataset(
     save_jsonl(dev, output_dir / "dev.jsonl")
     save_jsonl(test, output_dir / "test.jsonl")
 
-    severity_counts = _count(rows, "severity")
-    severity_distribution = {
-        level: severity_counts.get(level, 0) for level in SEVERITY_LEVELS
-    }
     label_counts = _count(rows, "label")
     label_distribution = {
         LABEL_NORMAL: label_counts.get(LABEL_NORMAL, 0),
@@ -283,7 +272,6 @@ def build_dataset(
         "test_rows": len(test),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "label_distribution": label_distribution,
-        "severity_distribution": severity_distribution,
         "source_attractions_count": source_attractions_count,
         "source_districts_count": source_districts_count,
         "dataset_hash_sha256": compute_sha256(dataset_path),
@@ -354,12 +342,11 @@ def main(argv: List[str] | None = None) -> int:
 
     LOGGER.info(
         "Dataset ready: rows=%d real_data_ratio=%.2f normal=%d "
-        "disruption=%d severity=%s hash=%s",
+        "disruption=%d hash=%s",
         metadata["num_rows"],
         metadata["real_data_ratio"],
         metadata["label_distribution"][LABEL_NORMAL],
         metadata["label_distribution"][LABEL_DISRUPTION],
-        metadata["severity_distribution"],
         metadata["dataset_hash_sha256"][:12],
     )
     return 0

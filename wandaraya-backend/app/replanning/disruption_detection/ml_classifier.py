@@ -1,4 +1,4 @@
-"""Inference wrapper around the trained disruption-detection classifiers."""
+"""Inference wrapper around the trained disruption-detection presence classifier."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ LOGGER = logging.getLogger(__name__)
 
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parent / "model_files"
 DISRUPTION_MODEL_FILE = "disruption_classifier.pkl"
-SEVERITY_MODEL_FILE = "severity_classifier.pkl"
 SCALER_FILE = "disruption_scaler.pkl"
 
 # Decision threshold on P(disruption) for the standalone presence model.
@@ -23,7 +22,11 @@ DISRUPTION_THRESHOLD = 0.5
 
 
 class MLClassifier:
-    """Serve predictions from the trained presence and severity models."""
+    """Serve predictions from the trained disruption presence model.
+
+    Severity is owned by rule-based logic (see trigger_rules/classify_severity);
+    this classifier only estimates disruption presence probability.
+    """
 
     def __init__(self, model_dir: str | Path = "model_files") -> None:
         """Store the model directory; call :meth:`load_models` to load them."""
@@ -33,41 +36,36 @@ class MLClassifier:
         self.model_dir: Path = candidate
 
         self.disruption_model: Optional[Any] = None
-        self.severity_model: Optional[Any] = None
         self.scaler: Optional[Any] = None
         self._loaded = False
 
     def load_models(self) -> None:
-        """Load the presence model, severity model and scaler from disk.
+        """Load the presence model and scaler from disk.
 
         Raises:
             FileNotFoundError: if any expected artefact is missing.
         """
         disruption_path = self.model_dir / DISRUPTION_MODEL_FILE
-        severity_path = self.model_dir / SEVERITY_MODEL_FILE
         scaler_path = self.model_dir / SCALER_FILE
 
         missing = [
             path.name
-            for path in (disruption_path, severity_path, scaler_path)
+            for path in (disruption_path, scaler_path)
             if not path.is_file()
         ]
         if missing:
             raise FileNotFoundError(
                 "Missing ML model file(s) in "
                 f"{self.model_dir}: {', '.join(missing)}. "
-                "Train them first with:\n"
+                "Train the presence model first with:\n"
                 "  python -m app.replanning.disruption_detection.classifiers."
-                "train_disruption_classifier\n"
-                "  python -m app.replanning.disruption_detection.classifiers."
-                "train_severity_classifier"
+                "train_disruption_classifier"
             )
 
         self.disruption_model = joblib.load(disruption_path)
-        self.severity_model = joblib.load(severity_path)
         self.scaler = joblib.load(scaler_path)
         self._loaded = True
-        LOGGER.info("Loaded ML models from %s", self.model_dir)
+        LOGGER.info("Loaded ML presence model from %s", self.model_dir)
 
     def _ensure_loaded(self) -> None:
         """Load models on first use if the caller forgot to call load."""
@@ -119,48 +117,13 @@ class MLClassifier:
             "probability": round(probability, 4),
         }
 
-    def predict_severity(self, features: Dict[str, Any]) -> Dict[str, Any]:
-        """Predict the severity class (``step`` / ``day`` / ``plan``).
-
-        Returns:
-            ``{"severity": str, "confidence": float}`` where ``confidence``
-            is the class probability of the predicted severity.
-        """
-        self._ensure_loaded()
-        vector = self._vectorize(features)
-        probabilities = self.severity_model.predict_proba(vector)[0]
-        classes = list(self.severity_model.classes_)
-        index = int(np.argmax(probabilities))
-        severity = str(classes[index])
-        confidence = float(probabilities[index])
-
-        LOGGER.info(
-            "ML severity prediction: severity=%s confidence=%.4f",
-            severity,
-            confidence,
-        )
-        return {
-            "severity": severity,
-            "confidence": round(confidence, 4),
-        }
-
     def predict(self, features: Dict[str, Any]) -> Dict[str, Any]:
-        """Run both models and return a combined prediction payload.
+        """Run the presence model and return a prediction payload.
 
         Returns:
-            ``{"is_disruption", "probability", "severity", "confidence",
-            "ml_severity"}``. ``severity`` is the raw Random Forest class;
-            consumers decide whether to apply it based on ``is_disruption``.
+            ``{"is_disruption", "probability"}``.
         """
-        disruption = self.predict_disruption(features)
-        severity = self.predict_severity(features)
-        return {
-            "is_disruption": disruption["is_disruption"],
-            "probability": disruption["probability"],
-            "severity": severity["severity"],
-            "confidence": severity["confidence"],
-            "ml_severity": severity["severity"],
-        }
+        return self.predict_disruption(features)
 
 
 __all__ = [

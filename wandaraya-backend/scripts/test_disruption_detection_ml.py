@@ -28,7 +28,6 @@ from app.replanning.disruption_detection.classifiers import (  # noqa: E402
     LABEL_DISRUPTION,
     LABEL_NORMAL,
     RAW_DIR,
-    SEVERITY_LEVELS,
     extract_features,
 )
 from app.replanning.disruption_detection.classifiers._dataset_io import (  # noqa: E402
@@ -57,7 +56,6 @@ from app.replanning.disruption_detection.ml_classifier import (  # noqa: E402
     DISRUPTION_MODEL_FILE,
     MLClassifier,
     SCALER_FILE,
-    SEVERITY_MODEL_FILE,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -104,13 +102,12 @@ def dataset_metadata() -> Dict[str, Any]:
 def trained_classifier(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> MLClassifier:
-    """Train tiny models on the committed dataset and load them via MLClassifier.
+    """Train a tiny presence model on the committed dataset and load it.
 
     Keeps the suite fast and independent of the git-ignored model artefacts.
     """
     import joblib
     import numpy as np
-    from sklearn.ensemble import RandomForestClassifier
     from sklearn.linear_model import LogisticRegression
     from sklearn.preprocessing import StandardScaler
 
@@ -127,20 +124,8 @@ def trained_classifier(
         class_weight="balanced", max_iter=1000, random_state=42
     ).fit(scaler.transform(X), y_presence)
 
-    disruption_rows = [
-        row for row in rows if row["label"] == LABEL_DISRUPTION
-    ]
-    Xd = np.asarray(
-        [extract_features(row) for row in disruption_rows], dtype=float
-    )
-    yd = np.asarray([str(row["severity"]) for row in disruption_rows])
-    severity = RandomForestClassifier(
-        n_estimators=10, class_weight="balanced", random_state=42
-    ).fit(Xd, yd)
-
     joblib.dump(presence, model_dir / DISRUPTION_MODEL_FILE)
     joblib.dump(scaler, model_dir / SCALER_FILE)
-    joblib.dump(severity, model_dir / SEVERITY_MODEL_FILE)
 
     classifier = MLClassifier(model_dir)
     classifier.load_models()
@@ -154,12 +139,11 @@ def trained_classifier(
 def test_dataset_produces_expected_fields(
     dataset_rows: List[Dict[str, Any]],
 ) -> None:
-    """Every row carries the 13 features plus label/severity."""
-    required = set(FEATURE_NAMES) | {"label", "severity"}
+    """Every row carries the 13 features plus the binary presence label."""
+    required = set(FEATURE_NAMES) | {"label"}
     for row in dataset_rows:
         assert required.issubset(row.keys())
         assert row["label"] in (LABEL_NORMAL, LABEL_DISRUPTION)
-        assert row["severity"] in set(SEVERITY_LEVELS) | {"none"}
 
 
 def test_dataset_produces_3000_rows(
@@ -187,14 +171,6 @@ def test_dataset_metadata_matches_written_files(
     )
     assert normal == dataset_metadata["label_distribution"][LABEL_NORMAL]
     assert disruption == dataset_metadata["label_distribution"][LABEL_DISRUPTION]
-
-    for level in SEVERITY_LEVELS:
-        observed = sum(
-            1
-            for row in dataset_rows
-            if row["label"] == LABEL_DISRUPTION and row["severity"] == level
-        )
-        assert observed == dataset_metadata["severity_distribution"][level]
 
 
 def test_stratified_split_is_deterministic(
@@ -225,13 +201,13 @@ def test_labeler_rules() -> None:
         "rain_intensity_score": 0.2,
         "temperature_celsius": 25.0,
     }
-    assert labeler.label(benign) == (LABEL_NORMAL, "none")
+    assert labeler.label(benign) == LABEL_NORMAL
 
     rain = dict(benign, rain_duration_hours=4.0)
-    assert labeler.label(rain) == (LABEL_DISRUPTION, "step")
+    assert labeler.label(rain) == LABEL_DISRUPTION
 
     plan = dict(benign, num_affected_activities=4)
-    assert labeler.label(plan) == (LABEL_DISRUPTION, "plan")
+    assert labeler.label(plan) == LABEL_DISRUPTION
 
 
 # ---------------------------------------------------------------------------
@@ -239,9 +215,8 @@ def test_labeler_rules() -> None:
 # ---------------------------------------------------------------------------
 
 def test_ml_classifier_loads_models(trained_classifier: MLClassifier) -> None:
-    """load_models populates all three artefacts."""
+    """load_models populates the presence model and scaler."""
     assert trained_classifier.disruption_model is not None
-    assert trained_classifier.severity_model is not None
     assert trained_classifier.scaler is not None
 
 
@@ -258,29 +233,14 @@ def test_predict_disruption_shape(trained_classifier: MLClassifier) -> None:
     assert 0.0 <= result["probability"] <= 1.0
 
 
-def test_predict_severity_valid_level(trained_classifier: MLClassifier) -> None:
-    """predict_severity returns one of step/day/plan with a confidence."""
-    features = {name: 0.0 for name in FEATURE_NAMES}
-    features["complaint_score"] = 0.9
-
-    result = trained_classifier.predict_severity(features)
-
-    assert result["severity"] in SEVERITY_LEVELS
-    assert 0.0 <= result["confidence"] <= 1.0
-
-
-def test_predict_combines_both_models(trained_classifier: MLClassifier) -> None:
-    """predict returns the merged presence + severity payload."""
+def test_predict_presence_payload(trained_classifier: MLClassifier) -> None:
+    """predict returns the presence-only payload (severity is rule-owned)."""
     features = {name: 1.0 for name in FEATURE_NAMES}
     result = trained_classifier.predict(features)
 
-    assert set(result) >= {
-        "is_disruption",
-        "probability",
-        "severity",
-        "confidence",
-        "ml_severity",
-    }
+    assert set(result) == {"is_disruption", "probability"}
+    assert isinstance(result["is_disruption"], bool)
+    assert 0.0 <= result["probability"] <= 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -321,8 +281,6 @@ def test_fusion_decision_matrix(
     ml_prediction = {
         "is_disruption": probability >= 0.5,
         "probability": probability,
-        "severity": "day",
-        "ml_severity": "day",
     }
 
     result = engine.fuse_hybrid(candidates, ml_prediction)
@@ -332,15 +290,15 @@ def test_fusion_decision_matrix(
     assert result["requires_confirmation"] is expected_confirm
 
 
-def test_fusion_severity_takes_highest() -> None:
-    """The effective severity is the strongest of rules and ML."""
+def test_fusion_severity_is_rule_owned() -> None:
+    """Effective severity comes from rules; ML severity input is ignored."""
     engine = FusionEngine()
     result = engine.fuse_hybrid(
         [_rule(severity="step")],
         {"is_disruption": True, "probability": 0.95, "ml_severity": "plan"},
     )
-    assert result["severity"] == "plan"
-    assert result["detected_by"]["ml_severity"] == "plan"
+    assert result["severity"] == "step"
+    assert result["detected_by"]["ml_severity"] == "none"
 
 
 def test_fusion_detected_by_provenance() -> None:
@@ -348,12 +306,12 @@ def test_fusion_detected_by_provenance() -> None:
     engine = FusionEngine()
     result = engine.fuse_hybrid(
         [_rule()],
-        {"is_disruption": True, "probability": 0.8, "ml_severity": "day"},
+        {"is_disruption": True, "probability": 0.8},
     )
     detected_by = result["detected_by"]
     assert detected_by["rules"] == ["rain_3h_outdoor"]
     assert detected_by["ml_classifier"] is True
-    assert detected_by["ml_severity"] == "day"
+    assert detected_by["ml_severity"] == "none"
 
 
 def test_fusion_rules_only_when_no_ml() -> None:
@@ -447,7 +405,6 @@ def test_missing_models_raise_clear_error(tmp_path: Path) -> None:
     message = str(excinfo.value)
     assert "Missing ML model file(s)" in message
     assert DISRUPTION_MODEL_FILE in message
-    assert SEVERITY_MODEL_FILE in message
     assert SCALER_FILE in message
 
 
@@ -509,14 +466,46 @@ def test_seed42_regeneration_identical(
     tmp_path: Path,
     dataset_metadata: Dict[str, Any],
 ) -> None:
-    """Rebuilding with the default seed reproduces the committed dataset."""
+    """Rebuilding with the default seed is deterministic and keeps class balance.
+
+    The committed frozen dataset was built with severity-stratified balancing
+    and still carries a legacy `severity` column; the presence-only builder
+    balances on binary `label` instead, so its hash differs from the frozen
+    file while staying reproducible for a given seed.
+    """
     metadata = build_dataset(
         raw_dir=RAW_DIR,
         output_dir=tmp_path,
         total_rows=DEFAULT_TOTAL_ROWS,
         seed=DEFAULT_SEED,
     )
-    assert metadata["dataset_hash_sha256"] == dataset_metadata["dataset_hash_sha256"]
+    regenerated = _load_jsonl(tmp_path / "simulated_disruptions.jsonl")
+    assert len(regenerated) == 3000
+    assert set(regenerated[0]) == set(FEATURE_NAMES) | {
+        "label",
+        "attraction_id",
+        "attraction_name",
+        "district",
+        "district_id",
+        "month",
+        "category",
+        "is_real_weather",
+        "is_real_attraction",
+    }
+    for label, target_ratio in (
+        (LABEL_NORMAL, 0.40),
+        (LABEL_DISRUPTION, 0.60),
+    ):
+        observed = sum(1 for row in regenerated if row["label"] == label)
+        assert abs(observed / len(regenerated) - target_ratio) < 0.05
+
+    second = build_dataset(
+        raw_dir=RAW_DIR,
+        output_dir=tmp_path / "second",
+        total_rows=DEFAULT_TOTAL_ROWS,
+        seed=DEFAULT_SEED,
+    )
+    assert second["dataset_hash_sha256"] == metadata["dataset_hash_sha256"]
 
 
 @requires_raw

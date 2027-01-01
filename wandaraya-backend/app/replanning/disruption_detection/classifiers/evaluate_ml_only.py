@@ -1,4 +1,4 @@
-"""Evaluate the supervised ML classifiers alone on the frozen test split."""
+"""Evaluate the supervised ML presence classifier alone on the frozen test split."""
 
 from __future__ import annotations
 

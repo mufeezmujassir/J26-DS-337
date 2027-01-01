@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Optional
 
 from app.replanning.disruption_detection.severity_classifier import (
     classify_severity,
-    rank as severity_rank,
 )
 from app.replanning.disruption_detection.utils import load_config
 
@@ -42,12 +41,6 @@ DECISION_UNCERTAIN = "uncertain"
 
 # Severity used when no disruption is present.
 SEVERITY_NONE = "none"
-
-
-def _highest_severity(*levels: str) -> str:
-    """Return the strongest severity among ``levels`` (ties keep the first)."""
-    resolved = [level or SEVERITY_NONE for level in levels]
-    return max(resolved, key=severity_rank)
 
 
 class FusionEngine:
@@ -110,21 +103,22 @@ class FusionEngine:
         candidates: List[Dict[str, Any]],
         ml_prediction: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Combine rule-based triggers with an ML prediction.
+        """Combine rule-based triggers with an ML presence prediction.
 
         Args:
             candidates: rule triggers from :func:`trigger_rules.apply_rules`.
             ml_prediction: output of :meth:`MLClassifier.predict` (or
-                ``None`` to run in rules-only mode).
+                ``None`` to run in rules-only mode). Only presence
+                (``probability`` / ``is_disruption``) is used; severity is
+                owned by rules.
 
         Returns:
             A decision mapping with ``decision``, ``is_disruption``,
-            ``requires_confirmation``, the effective ``severity`` and a
+            ``requires_confirmation``, effective ``severity`` and a
             ``detected_by`` provenance block.
         """
         rule_fired = bool(candidates)
         ml_probability = 0.0
-        ml_severity = SEVERITY_NONE
         ml_is_disruption = False
 
         if ml_prediction:
@@ -133,11 +127,6 @@ class FusionEngine:
             )
             ml_is_disruption = bool(
                 ml_prediction.get("is_disruption", False)
-            )
-            ml_severity = str(
-                ml_prediction.get(
-                    "ml_severity", ml_prediction.get("severity", SEVERITY_NONE)
-                )
             )
 
         rule_severity = classify_severity(candidates)
@@ -159,8 +148,8 @@ class FusionEngine:
             is_disruption = False
             requires_confirmation = True
 
-        # Highest severity across the rule engine and the ML severity model.
-        severity = _highest_severity(rule_severity, ml_severity)
+        # Severity is rule-owned; ML severity model is intentionally not used.
+        severity = rule_severity
         if not is_disruption:
             LOGGER.info(
                 "Hybrid fusion: decision=%s (rule_fired=%s, p=%.3f) "
@@ -177,7 +166,7 @@ class FusionEngine:
             "rules": [rule.get("name", "") for rule in candidates],
             "ml_classifier": bool(ml_prediction)
             and (ml_is_disruption or ml_probability >= self.confirm_threshold),
-            "ml_severity": ml_severity,
+            "ml_severity": "none",
         }
 
         LOGGER.info(
@@ -196,7 +185,6 @@ class FusionEngine:
             "requires_confirmation": requires_confirmation,
             "severity": effective_severity,
             "rule_severity": rule_severity,
-            "ml_severity": ml_severity,
             "ml_probability": round(ml_probability, 4),
             "detected_by": detected_by,
         }
@@ -252,11 +240,21 @@ class FusionEngine:
         raw = float(section.get("complaint_score", 0.0) or 0.0)
         return max(0.0, min(1.0, raw))
 
-    @staticmethod
-    def _gps_score(section: Dict[str, Any]) -> float:
+    def _gps_score(self, section: Dict[str, Any]) -> float:
         """Maximum of normalised deviation and schedule delay."""
-        deviation_threshold = 5.0
-        delay_threshold = 60.0
+        gps_config = (
+            self.config.get("gps", {}) if isinstance(self.config, dict) else {}
+        )
+        deviation_threshold = float(
+            gps_config.get("deviation_threshold_km", 5.0) or 5.0
+        )
+        delay_threshold = float(
+            gps_config.get("delay_threshold_minutes", 60.0) or 60.0
+        )
+        if deviation_threshold <= 0:
+            deviation_threshold = 5.0
+        if delay_threshold <= 0:
+            delay_threshold = 60.0
 
         deviation = float(section.get("gps_deviation_km", 0.0) or 0.0)
         delay = int(section.get("time_delay_minutes", 0) or 0)
