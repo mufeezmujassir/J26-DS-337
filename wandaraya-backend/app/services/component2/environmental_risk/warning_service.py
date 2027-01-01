@@ -27,7 +27,9 @@ Strict Compliance Rules:
 from __future__ import annotations
 
 import io
+import json
 import logging
+import os
 import re
 import threading
 import time
@@ -98,7 +100,7 @@ SRI_LANKA_DISTRICTS: Dict[str, Dict[str, float]] = {
     "batticaloa": {"lat_min": 7.45, "lat_max": 8.20, "lon_min": 81.25, "lon_max": 81.85},
     "trincomalee": {"lat_min": 8.20, "lat_max": 9.00, "lon_min": 80.80, "lon_max": 81.45},
     "vavuniya": {"lat_min": 8.55, "lat_max": 9.15, "lon_min": 80.25, "lon_max": 80.75},
-    "mannar": {"lat_min": 8.60, "lat_max": 9.15, "lon_min": 79.75, "lon_max": 80.35},
+    "mannar": {"lat_min": 8.60, "lat_max": 9.15, "lon_min": 79.68, "lon_max": 80.35},
     "mullaitivu": {"lat_min": 8.95, "lat_max": 9.45, "lon_min": 80.40, "lon_max": 81.05},
     "kilinochchi": {"lat_min": 9.20, "lat_max": 9.65, "lon_min": 80.10, "lon_max": 80.65},
     "jaffna": {"lat_min": 9.45, "lat_max": 9.85, "lon_min": 79.75, "lon_max": 80.45},
@@ -156,6 +158,60 @@ DMC_RIVER_STATIONS: Dict[str, Dict[str, Any]] = {
     "giriulla": {"basin": "Maha Oya", "districts": ["kurunegala", "gampaha"]},
     "dunamale": {"basin": "Attanagalu Oya", "districts": ["gampaha"]},
 }
+
+
+# Authoritative Sri Lanka NSDI 25-District Polygon Loader (lazy, thread-safe)
+_DISTRICT_POLYGONS_LOCK = threading.Lock()
+_DISTRICT_POLYGONS_LOADED = False
+_DISTRICT_POLYGONS_CACHE: List[Tuple[str, Any, Any, Tuple[float, float, float, float]]] = []
+
+
+def _load_nsdi_district_polygons() -> List[Tuple[str, Any, Any, Tuple[float, float, float, float]]]:
+    """
+    Loads authoritative Sri Lanka NSDI 25-district GeoJSON polygons once and prepares
+    them for fast, exact point-in-polygon matching (avoiding rectangular bbox overlaps).
+    Returns an empty list if GeoJSON or Shapely is unavailable so callers can fall back safely.
+    """
+    global _DISTRICT_POLYGONS_LOADED, _DISTRICT_POLYGONS_CACHE
+    if _DISTRICT_POLYGONS_LOADED:
+        return _DISTRICT_POLYGONS_CACHE
+    with _DISTRICT_POLYGONS_LOCK:
+        if _DISTRICT_POLYGONS_LOADED:
+            return _DISTRICT_POLYGONS_CACHE
+        loaded: List[Tuple[str, Any, Any, Tuple[float, float, float, float]]] = []
+        try:
+            from shapely.geometry import shape
+            from shapely.prepared import prep
+
+            backend_root = os.path.dirname(
+                os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+            )
+            geojson_path = os.path.join(backend_root, "data", "boundaries", "nsdi_districts.geojson")
+            if os.path.exists(geojson_path):
+                with open(geojson_path, mode="r", encoding="utf-8") as fh:
+                    gj = json.load(fh)
+                for feat in (gj.get("features") or []):
+                    props = feat.get("properties") or {}
+                    raw_name = props.get("district_name") or props.get("NAME") or props.get("name") or ""
+                    dist_norm = _normalize_district_name(str(raw_name))
+                    geom_raw = feat.get("geometry")
+                    if not dist_norm or not geom_raw:
+                        continue
+                    geom = shape(geom_raw)
+                    if not geom.is_valid:
+                        geom = geom.buffer(0)
+                    loaded.append((dist_norm, geom, prep(geom), geom.bounds))
+                if len(loaded) == 25:
+                    logger.info("Loaded 25 authoritative NSDI Sri Lanka district polygons for warning attribution.")
+                else:
+                    logger.warning(f"NSDI district GeoJSON contained {len(loaded)} polygons (expected 25); falling back to bbox.")
+                    loaded = []
+        except Exception as exc:
+            logger.warning(f"Failed to load NSDI district polygons ({exc}); falling back to rectangular bounding boxes.")
+            loaded = []
+        _DISTRICT_POLYGONS_CACHE = loaded
+        _DISTRICT_POLYGONS_LOADED = True
+        return _DISTRICT_POLYGONS_CACHE
 
 
 def _normalize_district_name(raw: str) -> str:
@@ -406,7 +462,39 @@ class OfficialWarningService:
         return meta_copy, b_state, is_expired, age_hours, expired_hours_ago
 
     def match_coordinate_to_districts(self, lat: float, lon: float) -> List[str]:
-        """Maps geographic coordinate to Sri Lankan administrative districts."""
+        """
+        Maps geographic coordinate (lat, lon) to Sri Lankan administrative district(s)
+        using authoritative NSDI 25-district GeoJSON polygons (point-in-polygon),
+        with a tight coastal-shoreline tolerance (~2.7 km) for piers/ports and safe
+        fallback to rectangular bounding boxes only if polygon data is unavailable.
+        """
+        polys = _load_nsdi_district_polygons()
+        if polys:
+            from shapely.geometry import Point
+
+            pt = Point(float(lon), float(lat))
+            matched: List[str] = []
+            for dist, _geom, prep_geom, (minx, miny, maxx, maxy) in polys:
+                if minx <= lon <= maxx and miny <= lat <= maxy and prep_geom.covers(pt):
+                    matched.append(dist)
+            if matched:
+                return sorted(set(matched))
+            # Tight coastal tolerance (~0.025 deg ~ 2.7 km) for shoreline piers/stations
+            # slightly outside simplified coastline vertices; never matches open ocean/foreign coords.
+            if 5.8 <= lat <= 9.9 and 79.4 <= lon <= 82.0:
+                best_dist: Optional[str] = None
+                best_d = 0.025
+                for dist, geom, _prep_geom, (minx, miny, maxx, maxy) in polys:
+                    if (minx - 0.03) <= lon <= (maxx + 0.03) and (miny - 0.03) <= lat <= (maxy + 0.03):
+                        d_deg = geom.distance(pt)
+                        if d_deg <= best_d:
+                            best_d = d_deg
+                            best_dist = dist
+                if best_dist is not None:
+                    return [best_dist]
+            return []
+
+        # Defensive fallback only when NSDI polygons cannot be loaded
         matched = []
         for dist, b in SRI_LANKA_DISTRICTS.items():
             if b["lat_min"] <= lat <= b["lat_max"] and b["lon_min"] <= lon <= b["lon_max"]:
