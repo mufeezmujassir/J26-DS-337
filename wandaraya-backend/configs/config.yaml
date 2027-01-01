@@ -185,7 +185,7 @@ decision:
       sensitivity_figure: "reports/figures/consensus_sensitivity.png"
       distribution_figure: "reports/figures/consensus_distribution.png"
 
-#  TF-IDF Preference Category Classification Baseline (Step 5b)
+#  TF-IDF Preference Category Classification Baseline 
 preference_baseline:
   categories:
     - "Destination"
@@ -217,3 +217,23 @@ preference_baseline:
   paths:
     results_json: "reports/baseline_preference_results.json"
     f1_figure: "reports/figures/baseline_preference_f1.png"
+
+#  ML Confirmation Layer for Conflict Detection 
+conflict:
+  ml:
+    enabled: false
+    data_path: "data/group_decision_custom/generated.jsonl"
+    splits_path: "data/custom/conflict_splits.json"
+    emotion_signals_cache: "data/custom/emotion_signals.json"
+    model_dir: "models/conflict_ml"
+    model_path: "models/conflict_ml/model.joblib"
+    model_type: "logistic_regression"   
+    threshold_strategy: "global"        
+    threshold: 0.5
+    precision_target: 0.90
+    emotion_mode: "predicted"           
+    cv_folds: 5
+    bootstrap_draws: 1000
+    diagnostic_json: "reports/conflict_rules_on_custom.json"
+    results_json: "reports/conflict_ml_results.json"
+    figures_dir: "reports/figures"    

@@ -1,0 +1,2439 @@
+{
+  "seed": 42,
+  "precision_target": 0.9,
+  "configured_emotion_mode": "predicted",
+  "effective_emotion_mode": "gold_fallback",
+  "saved_model_type": "logistic_regression",
+  "rule_priority_order": [
+    "DEST_HARD",
+    "ACTIVITY_HARD",
+    "BUDGET_DISCREPANCY",
+    "SCHEDULE_DATE_OVERLAP",
+    "DEST_SOFT",
+    "SCHEDULE_TIME_OF_DAY"
+  ],
+  "splits": {
+    "train": 394,
+    "val": 84,
+    "test": 85
+  },
+  "candidate_dataset_summary": {
+    "train": {
+      "weak_label_note": "Gold is a single conflict_type per conversation, so a genuine second conflict whose type differs from gold is labelled negative (weak label).",
+      "total_candidates": 649,
+      "positives_label": 508,
+      "negatives_label": 141,
+      "positives_strict_label": 602,
+      "negatives_strict_label": 47,
+      "plausible_other_conflict_count": 46,
+      "schema_coercions": {
+        "schedule_night_coerced_to_evening": 84,
+        "skipped_invalid_records": 0
+      }
+    },
+    "val": {
+      "weak_label_note": "Gold is a single conflict_type per conversation, so a genuine second conflict whose type differs from gold is labelled negative (weak label).",
+      "total_candidates": 132,
+      "positives_label": 112,
+      "negatives_label": 20,
+      "positives_strict_label": 124,
+      "negatives_strict_label": 8,
+      "plausible_other_conflict_count": 8,
+      "schema_coercions": {
+        "schedule_night_coerced_to_evening": 28,
+        "skipped_invalid_records": 0
+      }
+    },
+    "test": {
+      "weak_label_note": "Gold is a single conflict_type per conversation, so a genuine second conflict whose type differs from gold is labelled negative (weak label).",
+      "total_candidates": 140,
+      "positives_label": 110,
+      "negatives_label": 30,
+      "positives_strict_label": 125,
+      "negatives_strict_label": 15,
+      "plausible_other_conflict_count": 15,
+      "schema_coercions": {
+        "schedule_night_coerced_to_evening": 14,
+        "skipped_invalid_records": 0
+      }
+    },
+    "full": {
+      "weak_label_note": "Gold is a single conflict_type per conversation, so a genuine second conflict whose type differs from gold is labelled negative (weak label).",
+      "total_candidates": 921,
+      "positives_label": 730,
+      "negatives_label": 191,
+      "positives_strict_label": 851,
+      "negatives_strict_label": 70,
+      "plausible_other_conflict_count": 69,
+      "plausible_other_conflict_samples_20": [
+        {
+          "conversation_id": "c0086",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Janani",
+            "Piyumi"
+          ],
+          "explanation": "Soft destination conflict: ['Janani'] prefer 'anuradhapura' while ['Piyumi'] prefer 'arugam bay', and no member supports both."
+        },
+        {
+          "conversation_id": "c0370",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Binu",
+            "Luca",
+            "Sanduni"
+          ],
+          "explanation": "Soft destination conflict: ['Binu', 'Luca'] prefer 'jaffna' while ['Sanduni'] prefer 'nuwara eliya', and no member supports both."
+        },
+        {
+          "conversation_id": "c0140",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Chathu",
+            "Kavindi"
+          ],
+          "explanation": "Soft destination conflict: ['Chathu'] prefer 'ella' while ['Kavindi'] prefer 'kandy', and no member supports both."
+        },
+        {
+          "conversation_id": "c0505",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_HARD",
+          "candidate_type": "Destination",
+          "severity": "hard",
+          "members": [
+            "Ishara",
+            "Nuwan"
+          ],
+          "explanation": "Hard destination conflict on 'trincomalee': supported by ['Nuwan'], opposed by ['Ishara']."
+        },
+        {
+          "conversation_id": "c0049",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Elena",
+            "Lara",
+            "Nimali"
+          ],
+          "explanation": "Soft destination conflict: ['Nimali'] prefer 'kandy' while ['Elena', 'Lara'] prefer 'yala', and no member supports both."
+        },
+        {
+          "conversation_id": "c0124",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Alex",
+            "Yashodha"
+          ],
+          "explanation": "Soft destination conflict: ['Alex'] prefer 'mirissa' while ['Yashodha'] prefer 'yala', and no member supports both."
+        },
+        {
+          "conversation_id": "c0245",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_HARD",
+          "candidate_type": "Destination",
+          "severity": "hard",
+          "members": [
+            "Ishara",
+            "Tom"
+          ],
+          "explanation": "Hard destination conflict on 'mirissa': supported by ['Tom'], opposed by ['Ishara']."
+        },
+        {
+          "conversation_id": "c0113",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Menaka",
+            "Yashodha"
+          ],
+          "explanation": "Soft destination conflict: ['Yashodha'] prefer 'arugam bay' while ['Menaka'] prefer 'sigiriya', and no member supports both."
+        },
+        {
+          "conversation_id": "c0086",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Janani",
+            "Piyumi"
+          ],
+          "explanation": "Soft destination conflict: ['Piyumi'] prefer 'arugam bay' while ['Janani'] prefer 'jaffna', and no member supports both."
+        },
+        {
+          "conversation_id": "c0385",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Alex",
+            "Piyumi",
+            "Tom"
+          ],
+          "explanation": "Soft destination conflict: ['Tom'] prefer 'anuradhapura' while ['Alex', 'Piyumi'] prefer 'trincomalee', and no member supports both."
+        },
+        {
+          "conversation_id": "c0551",
+          "gold_conflict_type": "Destination",
+          "rule_id": "ACTIVITY_HARD",
+          "candidate_type": "Activity",
+          "severity": "hard",
+          "members": [
+            "Chamath",
+            "Nina"
+          ],
+          "explanation": "Hard activity conflict on 'safari': supported by ['Nina'], opposed by ['Chamath']."
+        },
+        {
+          "conversation_id": "c0277",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_HARD",
+          "candidate_type": "Destination",
+          "severity": "hard",
+          "members": [
+            "Anjali",
+            "Sahan"
+          ],
+          "explanation": "Hard destination conflict on 'arugam bay': supported by ['Anjali'], opposed by ['Sahan']."
+        },
+        {
+          "conversation_id": "c0039",
+          "gold_conflict_type": "Schedule",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Nimali",
+            "Tom"
+          ],
+          "explanation": "Soft destination conflict: ['Tom'] prefer 'mirissa' while ['Nimali'] prefer 'sigiriya', and no member supports both."
+        },
+        {
+          "conversation_id": "c0121",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Sanduni",
+            "Sofia"
+          ],
+          "explanation": "Soft destination conflict: ['Sanduni'] prefer 'ella' while ['Sofia'] prefer 'sigiriya', and no member supports both."
+        },
+        {
+          "conversation_id": "c0182",
+          "gold_conflict_type": "Destination",
+          "rule_id": "ACTIVITY_HARD",
+          "candidate_type": "Activity",
+          "severity": "hard",
+          "members": [
+            "Chathu",
+            "Dilani"
+          ],
+          "explanation": "Hard activity conflict on 'hiking': supported by ['Dilani'], opposed by ['Chathu']."
+        },
+        {
+          "conversation_id": "c0129",
+          "gold_conflict_type": "Budget",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Chamath",
+            "Dilani"
+          ],
+          "explanation": "Soft destination conflict: ['Chamath'] prefer 'jaffna' while ['Dilani'] prefer 'kandy', and no member supports both."
+        },
+        {
+          "conversation_id": "c0133",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Binu",
+            "Janani"
+          ],
+          "explanation": "Soft destination conflict: ['Janani'] prefer 'jaffna' while ['Binu'] prefer 'mirissa', and no member supports both."
+        },
+        {
+          "conversation_id": "c0370",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_HARD",
+          "candidate_type": "Destination",
+          "severity": "hard",
+          "members": [
+            "Binu",
+            "Luca",
+            "Sanduni"
+          ],
+          "explanation": "Hard destination conflict on 'jaffna': supported by ['Binu', 'Luca'], opposed by ['Sanduni']."
+        },
+        {
+          "conversation_id": "c0277",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Anjali",
+            "Roshan",
+            "Sahan"
+          ],
+          "explanation": "Soft destination conflict: ['Roshan', 'Sahan'] prefer 'anuradhapura' while ['Anjali'] prefer 'arugam bay', and no member supports both."
+        },
+        {
+          "conversation_id": "c0335",
+          "gold_conflict_type": "Activity",
+          "rule_id": "DEST_SOFT",
+          "candidate_type": "Destination",
+          "severity": "soft",
+          "members": [
+            "Emma",
+            "Maya"
+          ],
+          "explanation": "Soft destination conflict: ['Maya'] prefer 'jaffna' while ['Emma'] prefer 'mirissa', and no member supports both."
+        }
+      ],
+      "schema_coercions": {
+        "schedule_night_coerced_to_evening": 126,
+        "skipped_invalid_records": 0
+      }
+    }
+  },
+  "caveats": [
+    "Labels come from the synthetic generator and are single conversation-level conflict types (weak labels: genuine secondary conflicts are labelled negative).",
+    "Data are synthetic, so reported scores will be optimistic compared to real group chats.",
+    "ML acts strictly as a confirmation layer over rule-fired candidates; recall can never exceed the rules' recall ceiling.",
+    "Judge any gain over rules-only using the bootstrap 95% confidence intervals (1,000 conversation draws)."
+  ],
+  "emotion_ablation_note": "Emotion ablation delta (test candidate F1 vs rule_only): LR predicted=+0.0065, LR gold=+0.0065; GB predicted=-0.0082, GB gold=-0.0082. Check bootstrap 95% CIs before concluding emotion gains are reliable.",
+  "label_results": {
+    "best_model_by_val_f0.5": {
+      "model": "logistic_regression",
+      "strategy": "per_type",
+      "val_f0.5": 0.9288
+    },
+    "models": {
+      "rules_only": {
+        "candidate_metrics": {
+          "overall": {
+            "tp": 110,
+            "fp": 30,
+            "fn": 0,
+            "precision": 0.7857,
+            "recall": 1.0,
+            "f1": 0.88
+          },
+          "macro": {
+            "precision": 0.7823,
+            "recall": 1.0,
+            "f1": 0.8752
+          },
+          "per_type": {
+            "Destination": {
+              "support": 53,
+              "candidates": 67,
+              "tp": 53,
+              "fp": 14,
+              "fn": 0,
+              "precision": 0.791,
+              "recall": 1.0,
+              "f1": 0.8833
+            },
+            "Activity": {
+              "support": 23,
+              "candidates": 25,
+              "tp": 23,
+              "fp": 2,
+              "fn": 0,
+              "precision": 0.92,
+              "recall": 1.0,
+              "f1": 0.9583
+            },
+            "Budget": {
+              "support": 15,
+              "candidates": 21,
+              "tp": 15,
+              "fp": 6,
+              "fn": 0,
+              "precision": 0.7143,
+              "recall": 1.0,
+              "f1": 0.8333
+            },
+            "Schedule": {
+              "support": 19,
+              "candidates": 27,
+              "tp": 19,
+              "fp": 8,
+              "fn": 0,
+              "precision": 0.7037,
+              "recall": 1.0,
+              "f1": 0.8261
+            }
+          }
+        },
+        "conversation_metrics": {
+          "confusion_matrix": {
+            "Destination": {
+              "Destination": 20,
+              "Activity": 0,
+              "Budget": 0,
+              "Schedule": 0,
+              "None": 0
+            },
+            "Activity": {
+              "Destination": 6,
+              "Activity": 14,
+              "Budget": 0,
+              "Schedule": 0,
+              "None": 4
+            },
+            "Budget": {
+              "Destination": 0,
+              "Activity": 0,
+              "Budget": 9,
+              "Schedule": 0,
+              "None": 3
+            },
+            "Schedule": {
+              "Destination": 0,
+              "Activity": 0,
+              "Budget": 0,
+              "Schedule": 8,
+              "None": 4
+            },
+            "None": {
+              "Destination": 0,
+              "Activity": 0,
+              "Budget": 0,
+              "Schedule": 0,
+              "None": 17
+            }
+          },
+          "conversation_accuracy": 0.8,
+          "rules_recall_ceiling": 0.7794,
+          "involved_member_accuracy": {
+            "correct": 53,
+            "total": 53,
+            "accuracy": 1.0
+          }
+        }
+      },
+      "logistic_regression": {
+        "tuning": {
+          "best_C": 0.01,
+          "cv_macro_f1_or_binary_f1": 0.9093,
+          "grid_scores": {
+            "0.01": 0.9093,
+            "0.1": 0.9052,
+            "1.0": 0.9086,
+            "10.0": 0.9021
+          }
+        },
+        "strategies": {
+          "global": {
+            "threshold_global": 0.27,
+            "threshold_per_type": null,
+            "threshold_reason": "precision_target>=0.9",
+            "val_f0.5": 0.9144,
+            "candidate_metrics": {
+              "overall": {
+                "tp": 106,
+                "fp": 22,
+                "fn": 4,
+                "precision": 0.8281,
+                "recall": 0.9636,
+                "f1": 0.8908
+              },
+              "macro": {
+                "precision": 0.8205,
+                "recall": 0.9404,
+                "f1": 0.8754
+              },
+              "per_type": {
+                "Destination": {
+                  "support": 53,
+                  "candidates": 67,
+                  "tp": 53,
+                  "fp": 10,
+                  "fn": 0,
+                  "precision": 0.8413,
+                  "recall": 1.0,
+                  "f1": 0.9138
+                },
+                "Activity": {
+                  "support": 23,
+                  "candidates": 25,
+                  "tp": 23,
+                  "fp": 2,
+                  "fn": 0,
+                  "precision": 0.92,
+                  "recall": 1.0,
+                  "f1": 0.9583
+                },
+                "Budget": {
+                  "support": 15,
+                  "candidates": 21,
+                  "tp": 13,
+                  "fp": 3,
+                  "fn": 2,
+                  "precision": 0.8125,
+                  "recall": 0.8667,
+                  "f1": 0.8387
+                },
+                "Schedule": {
+                  "support": 19,
+                  "candidates": 27,
+                  "tp": 17,
+                  "fp": 7,
+                  "fn": 2,
+                  "precision": 0.7083,
+                  "recall": 0.8947,
+                  "f1": 0.7907
+                }
+              }
+            },
+            "conversation_metrics": {
+              "confusion_matrix": {
+                "Destination": {
+                  "Destination": 20,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 0
+                },
+                "Activity": {
+                  "Destination": 4,
+                  "Activity": 16,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 4
+                },
+                "Budget": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 9,
+                  "Schedule": 0,
+                  "None": 3
+                },
+                "Schedule": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 8,
+                  "None": 4
+                },
+                "None": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 17
+                }
+              },
+              "conversation_accuracy": 0.8235,
+              "rules_recall_ceiling": 0.7794,
+              "involved_member_accuracy": {
+                "correct": 56,
+                "total": 57,
+                "accuracy": 0.9825
+              }
+            },
+            "false_positives_before": 30,
+            "false_positives_after": 22,
+            "false_positives_removed": 8,
+            "recall_lost_count": 4,
+            "recall_lost_share": 0.0364,
+            "bootstrap_95_ci_vs_rules": {
+              "model_precision": {
+                "mean": 0.8305,
+                "ci95_low": 0.7457,
+                "ci95_high": 0.9055
+              },
+              "model_recall": {
+                "mean": 0.9635,
+                "ci95_low": 0.909,
+                "ci95_high": 1.0
+              },
+              "rules_precision": {
+                "mean": 0.7878,
+                "ci95_low": 0.7063,
+                "ci95_high": 0.8642
+              },
+              "rules_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "delta_precision_model_minus_rules": {
+                "mean": 0.0427,
+                "ci95_low": 0.0069,
+                "ci95_high": 0.0888
+              },
+              "delta_recall_model_minus_rules": {
+                "mean": -0.0365,
+                "ci95_low": -0.091,
+                "ci95_high": 0.0
+              }
+            }
+          },
+          "per_type": {
+            "threshold_global": null,
+            "threshold_per_type": {
+              "Destination": 0.3,
+              "Activity": 0.05,
+              "Budget": 0.45,
+              "Schedule": 0.22
+            },
+            "threshold_reason": {
+              "Destination": "precision_target>=0.9",
+              "Activity": "precision_target>=0.9",
+              "Budget": "precision_target>=0.9",
+              "Schedule": "precision_target>=0.9"
+            },
+            "val_f0.5": 0.9288,
+            "candidate_metrics": {
+              "overall": {
+                "tp": 101,
+                "fp": 21,
+                "fn": 9,
+                "precision": 0.8279,
+                "recall": 0.9182,
+                "f1": 0.8707
+              },
+              "macro": {
+                "precision": 0.8347,
+                "recall": 0.869,
+                "f1": 0.8388
+              },
+              "per_type": {
+                "Destination": {
+                  "support": 53,
+                  "candidates": 67,
+                  "tp": 52,
+                  "fp": 10,
+                  "fn": 1,
+                  "precision": 0.8387,
+                  "recall": 0.9811,
+                  "f1": 0.9043
+                },
+                "Activity": {
+                  "support": 23,
+                  "candidates": 25,
+                  "tp": 23,
+                  "fp": 2,
+                  "fn": 0,
+                  "precision": 0.92,
+                  "recall": 1.0,
+                  "f1": 0.9583
+                },
+                "Budget": {
+                  "support": 15,
+                  "candidates": 21,
+                  "tp": 9,
+                  "fp": 1,
+                  "fn": 6,
+                  "precision": 0.9,
+                  "recall": 0.6,
+                  "f1": 0.72
+                },
+                "Schedule": {
+                  "support": 19,
+                  "candidates": 27,
+                  "tp": 17,
+                  "fp": 8,
+                  "fn": 2,
+                  "precision": 0.68,
+                  "recall": 0.8947,
+                  "f1": 0.7727
+                }
+              }
+            },
+            "conversation_metrics": {
+              "confusion_matrix": {
+                "Destination": {
+                  "Destination": 20,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 0
+                },
+                "Activity": {
+                  "Destination": 4,
+                  "Activity": 16,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 4
+                },
+                "Budget": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 7,
+                  "Schedule": 0,
+                  "None": 5
+                },
+                "Schedule": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 8,
+                  "None": 4
+                },
+                "None": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 17
+                }
+              },
+              "conversation_accuracy": 0.8,
+              "rules_recall_ceiling": 0.7794,
+              "involved_member_accuracy": {
+                "correct": 55,
+                "total": 55,
+                "accuracy": 1.0
+              }
+            },
+            "false_positives_before": 30,
+            "false_positives_after": 21,
+            "false_positives_removed": 9,
+            "recall_lost_count": 9,
+            "recall_lost_share": 0.0818,
+            "bootstrap_95_ci_vs_rules": {
+              "model_precision": {
+                "mean": 0.8307,
+                "ci95_low": 0.7401,
+                "ci95_high": 0.9084
+              },
+              "model_recall": {
+                "mean": 0.9176,
+                "ci95_low": 0.8426,
+                "ci95_high": 0.9737
+              },
+              "rules_precision": {
+                "mean": 0.7878,
+                "ci95_low": 0.7063,
+                "ci95_high": 0.8642
+              },
+              "rules_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "delta_precision_model_minus_rules": {
+                "mean": 0.0429,
+                "ci95_low": 0.0049,
+                "ci95_high": 0.0902
+              },
+              "delta_recall_model_minus_rules": {
+                "mean": -0.0824,
+                "ci95_low": -0.1574,
+                "ci95_high": -0.0263
+              }
+            }
+          }
+        }
+      },
+      "gradient_boosting": {
+        "tuning": {
+          "best_params": {
+            "max_depth": 3,
+            "learning_rate": 0.1
+          },
+          "cv_binary_f1": 0.9264,
+          "grid_scores": {
+            "depth=2,lr=0.05": 0.9155,
+            "depth=2,lr=0.1": 0.9162,
+            "depth=3,lr=0.05": 0.9169,
+            "depth=3,lr=0.1": 0.9264,
+            "depth=4,lr=0.05": 0.9228,
+            "depth=4,lr=0.1": 0.9159
+          }
+        },
+        "strategies": {
+          "global": {
+            "threshold_global": 0.1,
+            "threshold_per_type": null,
+            "threshold_reason": "precision_target>=0.9",
+            "val_f0.5": 0.9206,
+            "candidate_metrics": {
+              "overall": {
+                "tp": 109,
+                "fp": 25,
+                "fn": 1,
+                "precision": 0.8134,
+                "recall": 0.9909,
+                "f1": 0.8934
+              },
+              "macro": {
+                "precision": 0.8004,
+                "recall": 0.9833,
+                "f1": 0.8804
+              },
+              "per_type": {
+                "Destination": {
+                  "support": 53,
+                  "candidates": 67,
+                  "tp": 53,
+                  "fp": 10,
+                  "fn": 0,
+                  "precision": 0.8413,
+                  "recall": 1.0,
+                  "f1": 0.9138
+                },
+                "Activity": {
+                  "support": 23,
+                  "candidates": 25,
+                  "tp": 23,
+                  "fp": 2,
+                  "fn": 0,
+                  "precision": 0.92,
+                  "recall": 1.0,
+                  "f1": 0.9583
+                },
+                "Budget": {
+                  "support": 15,
+                  "candidates": 21,
+                  "tp": 14,
+                  "fp": 5,
+                  "fn": 1,
+                  "precision": 0.7368,
+                  "recall": 0.9333,
+                  "f1": 0.8235
+                },
+                "Schedule": {
+                  "support": 19,
+                  "candidates": 27,
+                  "tp": 19,
+                  "fp": 8,
+                  "fn": 0,
+                  "precision": 0.7037,
+                  "recall": 1.0,
+                  "f1": 0.8261
+                }
+              }
+            },
+            "conversation_metrics": {
+              "confusion_matrix": {
+                "Destination": {
+                  "Destination": 20,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 0
+                },
+                "Activity": {
+                  "Destination": 4,
+                  "Activity": 16,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 4
+                },
+                "Budget": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 9,
+                  "Schedule": 0,
+                  "None": 3
+                },
+                "Schedule": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 8,
+                  "None": 4
+                },
+                "None": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 17
+                }
+              },
+              "conversation_accuracy": 0.8235,
+              "rules_recall_ceiling": 0.7794,
+              "involved_member_accuracy": {
+                "correct": 56,
+                "total": 57,
+                "accuracy": 0.9825
+              }
+            },
+            "false_positives_before": 30,
+            "false_positives_after": 25,
+            "false_positives_removed": 5,
+            "recall_lost_count": 1,
+            "recall_lost_share": 0.0091,
+            "bootstrap_95_ci_vs_rules": {
+              "model_precision": {
+                "mean": 0.8161,
+                "ci95_low": 0.7328,
+                "ci95_high": 0.8955
+              },
+              "model_recall": {
+                "mean": 0.9908,
+                "ci95_low": 0.9684,
+                "ci95_high": 1.0
+              },
+              "rules_precision": {
+                "mean": 0.7878,
+                "ci95_low": 0.7063,
+                "ci95_high": 0.8642
+              },
+              "rules_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "delta_precision_model_minus_rules": {
+                "mean": 0.0282,
+                "ci95_low": 0.0054,
+                "ci95_high": 0.0566
+              },
+              "delta_recall_model_minus_rules": {
+                "mean": -0.0092,
+                "ci95_low": -0.0316,
+                "ci95_high": 0.0
+              }
+            }
+          },
+          "per_type": {
+            "threshold_global": null,
+            "threshold_per_type": {
+              "Destination": 0.11,
+              "Activity": 0.05,
+              "Budget": 0.08,
+              "Schedule": 0.1
+            },
+            "threshold_reason": {
+              "Destination": "precision_target>=0.9",
+              "Activity": "precision_target>=0.9",
+              "Budget": "precision_target>=0.9",
+              "Schedule": "precision_target>=0.9"
+            },
+            "val_f0.5": 0.9269,
+            "candidate_metrics": {
+              "overall": {
+                "tp": 109,
+                "fp": 25,
+                "fn": 1,
+                "precision": 0.8134,
+                "recall": 0.9909,
+                "f1": 0.8934
+              },
+              "macro": {
+                "precision": 0.8004,
+                "recall": 0.9833,
+                "f1": 0.8804
+              },
+              "per_type": {
+                "Destination": {
+                  "support": 53,
+                  "candidates": 67,
+                  "tp": 53,
+                  "fp": 10,
+                  "fn": 0,
+                  "precision": 0.8413,
+                  "recall": 1.0,
+                  "f1": 0.9138
+                },
+                "Activity": {
+                  "support": 23,
+                  "candidates": 25,
+                  "tp": 23,
+                  "fp": 2,
+                  "fn": 0,
+                  "precision": 0.92,
+                  "recall": 1.0,
+                  "f1": 0.9583
+                },
+                "Budget": {
+                  "support": 15,
+                  "candidates": 21,
+                  "tp": 14,
+                  "fp": 5,
+                  "fn": 1,
+                  "precision": 0.7368,
+                  "recall": 0.9333,
+                  "f1": 0.8235
+                },
+                "Schedule": {
+                  "support": 19,
+                  "candidates": 27,
+                  "tp": 19,
+                  "fp": 8,
+                  "fn": 0,
+                  "precision": 0.7037,
+                  "recall": 1.0,
+                  "f1": 0.8261
+                }
+              }
+            },
+            "conversation_metrics": {
+              "confusion_matrix": {
+                "Destination": {
+                  "Destination": 20,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 0
+                },
+                "Activity": {
+                  "Destination": 4,
+                  "Activity": 16,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 4
+                },
+                "Budget": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 9,
+                  "Schedule": 0,
+                  "None": 3
+                },
+                "Schedule": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 8,
+                  "None": 4
+                },
+                "None": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 17
+                }
+              },
+              "conversation_accuracy": 0.8235,
+              "rules_recall_ceiling": 0.7794,
+              "involved_member_accuracy": {
+                "correct": 56,
+                "total": 57,
+                "accuracy": 0.9825
+              }
+            },
+            "false_positives_before": 30,
+            "false_positives_after": 25,
+            "false_positives_removed": 5,
+            "recall_lost_count": 1,
+            "recall_lost_share": 0.0091,
+            "bootstrap_95_ci_vs_rules": {
+              "model_precision": {
+                "mean": 0.8161,
+                "ci95_low": 0.7328,
+                "ci95_high": 0.8955
+              },
+              "model_recall": {
+                "mean": 0.9908,
+                "ci95_low": 0.9684,
+                "ci95_high": 1.0
+              },
+              "rules_precision": {
+                "mean": 0.7878,
+                "ci95_low": 0.7063,
+                "ci95_high": 0.8642
+              },
+              "rules_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "delta_precision_model_minus_rules": {
+                "mean": 0.0282,
+                "ci95_low": 0.0054,
+                "ci95_high": 0.0566
+              },
+              "delta_recall_model_minus_rules": {
+                "mean": -0.0092,
+                "ci95_low": -0.0316,
+                "ci95_high": 0.0
+              }
+            }
+          }
+        }
+      }
+    },
+    "feature_importance": {
+      "logistic_regression_coefficients": [
+        {
+          "feature": "emo_count_disappointment",
+          "coef": 0.501
+        },
+        {
+          "feature": "first_disagreement_rel_pos",
+          "coef": -0.304
+        },
+        {
+          "feature": "emo_count_anger",
+          "coef": 0.3026
+        },
+        {
+          "feature": "emo_count_annoyance",
+          "coef": 0.2744
+        },
+        {
+          "feature": "number_of_members_involved",
+          "coef": 0.2262
+        },
+        {
+          "feature": "emo_count_disapproval",
+          "coef": 0.1961
+        },
+        {
+          "feature": "emo_neg_max_intensity",
+          "coef": 0.1877
+        },
+        {
+          "feature": "num_candidates_in_conversation",
+          "coef": -0.1747
+        },
+        {
+          "feature": "num_messages_mentioning_disputed_item",
+          "coef": 0.1723
+        },
+        {
+          "feature": "emo_mean_intensity",
+          "coef": 0.1672
+        },
+        {
+          "feature": "group_size",
+          "coef": 0.1631
+        },
+        {
+          "feature": "number_of_supporters",
+          "coef": 0.1272
+        },
+        {
+          "feature": "number_of_opponents",
+          "coef": 0.1271
+        },
+        {
+          "feature": "rule_id_ACTIVITY_HARD",
+          "coef": 0.1251
+        },
+        {
+          "feature": "type_Activity",
+          "coef": 0.1251
+        },
+        {
+          "feature": "severity_hard",
+          "coef": 0.1203
+        },
+        {
+          "feature": "rule_id_DEST_SOFT",
+          "coef": -0.1202
+        },
+        {
+          "feature": "share_of_members_involved",
+          "coef": 0.0881
+        },
+        {
+          "feature": "emo_count_disgust",
+          "coef": 0.0729
+        },
+        {
+          "feature": "type_Schedule",
+          "coef": -0.0676
+        },
+        {
+          "feature": "rule_id_SCHEDULE_DATE_OVERLAP",
+          "coef": -0.0613
+        },
+        {
+          "feature": "rule_id_DEST_HARD",
+          "coef": 0.0552
+        },
+        {
+          "feature": "type_Destination",
+          "coef": -0.0536
+        },
+        {
+          "feature": "emo_conv_mean_neg_intensity",
+          "coef": -0.0491
+        },
+        {
+          "feature": "num_candidates_same_type",
+          "coef": -0.0296
+        },
+        {
+          "feature": "rule_id_SCHEDULE_TIME_OF_DAY",
+          "coef": -0.0241
+        },
+        {
+          "feature": "emo_count_positive",
+          "coef": -0.019
+        },
+        {
+          "feature": "gap_size",
+          "coef": -0.0161
+        },
+        {
+          "feature": "rule_id_BUDGET_DISCREPANCY",
+          "coef": 0.0128
+        },
+        {
+          "feature": "type_Budget",
+          "coef": 0.0128
+        },
+        {
+          "feature": "overlap_ratio",
+          "coef": -0.0001
+        }
+      ],
+      "gradient_boosting_permutation_val_f1": [
+        {
+          "feature": "emo_count_disappointment",
+          "importance_mean": 0.0385,
+          "importance_std": 0.014
+        },
+        {
+          "feature": "emo_conv_mean_neg_intensity",
+          "importance_mean": 0.0322,
+          "importance_std": 0.0108
+        },
+        {
+          "feature": "num_messages_mentioning_disputed_item",
+          "importance_mean": 0.0215,
+          "importance_std": 0.0085
+        },
+        {
+          "feature": "rule_id_DEST_SOFT",
+          "importance_mean": 0.0209,
+          "importance_std": 0.0115
+        },
+        {
+          "feature": "group_size",
+          "importance_mean": 0.0157,
+          "importance_std": 0.0071
+        },
+        {
+          "feature": "emo_count_anger",
+          "importance_mean": 0.0117,
+          "importance_std": 0.0131
+        },
+        {
+          "feature": "emo_count_positive",
+          "importance_mean": 0.0079,
+          "importance_std": 0.0075
+        },
+        {
+          "feature": "severity_hard",
+          "importance_mean": 0.0059,
+          "importance_std": 0.002
+        },
+        {
+          "feature": "share_of_members_involved",
+          "importance_mean": 0.0054,
+          "importance_std": 0.0046
+        },
+        {
+          "feature": "emo_count_disapproval",
+          "importance_mean": -0.0048,
+          "importance_std": 0.0068
+        },
+        {
+          "feature": "type_Destination",
+          "importance_mean": 0.0044,
+          "importance_std": 0.0034
+        },
+        {
+          "feature": "emo_mean_intensity",
+          "importance_mean": 0.004,
+          "importance_std": 0.0036
+        },
+        {
+          "feature": "first_disagreement_rel_pos",
+          "importance_mean": 0.0036,
+          "importance_std": 0.0087
+        },
+        {
+          "feature": "num_candidates_same_type",
+          "importance_mean": 0.0034,
+          "importance_std": 0.0038
+        },
+        {
+          "feature": "number_of_opponents",
+          "importance_mean": 0.0029,
+          "importance_std": 0.0024
+        },
+        {
+          "feature": "number_of_members_involved",
+          "importance_mean": -0.0027,
+          "importance_std": 0.0062
+        },
+        {
+          "feature": "rule_id_BUDGET_DISCREPANCY",
+          "importance_mean": -0.0024,
+          "importance_std": 0.0043
+        },
+        {
+          "feature": "num_candidates_in_conversation",
+          "importance_mean": -0.0024,
+          "importance_std": 0.0058
+        },
+        {
+          "feature": "rule_id_SCHEDULE_DATE_OVERLAP",
+          "importance_mean": 0.002,
+          "importance_std": 0.0024
+        },
+        {
+          "feature": "gap_size",
+          "importance_mean": -0.0014,
+          "importance_std": 0.0044
+        },
+        {
+          "feature": "emo_count_annoyance",
+          "importance_mean": 0.0011,
+          "importance_std": 0.0067
+        },
+        {
+          "feature": "number_of_supporters",
+          "importance_mean": 0.001,
+          "importance_std": 0.002
+        },
+        {
+          "feature": "rule_id_ACTIVITY_HARD",
+          "importance_mean": -0.0005,
+          "importance_std": 0.0063
+        },
+        {
+          "feature": "overlap_ratio",
+          "importance_mean": 0.0005,
+          "importance_std": 0.0015
+        },
+        {
+          "feature": "rule_id_DEST_HARD",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "rule_id_SCHEDULE_TIME_OF_DAY",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "type_Activity",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "type_Budget",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "type_Schedule",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "emo_neg_max_intensity",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "emo_count_disgust",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        }
+      ]
+    }
+  },
+  "strict_label_results": {
+    "best_model_by_val_f0.5": {
+      "model": "logistic_regression",
+      "strategy": "global",
+      "val_f0.5": 0.9713
+    },
+    "models": {
+      "rules_only": {
+        "candidate_metrics": {
+          "overall": {
+            "tp": 125,
+            "fp": 15,
+            "fn": 0,
+            "precision": 0.8929,
+            "recall": 1.0,
+            "f1": 0.9434
+          },
+          "macro": {
+            "precision": 0.9315,
+            "recall": 1.0,
+            "f1": 0.9627
+          },
+          "per_type": {
+            "Destination": {
+              "support": 54,
+              "candidates": 67,
+              "tp": 54,
+              "fp": 13,
+              "fn": 0,
+              "precision": 0.806,
+              "recall": 1.0,
+              "f1": 0.8926
+            },
+            "Activity": {
+              "support": 23,
+              "candidates": 25,
+              "tp": 23,
+              "fp": 2,
+              "fn": 0,
+              "precision": 0.92,
+              "recall": 1.0,
+              "f1": 0.9583
+            },
+            "Budget": {
+              "support": 21,
+              "candidates": 21,
+              "tp": 21,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            },
+            "Schedule": {
+              "support": 27,
+              "candidates": 27,
+              "tp": 27,
+              "fp": 0,
+              "fn": 0,
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0
+            }
+          }
+        },
+        "conversation_metrics": {
+          "confusion_matrix": {
+            "Destination": {
+              "Destination": 20,
+              "Activity": 0,
+              "Budget": 0,
+              "Schedule": 0,
+              "None": 0
+            },
+            "Activity": {
+              "Destination": 6,
+              "Activity": 14,
+              "Budget": 0,
+              "Schedule": 0,
+              "None": 4
+            },
+            "Budget": {
+              "Destination": 0,
+              "Activity": 0,
+              "Budget": 9,
+              "Schedule": 0,
+              "None": 3
+            },
+            "Schedule": {
+              "Destination": 0,
+              "Activity": 0,
+              "Budget": 0,
+              "Schedule": 8,
+              "None": 4
+            },
+            "None": {
+              "Destination": 0,
+              "Activity": 0,
+              "Budget": 0,
+              "Schedule": 0,
+              "None": 17
+            }
+          },
+          "conversation_accuracy": 0.8,
+          "rules_recall_ceiling": 0.7794,
+          "involved_member_accuracy": {
+            "correct": 53,
+            "total": 53,
+            "accuracy": 1.0
+          }
+        }
+      },
+      "logistic_regression": {
+        "tuning": {
+          "best_C": 10.0,
+          "cv_macro_f1_or_binary_f1": 0.9564,
+          "grid_scores": {
+            "0.01": 0.9427,
+            "0.1": 0.9418,
+            "1.0": 0.9511,
+            "10.0": 0.9564
+          }
+        },
+        "strategies": {
+          "global": {
+            "threshold_global": 0.05,
+            "threshold_per_type": null,
+            "threshold_reason": "precision_target>=0.9",
+            "val_f0.5": 0.9713,
+            "candidate_metrics": {
+              "overall": {
+                "tp": 123,
+                "fp": 9,
+                "fn": 2,
+                "precision": 0.9318,
+                "recall": 0.984,
+                "f1": 0.9572
+              },
+              "macro": {
+                "precision": 0.9563,
+                "recall": 0.9908,
+                "f1": 0.9728
+              },
+              "per_type": {
+                "Destination": {
+                  "support": 54,
+                  "candidates": 67,
+                  "tp": 52,
+                  "fp": 8,
+                  "fn": 2,
+                  "precision": 0.8667,
+                  "recall": 0.963,
+                  "f1": 0.9123
+                },
+                "Activity": {
+                  "support": 23,
+                  "candidates": 25,
+                  "tp": 23,
+                  "fp": 1,
+                  "fn": 0,
+                  "precision": 0.9583,
+                  "recall": 1.0,
+                  "f1": 0.9787
+                },
+                "Budget": {
+                  "support": 21,
+                  "candidates": 21,
+                  "tp": 21,
+                  "fp": 0,
+                  "fn": 0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "f1": 1.0
+                },
+                "Schedule": {
+                  "support": 27,
+                  "candidates": 27,
+                  "tp": 27,
+                  "fp": 0,
+                  "fn": 0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "f1": 1.0
+                }
+              }
+            },
+            "conversation_metrics": {
+              "confusion_matrix": {
+                "Destination": {
+                  "Destination": 20,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 0
+                },
+                "Activity": {
+                  "Destination": 3,
+                  "Activity": 16,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 5
+                },
+                "Budget": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 9,
+                  "Schedule": 0,
+                  "None": 3
+                },
+                "Schedule": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 8,
+                  "None": 4
+                },
+                "None": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 17
+                }
+              },
+              "conversation_accuracy": 0.8235,
+              "rules_recall_ceiling": 0.7794,
+              "involved_member_accuracy": {
+                "correct": 54,
+                "total": 56,
+                "accuracy": 0.9643
+              }
+            },
+            "false_positives_before": 15,
+            "false_positives_after": 9,
+            "false_positives_removed": 6,
+            "recall_lost_count": 2,
+            "recall_lost_share": 0.016,
+            "bootstrap_95_ci_vs_rules": {
+              "model_precision": {
+                "mean": 0.9327,
+                "ci95_low": 0.8651,
+                "ci95_high": 0.9838
+              },
+              "model_recall": {
+                "mean": 0.984,
+                "ci95_low": 0.96,
+                "ci95_high": 1.0
+              },
+              "rules_precision": {
+                "mean": 0.8935,
+                "ci95_low": 0.823,
+                "ci95_high": 0.9497
+              },
+              "rules_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "delta_precision_model_minus_rules": {
+                "mean": 0.0392,
+                "ci95_low": 0.012,
+                "ci95_high": 0.073
+              },
+              "delta_recall_model_minus_rules": {
+                "mean": -0.016,
+                "ci95_low": -0.04,
+                "ci95_high": 0.0
+              }
+            }
+          },
+          "per_type": {
+            "threshold_global": null,
+            "threshold_per_type": {
+              "Destination": 0.05,
+              "Activity": 0.05,
+              "Budget": 0.05,
+              "Schedule": 0.05
+            },
+            "threshold_reason": {
+              "Destination": "precision_target>=0.9",
+              "Activity": "precision_target>=0.9",
+              "Budget": "precision_target>=0.9",
+              "Schedule": "precision_target>=0.9"
+            },
+            "val_f0.5": 0.9713,
+            "candidate_metrics": {
+              "overall": {
+                "tp": 123,
+                "fp": 9,
+                "fn": 2,
+                "precision": 0.9318,
+                "recall": 0.984,
+                "f1": 0.9572
+              },
+              "macro": {
+                "precision": 0.9563,
+                "recall": 0.9908,
+                "f1": 0.9728
+              },
+              "per_type": {
+                "Destination": {
+                  "support": 54,
+                  "candidates": 67,
+                  "tp": 52,
+                  "fp": 8,
+                  "fn": 2,
+                  "precision": 0.8667,
+                  "recall": 0.963,
+                  "f1": 0.9123
+                },
+                "Activity": {
+                  "support": 23,
+                  "candidates": 25,
+                  "tp": 23,
+                  "fp": 1,
+                  "fn": 0,
+                  "precision": 0.9583,
+                  "recall": 1.0,
+                  "f1": 0.9787
+                },
+                "Budget": {
+                  "support": 21,
+                  "candidates": 21,
+                  "tp": 21,
+                  "fp": 0,
+                  "fn": 0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "f1": 1.0
+                },
+                "Schedule": {
+                  "support": 27,
+                  "candidates": 27,
+                  "tp": 27,
+                  "fp": 0,
+                  "fn": 0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "f1": 1.0
+                }
+              }
+            },
+            "conversation_metrics": {
+              "confusion_matrix": {
+                "Destination": {
+                  "Destination": 20,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 0
+                },
+                "Activity": {
+                  "Destination": 3,
+                  "Activity": 16,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 5
+                },
+                "Budget": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 9,
+                  "Schedule": 0,
+                  "None": 3
+                },
+                "Schedule": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 8,
+                  "None": 4
+                },
+                "None": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 17
+                }
+              },
+              "conversation_accuracy": 0.8235,
+              "rules_recall_ceiling": 0.7794,
+              "involved_member_accuracy": {
+                "correct": 54,
+                "total": 56,
+                "accuracy": 0.9643
+              }
+            },
+            "false_positives_before": 15,
+            "false_positives_after": 9,
+            "false_positives_removed": 6,
+            "recall_lost_count": 2,
+            "recall_lost_share": 0.016,
+            "bootstrap_95_ci_vs_rules": {
+              "model_precision": {
+                "mean": 0.9327,
+                "ci95_low": 0.8651,
+                "ci95_high": 0.9838
+              },
+              "model_recall": {
+                "mean": 0.984,
+                "ci95_low": 0.96,
+                "ci95_high": 1.0
+              },
+              "rules_precision": {
+                "mean": 0.8935,
+                "ci95_low": 0.823,
+                "ci95_high": 0.9497
+              },
+              "rules_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "delta_precision_model_minus_rules": {
+                "mean": 0.0392,
+                "ci95_low": 0.012,
+                "ci95_high": 0.073
+              },
+              "delta_recall_model_minus_rules": {
+                "mean": -0.016,
+                "ci95_low": -0.04,
+                "ci95_high": 0.0
+              }
+            }
+          }
+        }
+      },
+      "gradient_boosting": {
+        "tuning": {
+          "best_params": {
+            "max_depth": 4,
+            "learning_rate": 0.05
+          },
+          "cv_binary_f1": 0.9733,
+          "grid_scores": {
+            "depth=2,lr=0.05": 0.9574,
+            "depth=2,lr=0.1": 0.9639,
+            "depth=3,lr=0.05": 0.9673,
+            "depth=3,lr=0.1": 0.9708,
+            "depth=4,lr=0.05": 0.9733,
+            "depth=4,lr=0.1": 0.9717
+          }
+        },
+        "strategies": {
+          "global": {
+            "threshold_global": 0.05,
+            "threshold_per_type": null,
+            "threshold_reason": "precision_target>=0.9",
+            "val_f0.5": 0.9627,
+            "candidate_metrics": {
+              "overall": {
+                "tp": 125,
+                "fp": 11,
+                "fn": 0,
+                "precision": 0.9191,
+                "recall": 1.0,
+                "f1": 0.9579
+              },
+              "macro": {
+                "precision": 0.9443,
+                "recall": 1.0,
+                "f1": 0.9704
+              },
+              "per_type": {
+                "Destination": {
+                  "support": 54,
+                  "candidates": 67,
+                  "tp": 54,
+                  "fp": 9,
+                  "fn": 0,
+                  "precision": 0.8571,
+                  "recall": 1.0,
+                  "f1": 0.9231
+                },
+                "Activity": {
+                  "support": 23,
+                  "candidates": 25,
+                  "tp": 23,
+                  "fp": 2,
+                  "fn": 0,
+                  "precision": 0.92,
+                  "recall": 1.0,
+                  "f1": 0.9583
+                },
+                "Budget": {
+                  "support": 21,
+                  "candidates": 21,
+                  "tp": 21,
+                  "fp": 0,
+                  "fn": 0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "f1": 1.0
+                },
+                "Schedule": {
+                  "support": 27,
+                  "candidates": 27,
+                  "tp": 27,
+                  "fp": 0,
+                  "fn": 0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "f1": 1.0
+                }
+              }
+            },
+            "conversation_metrics": {
+              "confusion_matrix": {
+                "Destination": {
+                  "Destination": 20,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 0
+                },
+                "Activity": {
+                  "Destination": 3,
+                  "Activity": 16,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 5
+                },
+                "Budget": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 9,
+                  "Schedule": 0,
+                  "None": 3
+                },
+                "Schedule": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 8,
+                  "None": 4
+                },
+                "None": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 17
+                }
+              },
+              "conversation_accuracy": 0.8235,
+              "rules_recall_ceiling": 0.7794,
+              "involved_member_accuracy": {
+                "correct": 52,
+                "total": 56,
+                "accuracy": 0.9286
+              }
+            },
+            "false_positives_before": 15,
+            "false_positives_after": 11,
+            "false_positives_removed": 4,
+            "recall_lost_count": 0,
+            "recall_lost_share": 0.0,
+            "bootstrap_95_ci_vs_rules": {
+              "model_precision": {
+                "mean": 0.9201,
+                "ci95_low": 0.851,
+                "ci95_high": 0.9712
+              },
+              "model_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "rules_precision": {
+                "mean": 0.8935,
+                "ci95_low": 0.823,
+                "ci95_high": 0.9497
+              },
+              "rules_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "delta_precision_model_minus_rules": {
+                "mean": 0.0266,
+                "ci95_low": 0.0062,
+                "ci95_high": 0.0549
+              },
+              "delta_recall_model_minus_rules": {
+                "mean": 0.0,
+                "ci95_low": 0.0,
+                "ci95_high": 0.0
+              }
+            }
+          },
+          "per_type": {
+            "threshold_global": null,
+            "threshold_per_type": {
+              "Destination": 0.05,
+              "Activity": 0.05,
+              "Budget": 0.05,
+              "Schedule": 0.05
+            },
+            "threshold_reason": {
+              "Destination": "precision_target>=0.9",
+              "Activity": "precision_target>=0.9",
+              "Budget": "precision_target>=0.9",
+              "Schedule": "precision_target>=0.9"
+            },
+            "val_f0.5": 0.9627,
+            "candidate_metrics": {
+              "overall": {
+                "tp": 125,
+                "fp": 11,
+                "fn": 0,
+                "precision": 0.9191,
+                "recall": 1.0,
+                "f1": 0.9579
+              },
+              "macro": {
+                "precision": 0.9443,
+                "recall": 1.0,
+                "f1": 0.9704
+              },
+              "per_type": {
+                "Destination": {
+                  "support": 54,
+                  "candidates": 67,
+                  "tp": 54,
+                  "fp": 9,
+                  "fn": 0,
+                  "precision": 0.8571,
+                  "recall": 1.0,
+                  "f1": 0.9231
+                },
+                "Activity": {
+                  "support": 23,
+                  "candidates": 25,
+                  "tp": 23,
+                  "fp": 2,
+                  "fn": 0,
+                  "precision": 0.92,
+                  "recall": 1.0,
+                  "f1": 0.9583
+                },
+                "Budget": {
+                  "support": 21,
+                  "candidates": 21,
+                  "tp": 21,
+                  "fp": 0,
+                  "fn": 0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "f1": 1.0
+                },
+                "Schedule": {
+                  "support": 27,
+                  "candidates": 27,
+                  "tp": 27,
+                  "fp": 0,
+                  "fn": 0,
+                  "precision": 1.0,
+                  "recall": 1.0,
+                  "f1": 1.0
+                }
+              }
+            },
+            "conversation_metrics": {
+              "confusion_matrix": {
+                "Destination": {
+                  "Destination": 20,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 0
+                },
+                "Activity": {
+                  "Destination": 3,
+                  "Activity": 16,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 5
+                },
+                "Budget": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 9,
+                  "Schedule": 0,
+                  "None": 3
+                },
+                "Schedule": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 8,
+                  "None": 4
+                },
+                "None": {
+                  "Destination": 0,
+                  "Activity": 0,
+                  "Budget": 0,
+                  "Schedule": 0,
+                  "None": 17
+                }
+              },
+              "conversation_accuracy": 0.8235,
+              "rules_recall_ceiling": 0.7794,
+              "involved_member_accuracy": {
+                "correct": 52,
+                "total": 56,
+                "accuracy": 0.9286
+              }
+            },
+            "false_positives_before": 15,
+            "false_positives_after": 11,
+            "false_positives_removed": 4,
+            "recall_lost_count": 0,
+            "recall_lost_share": 0.0,
+            "bootstrap_95_ci_vs_rules": {
+              "model_precision": {
+                "mean": 0.9201,
+                "ci95_low": 0.851,
+                "ci95_high": 0.9712
+              },
+              "model_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "rules_precision": {
+                "mean": 0.8935,
+                "ci95_low": 0.823,
+                "ci95_high": 0.9497
+              },
+              "rules_recall": {
+                "mean": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0
+              },
+              "delta_precision_model_minus_rules": {
+                "mean": 0.0266,
+                "ci95_low": 0.0062,
+                "ci95_high": 0.0549
+              },
+              "delta_recall_model_minus_rules": {
+                "mean": 0.0,
+                "ci95_low": 0.0,
+                "ci95_high": 0.0
+              }
+            }
+          }
+        }
+      }
+    },
+    "feature_importance": {
+      "logistic_regression_coefficients": [
+        {
+          "feature": "num_candidates_same_type",
+          "coef": 4.6201
+        },
+        {
+          "feature": "num_messages_mentioning_disputed_item",
+          "coef": 3.5625
+        },
+        {
+          "feature": "num_candidates_in_conversation",
+          "coef": -3.1572
+        },
+        {
+          "feature": "number_of_opponents",
+          "coef": 1.6009
+        },
+        {
+          "feature": "share_of_members_involved",
+          "coef": -1.4067
+        },
+        {
+          "feature": "number_of_members_involved",
+          "coef": 1.3141
+        },
+        {
+          "feature": "emo_mean_intensity",
+          "coef": 1.1869
+        },
+        {
+          "feature": "type_Destination",
+          "coef": -1.1408
+        },
+        {
+          "feature": "group_size",
+          "coef": -1.0852
+        },
+        {
+          "feature": "emo_count_anger",
+          "coef": 1.0559
+        },
+        {
+          "feature": "emo_count_disapproval",
+          "coef": -0.8557
+        },
+        {
+          "feature": "rule_id_DEST_SOFT",
+          "coef": -0.8485
+        },
+        {
+          "feature": "first_disagreement_rel_pos",
+          "coef": -0.8211
+        },
+        {
+          "feature": "emo_count_positive",
+          "coef": -0.7979
+        },
+        {
+          "feature": "rule_id_BUDGET_DISCREPANCY",
+          "coef": 0.7484
+        },
+        {
+          "feature": "type_Budget",
+          "coef": 0.7484
+        },
+        {
+          "feature": "emo_conv_mean_neg_intensity",
+          "coef": 0.5871
+        },
+        {
+          "feature": "rule_id_DEST_HARD",
+          "coef": -0.5172
+        },
+        {
+          "feature": "type_Schedule",
+          "coef": 0.4163
+        },
+        {
+          "feature": "number_of_supporters",
+          "coef": 0.3804
+        },
+        {
+          "feature": "emo_count_disappointment",
+          "coef": 0.3768
+        },
+        {
+          "feature": "emo_neg_max_intensity",
+          "coef": 0.3663
+        },
+        {
+          "feature": "rule_id_SCHEDULE_DATE_OVERLAP",
+          "coef": 0.3366
+        },
+        {
+          "feature": "rule_id_ACTIVITY_HARD",
+          "coef": 0.3192
+        },
+        {
+          "feature": "type_Activity",
+          "coef": 0.3192
+        },
+        {
+          "feature": "emo_count_annoyance",
+          "coef": 0.2789
+        },
+        {
+          "feature": "rule_id_SCHEDULE_TIME_OF_DAY",
+          "coef": 0.208
+        },
+        {
+          "feature": "severity_hard",
+          "coef": -0.1343
+        },
+        {
+          "feature": "overlap_ratio",
+          "coef": 0.0704
+        },
+        {
+          "feature": "gap_size",
+          "coef": 0.05
+        },
+        {
+          "feature": "emo_count_disgust",
+          "coef": -0.0314
+        }
+      ],
+      "gradient_boosting_permutation_val_f1": [
+        {
+          "feature": "num_messages_mentioning_disputed_item",
+          "importance_mean": 0.0181,
+          "importance_std": 0.01
+        },
+        {
+          "feature": "rule_id_DEST_HARD",
+          "importance_mean": -0.0144,
+          "importance_std": 0.0028
+        },
+        {
+          "feature": "emo_conv_mean_neg_intensity",
+          "importance_mean": -0.0084,
+          "importance_std": 0.0091
+        },
+        {
+          "feature": "rule_id_DEST_SOFT",
+          "importance_mean": 0.0063,
+          "importance_std": 0.0086
+        },
+        {
+          "feature": "emo_count_anger",
+          "importance_mean": -0.006,
+          "importance_std": 0.0039
+        },
+        {
+          "feature": "type_Destination",
+          "importance_mean": -0.0035,
+          "importance_std": 0.0047
+        },
+        {
+          "feature": "emo_count_disapproval",
+          "importance_mean": -0.0034,
+          "importance_std": 0.0017
+        },
+        {
+          "feature": "num_candidates_same_type",
+          "importance_mean": 0.003,
+          "importance_std": 0.0037
+        },
+        {
+          "feature": "emo_count_disappointment",
+          "importance_mean": -0.0018,
+          "importance_std": 0.0046
+        },
+        {
+          "feature": "emo_count_positive",
+          "importance_mean": -0.0017,
+          "importance_std": 0.0021
+        },
+        {
+          "feature": "group_size",
+          "importance_mean": 0.0013,
+          "importance_std": 0.0028
+        },
+        {
+          "feature": "first_disagreement_rel_pos",
+          "importance_mean": -0.0011,
+          "importance_std": 0.0063
+        },
+        {
+          "feature": "num_candidates_in_conversation",
+          "importance_mean": 0.0009,
+          "importance_std": 0.0017
+        },
+        {
+          "feature": "emo_mean_intensity",
+          "importance_mean": 0.0006,
+          "importance_std": 0.0039
+        },
+        {
+          "feature": "share_of_members_involved",
+          "importance_mean": -0.0004,
+          "importance_std": 0.0013
+        },
+        {
+          "feature": "emo_count_annoyance",
+          "importance_mean": -0.0002,
+          "importance_std": 0.0032
+        },
+        {
+          "feature": "rule_id_ACTIVITY_HARD",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "rule_id_BUDGET_DISCREPANCY",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "rule_id_SCHEDULE_DATE_OVERLAP",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "rule_id_SCHEDULE_TIME_OF_DAY",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "severity_hard",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "type_Activity",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "type_Budget",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "type_Schedule",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "overlap_ratio",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "gap_size",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "number_of_members_involved",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "number_of_supporters",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "number_of_opponents",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "emo_neg_max_intensity",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        },
+        {
+          "feature": "emo_count_disgust",
+          "importance_mean": 0.0,
+          "importance_std": 0.0
+        }
+      ]
+    }
+  },
+  "ablation": {
+    "rule_only": {
+      "effective_emotion_mode": "none",
+      "num_features": 22,
+      "logistic_regression_global_test_precision": 0.8106,
+      "logistic_regression_global_test_recall": 0.9727,
+      "logistic_regression_global_test_f1": 0.8843,
+      "gradient_boosting_global_test_precision": 0.8209,
+      "gradient_boosting_global_test_recall": 1.0,
+      "gradient_boosting_global_test_f1": 0.9016
+    },
+    "rule_plus_predicted_emotion": {
+      "effective_emotion_mode": "gold_fallback",
+      "num_features": 31,
+      "logistic_regression_global_test_precision": 0.8281,
+      "logistic_regression_global_test_recall": 0.9636,
+      "logistic_regression_global_test_f1": 0.8908,
+      "gradient_boosting_global_test_precision": 0.8134,
+      "gradient_boosting_global_test_recall": 0.9909,
+      "gradient_boosting_global_test_f1": 0.8934
+    },
+    "rule_plus_gold_emotion": {
+      "effective_emotion_mode": "gold",
+      "num_features": 31,
+      "logistic_regression_global_test_precision": 0.8281,
+      "logistic_regression_global_test_recall": 0.9636,
+      "logistic_regression_global_test_f1": 0.8908,
+      "gradient_boosting_global_test_precision": 0.8134,
+      "gradient_boosting_global_test_recall": 0.9909,
+      "gradient_boosting_global_test_f1": 0.8934
+    }
+  },
+  "figures": [
+    "reports\\figures\\conflict_ml_confusion_matrices.png",
+    "reports\\figures\\conflict_ml_pr_curves.png",
+    "reports\\figures\\conflict_ml_per_type_pr.png",
+    "reports\\figures\\conflict_ml_feature_importance.png",
+    "reports\\figures\\conflict_ml_ablation.png"
+  ]
+}

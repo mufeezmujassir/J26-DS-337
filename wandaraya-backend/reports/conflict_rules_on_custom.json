@@ -1,0 +1,385 @@
+{
+  "data_path": "data\\group_decision_custom\\generated.jsonl",
+  "splits_path": "data\\custom\\conflict_splits.json",
+  "split_counts": {
+    "train": 394,
+    "val": 84,
+    "test": 85
+  },
+  "num_conversations": 563,
+  "rule_priority_order": {
+    "severity_first": [
+      "hard",
+      "soft"
+    ],
+    "rule_id_order": [
+      "DEST_HARD",
+      "ACTIVITY_HARD",
+      "BUDGET_DISCREPANCY",
+      "SCHEDULE_DATE_OVERLAP",
+      "DEST_SOFT",
+      "SCHEDULE_TIME_OF_DAY"
+    ],
+    "note": "For conversation-level rules-only single-label prediction, the first candidate sorted by (severity=='hard' first, rule_id_order) is chosen; if no candidate fires, prediction is 'None'."
+  },
+  "candidates_per_conversation": {
+    "total_candidates": 921,
+    "mean": 1.636,
+    "median": 2.0,
+    "min": 0,
+    "max": 9,
+    "distribution": {
+      "0": 180,
+      "1": 94,
+      "2": 147,
+      "3": 83,
+      "4": 33,
+      "5": 11,
+      "6": 12,
+      "8": 2,
+      "9": 1
+    }
+  },
+  "conversation_level_metrics": {
+    "Destination": {
+      "tp": 130,
+      "fp": 24,
+      "fn": 1,
+      "support": 131,
+      "precision": 0.8442,
+      "recall": 0.9924,
+      "f1": 0.9123
+    },
+    "Activity": {
+      "tp": 117,
+      "fp": 1,
+      "fn": 40,
+      "support": 157,
+      "precision": 0.9915,
+      "recall": 0.7452,
+      "f1": 0.8509
+    },
+    "Budget": {
+      "tp": 56,
+      "fp": 0,
+      "fn": 23,
+      "support": 79,
+      "precision": 1.0,
+      "recall": 0.7089,
+      "f1": 0.8296
+    },
+    "Schedule": {
+      "tp": 55,
+      "fp": 0,
+      "fn": 28,
+      "support": 83,
+      "precision": 1.0,
+      "recall": 0.6627,
+      "f1": 0.7971
+    },
+    "None": {
+      "tp": 112,
+      "fp": 68,
+      "fn": 1,
+      "support": 113,
+      "precision": 0.6222,
+      "recall": 0.9912,
+      "f1": 0.7645
+    }
+  },
+  "confusion_matrix": {
+    "Destination": {
+      "Destination": 130,
+      "Activity": 0,
+      "Budget": 0,
+      "Schedule": 0,
+      "None": 1
+    },
+    "Activity": {
+      "Destination": 19,
+      "Activity": 117,
+      "Budget": 0,
+      "Schedule": 0,
+      "None": 21
+    },
+    "Budget": {
+      "Destination": 2,
+      "Activity": 1,
+      "Budget": 56,
+      "Schedule": 0,
+      "None": 20
+    },
+    "Schedule": {
+      "Destination": 2,
+      "Activity": 0,
+      "Budget": 0,
+      "Schedule": 55,
+      "None": 26
+    },
+    "None": {
+      "Destination": 1,
+      "Activity": 0,
+      "Budget": 0,
+      "Schedule": 0,
+      "None": 112
+    }
+  },
+  "rule_recall_ceiling_by_type": {
+    "Destination": {
+      "gold_count": 131,
+      "any_rule_candidate_fired": 130,
+      "recall_ceiling": 0.9924
+    },
+    "Activity": {
+      "gold_count": 157,
+      "any_rule_candidate_fired": 123,
+      "recall_ceiling": 0.7834
+    },
+    "Budget": {
+      "gold_count": 79,
+      "any_rule_candidate_fired": 56,
+      "recall_ceiling": 0.7089
+    },
+    "Schedule": {
+      "gold_count": 83,
+      "any_rule_candidate_fired": 56,
+      "recall_ceiling": 0.6747
+    }
+  },
+  "false_positive_patterns_by_rule_id": {
+    "DEST_HARD": [
+      {
+        "pattern": "gold=Activity->rule_fired=Destination",
+        "count": 16,
+        "example_conversation_ids": [
+          "c0049",
+          "c0066",
+          "c0077"
+        ]
+      },
+      {
+        "pattern": "gold=Budget->rule_fired=Destination",
+        "count": 2,
+        "example_conversation_ids": [
+          "c0129"
+        ]
+      },
+      {
+        "pattern": "gold=Schedule->rule_fired=Destination",
+        "count": 1,
+        "example_conversation_ids": [
+          "c0304"
+        ]
+      }
+    ],
+    "ACTIVITY_HARD": [
+      {
+        "pattern": "gold=Destination->rule_fired=Activity",
+        "count": 6,
+        "example_conversation_ids": [
+          "c0025",
+          "c0112",
+          "c0182"
+        ]
+      },
+      {
+        "pattern": "gold=Budget->rule_fired=Activity",
+        "count": 1,
+        "example_conversation_ids": [
+          "c0048"
+        ]
+      }
+    ],
+    "BUDGET_DISCREPANCY": [],
+    "SCHEDULE_DATE_OVERLAP": [],
+    "DEST_SOFT": [
+      {
+        "pattern": "gold=Activity->rule_fired=Destination",
+        "count": 32,
+        "example_conversation_ids": [
+          "c0024",
+          "c0049",
+          "c0066"
+        ]
+      },
+      {
+        "pattern": "gold=Budget->rule_fired=Destination",
+        "count": 7,
+        "example_conversation_ids": [
+          "c0050",
+          "c0129",
+          "c0417"
+        ]
+      },
+      {
+        "pattern": "gold=Schedule->rule_fired=Destination",
+        "count": 4,
+        "example_conversation_ids": [
+          "c0039",
+          "c0338"
+        ]
+      },
+      {
+        "pattern": "gold=None->rule_fired=Destination",
+        "count": 1,
+        "example_conversation_ids": [
+          "c0211"
+        ]
+      }
+    ],
+    "SCHEDULE_TIME_OF_DAY": []
+  },
+  "false_negative_conversations_by_gold_type": {
+    "Destination": {
+      "count": 1,
+      "example_conversation_ids": [
+        "c0204"
+      ]
+    },
+    "Activity": {
+      "count": 34,
+      "example_conversation_ids": [
+        "c0049",
+        "c0051",
+        "c0056"
+      ]
+    },
+    "Budget": {
+      "count": 23,
+      "example_conversation_ids": [
+        "c0043",
+        "c0048",
+        "c0050"
+      ]
+    },
+    "Schedule": {
+      "count": 27,
+      "example_conversation_ids": [
+        "c0004",
+        "c0013",
+        "c0039"
+      ]
+    }
+  },
+  "data_quirks": {
+    "schema_coercions": {
+      "schedule_night_coerced_to_evening": 126,
+      "skipped_invalid_records": 0
+    },
+    "budget_touching_ranges": {
+      "conversations": 75,
+      "budget_rule_fired": 54,
+      "gold_budget_count": 75,
+      "examples": [
+        {
+          "conversation_id": "c0015",
+          "gold": "Budget",
+          "budget_rule_fired": true
+        },
+        {
+          "conversation_id": "c0028",
+          "gold": "Budget",
+          "budget_rule_fired": true
+        },
+        {
+          "conversation_id": "c0030",
+          "gold": "Budget",
+          "budget_rule_fired": true
+        }
+      ]
+    },
+    "budget_negative_stance": {
+      "conversations": 60,
+      "budget_rule_fired": 40,
+      "gold_budget_count": 60,
+      "examples": [
+        {
+          "conversation_id": "c0015",
+          "gold": "Budget",
+          "neg_count": 1,
+          "budget_rule_fired": true
+        },
+        {
+          "conversation_id": "c0030",
+          "gold": "Budget",
+          "neg_count": 1,
+          "budget_rule_fired": true
+        },
+        {
+          "conversation_id": "c0037",
+          "gold": "Budget",
+          "neg_count": 1,
+          "budget_rule_fired": true
+        }
+      ]
+    },
+    "schedule_identical_dates_mixed_stances": {
+      "conversations": 77,
+      "date_overlap_fired": 42,
+      "time_of_day_fired": 14,
+      "gold_schedule_count": 75,
+      "examples": [
+        {
+          "conversation_id": "c0003",
+          "gold": "Schedule",
+          "sched_date_overlap_fired": true,
+          "sched_tod_fired": false
+        },
+        {
+          "conversation_id": "c0006",
+          "gold": "Schedule",
+          "sched_date_overlap_fired": true,
+          "sched_tod_fired": false
+        },
+        {
+          "conversation_id": "c0013",
+          "gold": "Schedule",
+          "sched_date_overlap_fired": false,
+          "sched_tod_fired": false
+        }
+      ]
+    },
+    "member_contradictory_records": {
+      "conversations": 162,
+      "gold_none_count": 0,
+      "examples": [
+        {
+          "conversation_id": "c0002",
+          "gold": "Activity",
+          "categories": [
+            "Activity"
+          ],
+          "fired_rules": [
+            "ACTIVITY_HARD"
+          ]
+        },
+        {
+          "conversation_id": "c0006",
+          "gold": "Schedule",
+          "categories": [
+            "Schedule"
+          ],
+          "fired_rules": [
+            "SCHEDULE_DATE_OVERLAP"
+          ]
+        },
+        {
+          "conversation_id": "c0013",
+          "gold": "Schedule",
+          "categories": [
+            "Schedule"
+          ],
+          "fired_rules": []
+        }
+      ]
+    }
+  },
+  "suggested_rule_changes_text_only": [
+    "Budget rule ignores stance='negative' on budget ranges; consider treating explicit negative stance on a range differently or inverting/excluding it from positive-range overlap checks.",
+    "Budget ranges touching at a single boundary point (e.g. [10000, 20000] vs [20000, 30000]) yield overlap_ratio=0.0 and gap=0.0, triggering soft BUDGET_DISCREPANCY; consider a boundary-touch tolerance.",
+    "Schedule deduplication collapses every member to a single key ('Schedule', 'default'), dropping earlier alternative dates; consider deduplicating per (member, start_date, end_date) and checking stance disagreements on identical dates.",
+    "ScheduleValue.time_of_day schema rejects 'night' (126 occurrences in generated.jsonl); consider adding 'night' to ScheduleValue.time_of_day Literal.",
+    "DEST_SOFT fires whenever two members pick different destinations without a shared positive vote even when the conversation's primary conflict is elsewhere (e.g., Activity/Budget/Schedule) or None; consider requiring stronger corroboration or relying on the ML confirmation layer."
+  ],
+  "note": "Rules were NOT modified. Gold labels are single conversation-level conflict types from a synthetic generator, so secondary legitimate conflicts appear as false positives."
+}
