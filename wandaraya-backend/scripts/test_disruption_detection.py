@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import json
 import logging
 import sys
 from datetime import datetime, timezone
@@ -2663,3 +2665,135 @@ def test_service_check_stores_confirm_band_prompt() -> None:
     finally:
         disruption_service.detector = original
         disruption_service.reset_state_for_tests()
+
+
+def test_disruption_detection_package_version() -> None:
+    """Integration housekeeping keeps the public module version bumped."""
+    from app.replanning import disruption_detection as dd
+
+    assert dd.__version__ == "0.5.0"
+
+
+def test_detector_main_mock_trip_uses_integration_context() -> None:
+    """The `__main__` demo trip mirrors the fields consumed by the API."""
+    source = (
+        BACKEND_ROOT
+        / "app/replanning/disruption_detection/detector.py"
+    ).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    mock_trip = None
+    for node in tree.body:
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+            for stmt in node.body:
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and any(
+                        isinstance(target, ast.Name)
+                        and target.id == "MOCK_TRIP_CONTEXT"
+                        for target in stmt.targets
+                    )
+                ):
+                    mock_trip = ast.literal_eval(stmt.value)
+    assert mock_trip is not None
+    assert mock_trip["trip_id"] == "demo-trip-001"
+    assert mock_trip["itinerary"]["scheduled_start"]
+    assert "chat_message" in mock_trip
+    assert "planner" in mock_trip
+
+    from app.replanning.disruption_detection.detector import DisruptionDetector
+
+    detector = DisruptionDetector()
+    detector.check_source = mock.Mock(  # type: ignore[method-assign]
+        side_effect=lambda source, ctx: (
+            {"complaint_score": 0.9, "explicit": False, "change_request": False}
+            if source == "complaint"
+            else {}
+        )
+    )
+    disruptions = detector.detect_and_fuse(mock_trip)
+    assert disruptions
+    assert all(d.detected_by.ml_severity == "none" for d in disruptions)
+
+
+def test_integration_detector_service_adapter_confirm_flow() -> None:
+    """End-to-end: check -> adapter -> confirm -> report (I-9)."""
+    from app.replanning.disruption_detection.adapter import (
+        disruption_to_replanner_dict,
+    )
+    from app.services import disruption_service
+
+    disruption_service.reset_state_for_tests()
+    original = disruption_service.detector
+    try:
+        detector = DisruptionDetector()
+        detector.dedup_window_seconds = 0
+        detector.weather_monitor = mock.Mock()
+        detector.weather_monitor.monitor.return_value = {
+            "rain_duration_hours": 0.0,
+            "rain_intensity": "none",
+            "temperature_celsius": 31.0,
+            "heat_warning": False,
+        }
+        detector.places_monitor = mock.Mock()
+        detector.places_monitor.monitor.return_value = {
+            "is_open": True,
+            "open_status": "open",
+            "closure_flag": False,
+            "capacity_issue": False,
+            "crowd_level": "low",
+        }
+        detector.gps_monitor = mock.Mock()
+        detector.gps_monitor.monitor.return_value = {
+            "gps_deviation_km": 0.0,
+            "time_delay_minutes": 0,
+            "off_route": False,
+            "running_late": False,
+        }
+        disruption_service.detector = detector
+
+        context = {
+            "trip_id": "demo-trip-001",
+            "location": {"lat": 6.9271, "lon": 79.8612},
+            "place": {"name": "Sigiriya Rock Fortress", "place_id": ""},
+            "itinerary": {
+                "day": "Day 2",
+                "activity_name": "Sigiriya climb",
+                "time_slot": "09:00-11:00",
+                "location": "Sigiriya",
+                "scheduled_start": "2026-04-04T09:00:00+05:30",
+                "is_outdoor": True,
+            },
+            "route_waypoints": [{"lat": 7.9570, "lon": 80.7603}],
+            "chat_message": "lets go somewhere else instead",
+            "planner": {},
+            "complaint_explicit": False,
+        }
+
+        batch = disruption_service.check(context)
+        assert batch.disruptions
+        ids = [d.disruption_id for d in batch.disruptions]
+        assert len(ids) == len(set(ids))
+
+        adapted = [disruption_to_replanner_dict(d) for d in batch.disruptions]
+        assert adapted[0]["disruption_id"] == batch.disruptions[0].disruption_id
+        assert adapted[0]["affected_element"]["activity_name"] == "Sigiriya climb"
+
+        prompted = [d for d in batch.disruptions if d.prompt_id]
+        assert prompted
+        confirmed = disruption_service.confirm(prompted[0].prompt_id, "yes")
+        assert confirmed["accepted"] is True
+        assert confirmed["disruption"].requires_confirmation is False
+
+        report = disruption_service.report(
+            category_chip="attraction",
+            text="This place is closed",
+            trip_context=context,
+            user_id="demo-user",
+        )
+        assert report.source == "user_report"
+        assert report.requires_confirmation is False
+        assert report.confidence >= 0.9
+    finally:
+        disruption_service.detector = original
+        disruption_service.reset_state_for_tests()
+

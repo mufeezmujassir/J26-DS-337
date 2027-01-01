@@ -268,6 +268,7 @@ if __name__ == "__main__":
     )
 
     MOCK_TRIP_CONTEXT = {
+        "trip_id": "demo-trip-001",
         "location": {"lat": 6.9271, "lon": 79.8612},
         "place": {"name": "Sigiriya Rock Fortress", "place_id": ""},
         "itinerary": {
@@ -275,6 +276,7 @@ if __name__ == "__main__":
             "activity_name": "Sigiriya climb",
             "time_slot": "09:00-11:00",
             "location": "Sigiriya",
+            "scheduled_start": "2026-04-04T09:00:00+05:30",
             "scheduled_at": "09:00",
             "actual_at": "09:05",
             "is_outdoor": True,
