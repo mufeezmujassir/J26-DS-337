@@ -770,32 +770,92 @@ def _cached_scenic(coords, dist_km: float, corridor_radius_km: float = 7.5, obje
     _GLOBAL_SCENIC_CACHE[ck] = (now_m, res)
     return res
 
-def enrich_corridor_coords(coords: List[Tuple[float, float]], graph: MultimodalGraph) -> List[Tuple[float, float]]:
+def _decode_encoded_polyline(encoded: str, precision: int = 5) -> List[Tuple[float, float]]:
+    """Decode a Google/OSRM/ORS encoded polyline string into (lat, lon) tuples."""
+    if not encoded or not isinstance(encoded, str):
+        return []
+    pts: List[Tuple[float, float]] = []
+    idx = 0
+    lat = 0
+    lon = 0
+    scale = float(10 ** precision)
+    n = len(encoded)
+    try:
+        while idx < n:
+            shift = 0
+            result = 0
+            while True:
+                b = ord(encoded[idx]) - 63
+                idx += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20 or idx >= n:
+                    break
+            dlat = ~(result >> 1) if (result & 1) else (result >> 1)
+            lat += dlat
+
+            if idx >= n:
+                break
+            shift = 0
+            result = 0
+            while True:
+                b = ord(encoded[idx]) - 63
+                idx += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20 or idx >= n:
+                    break
+            dlon = ~(result >> 1) if (result & 1) else (result >> 1)
+            lon += dlon
+            pts.append((round(lat / scale, 5), round(lon / scale, 5)))
+    except Exception:
+        return []
+    return pts
+
+
+def _extract_road_geometry_points(route_geometry: Any, max_points: int = 32) -> List[Tuple[float, float]]:
+    """Extract and evenly subsample validated (lat, lon) waypoints from OSRM/ORS road geometry."""
+    raw_pts: List[Tuple[float, float]] = []
+    if isinstance(route_geometry, str) and route_geometry.strip():
+        raw_pts = _decode_encoded_polyline(route_geometry.strip())
+    elif isinstance(route_geometry, dict):
+        coords_list = route_geometry.get("coordinates") or []
+        for c in coords_list:
+            if isinstance(c, (list, tuple)) and len(c) >= 2:
+                raw_pts.append((round(float(c[1]), 5), round(float(c[0]), 5)))
+    if len(raw_pts) < 2:
+        return []
+    # Filter to Sri Lanka bounding box to guard against malformed geometry
+    valid_pts = [
+        (la, lo) for (la, lo) in raw_pts
+        if 5.5 <= la <= 10.2 and 79.3 <= lo <= 82.2
+    ]
+    if len(valid_pts) < 2:
+        return []
+    if len(valid_pts) <= max_points:
+        return valid_pts
+    step = (len(valid_pts) - 1) / float(max_points - 1)
+    sampled = [valid_pts[int(round(i * step))] for i in range(max_points - 1)]
+    sampled.append(valid_pts[-1])
+    return sampled
+
+
+def enrich_corridor_coords(
+    coords: List[Tuple[float, float]],
+    graph: MultimodalGraph,
+    route_geometry: Any = None,
+) -> List[Tuple[float, float]]:
     """
-    Enriches a 2-point direct coordinate line by sampling intermediate transport nodes
-    along the transport corridor ellipse, ensuring polylines curve naturally with Sri Lanka's geography.
+    Enriches a 2-point direct road coordinate line ONLY when verified road-routing
+    geometry (OSRM/ORS polyline or GeoJSON) is available. Never fabricates intermediate
+    waypoints using a wide straight-line ellipse across unrelated districts/highlands.
     """
     if len(coords) != 2:
         return coords
-    p_start, p_end = coords[0], coords[1]
-    tot_d = haversine_km(p_start[0], p_start[1], p_end[0], p_end[1])
-    if tot_d < 8.0:
-        return coords
-
-    corridor = []
-    for nid, node in graph.nodes.items():
-        if node.lat is None or node.lon is None or nid in ("origin_point", "destination_point"):
-            continue
-        d1 = haversine_km(p_start[0], p_start[1], node.lat, node.lon)
-        d2 = haversine_km(node.lat, node.lon, p_end[0], p_end[1])
-        if (d1 + d2) < tot_d * 1.15:
-            corridor.append((d1, (round(node.lat, 5), round(node.lon, 5))))
-
-    corridor.sort(key=lambda x: x[0])
-    if len(corridor) > 1:
-        step = max(1, len(corridor) // 30)
-        subsampled = [c[1] for c in corridor[::step]]
-        return [p_start] + subsampled + [p_end]
+    if route_geometry:
+        geom_pts = _extract_road_geometry_points(route_geometry, max_points=32)
+        if len(geom_pts) >= 2:
+            return geom_pts
     return coords
 
 
@@ -1442,7 +1502,11 @@ def plan_journey(
                         for n_id in res.nodes
                         if graph.get_node(n_id) and graph.get_node(n_id).lat is not None
                     ]
-                    coords = enrich_corridor_coords(coords, graph)
+                    _is_direct_car = (
+                        len(res.edges) == 1
+                        and (res.edges[0].mode.value if hasattr(res.edges[0].mode, "value") else str(res.edges[0].mode)).lower() in ("car", "road")
+                    )
+                    coords = enrich_corridor_coords(coords, graph, route_geometry=(car_api_res.geometry if _is_direct_car else None))
                     scenic_info = _cached_scenic(coords, res.total_distance_km, corridor_radius_km=7.5, objective=obj)
                     scenic_results[obj] = scenic_info
                     h = int(res.total_travel_time_min // 60) if res.total_travel_time_min else 0
@@ -1596,7 +1660,11 @@ def plan_journey(
                         # Provide rich corridor polyline coordinates for map drawing
                         leg_coords = [from_c, to_c]
                         if m_str in ("road", "car", "bike") and leg_dist > 10.0:
-                            leg_coords = enrich_corridor_coords([from_c, to_c], graph)
+                            leg_coords = enrich_corridor_coords(
+                                [from_c, to_c],
+                                graph,
+                                route_geometry=(car_api_res.geometry if m_str in ("road", "car") else None),
+                            )
 
                         # Segment-level Environmental Risk calculation using real NBRO + live weather (R_i = f(H_i, E_i, W_i, Q_i))
                         mid_lat = (from_c[0] + to_c[0]) / 2.0
@@ -1743,7 +1811,11 @@ def plan_journey(
             for obj in objectives:
                 if objectives_comparison.get(obj) is None:
                     if shared_fb_coords is None:
-                        shared_fb_coords = enrich_corridor_coords([(start_lat, start_lon), (end_lat, end_lon)], graph)
+                        shared_fb_coords = enrich_corridor_coords(
+                            [(start_lat, start_lon), (end_lat, end_lon)],
+                            graph,
+                            route_geometry=car_api_res.geometry,
+                        )
                         shared_fb_scenic = _cached_scenic(shared_fb_coords, driving_distance_km, corridor_radius_km=7.5, objective="fastest")
                         fb_env_obj = environmental_risk_service.assess_route(
                             shared_fb_coords,
