@@ -29,7 +29,9 @@ from __future__ import annotations
 import io
 import logging
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -274,14 +276,22 @@ class WarningAssessmentResult:
     matching_method: str = "administrative_district_and_corridor_bounding_box"
     disclosures_and_limitations: str = ""
     latest_bulletin_info: Optional[Dict[str, Any]] = None
+    bulletin_state: str = "NO_ACTIVE_WARNING"  # ACTIVE | EXPIRED | NO_ACTIVE_WARNING | UNAVAILABLE
+    latest_bulletin_is_expired: bool = False
+    latest_bulletin_age_hours: Optional[float] = None
+    expired_hours_ago: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "warning_status": self.warning_status,
+            "bulletin_state": self.bulletin_state,
             "official_source": self.official_source,
             "retrieval_time_utc": self.retrieval_time_utc,
             "data_freshness_seconds": round(self.data_freshness_seconds, 1),
             "source_status": self.source_status,
+            "latest_bulletin_is_expired": self.latest_bulletin_is_expired,
+            "latest_bulletin_age_hours": self.latest_bulletin_age_hours,
+            "expired_hours_ago": self.expired_hours_ago,
             "active_warnings_count": len(self.active_warnings),
             "active_warnings": [w.to_dict() for w in self.active_warnings],
             "matching_method": self.matching_method,
@@ -300,6 +310,9 @@ class OfficialWarningService:
 
     def __init__(self, cache_ttl_seconds: float = 900.0) -> None:
         self.cache_ttl = cache_ttl_seconds
+        self._landslide_lock = threading.Lock()
+        self._weather_lock = threading.Lock()
+        self._flood_lock = threading.Lock()
         self._landslide_cache: Optional[Tuple[float, List[OfficialWarningRecord]]] = None
         self._weather_cache: Optional[Tuple[float, List[OfficialWarningRecord]]] = None
         self._flood_cache: Optional[Tuple[float, List[OfficialWarningRecord]]] = None
@@ -309,6 +322,88 @@ class OfficialWarningService:
         self._latest_landslide_meta: Optional[Dict[str, Any]] = None
         self._latest_weather_meta: Optional[Dict[str, Any]] = None
         self._latest_flood_meta: Optional[Dict[str, Any]] = None
+
+    @staticmethod
+    def _annotate_bulletin_freshness(
+        raw_meta: Optional[Dict[str, Any]],
+        all_warnings: List[OfficialWarningRecord],
+        matched_active: List[OfficialWarningRecord],
+        source_status: str,
+        now_utc: datetime,
+        default_validity_hours: float,
+    ) -> Tuple[Optional[Dict[str, Any]], str, bool, Optional[float], Optional[float]]:
+        """
+        Annotates latest_bulletin_info with publication age and explicit EXPIRED status
+        without mutating cached state. Distinguishes ACTIVE, EXPIRED, NO_ACTIVE_WARNING,
+        and UNAVAILABLE states transparently.
+        """
+        if source_status == "SOURCE_UNAVAILABLE":
+            meta_copy = dict(raw_meta) if raw_meta else None
+            if meta_copy is not None:
+                meta_copy["bulletin_status"] = "UNAVAILABLE"
+            return meta_copy, "UNAVAILABLE", False, None, None
+
+        meta_copy: Optional[Dict[str, Any]] = dict(raw_meta) if raw_meta else None
+        pub_dt_utc: Optional[datetime] = None
+        exp_dt_utc: Optional[datetime] = None
+
+        # Derive effective/expiry timestamps from parsed records first, then metadata strings
+        for w in all_warnings:
+            if w.effective_from_utc and pub_dt_utc is None:
+                try:
+                    pub_dt_utc = datetime.fromisoformat(str(w.effective_from_utc).replace("Z", "+00:00"))
+                except Exception:
+                    pass
+            if w.expires_at_utc:
+                try:
+                    cand_exp = datetime.fromisoformat(str(w.expires_at_utc).replace("Z", "+00:00"))
+                    if exp_dt_utc is None or cand_exp > exp_dt_utc:
+                        exp_dt_utc = cand_exp
+                except Exception:
+                    pass
+
+        if meta_copy and pub_dt_utc is None:
+            b_date = str(meta_copy.get("date") or "").strip()
+            b_time = str(meta_copy.get("time") or "").strip()
+            if b_date and b_time:
+                try:
+                    pub_dt_utc = datetime.strptime(f"{b_date} {b_time}", "%Y-%m-%d %H:%M").replace(tzinfo=SL_TZ).astimezone(timezone.utc)
+                except Exception:
+                    pass
+        if meta_copy and exp_dt_utc is None:
+            val_p = str(meta_copy.get("validity_period") or "")
+            m_to = re.search(r"To\s+(\d{1,2}:\d{2})\s*hrs\s*on\s*(\d{2}\.\d{2}\.\d{4})", val_p, re.I)
+            if m_to:
+                try:
+                    exp_dt_utc = datetime.strptime(f"{m_to.group(2)} {m_to.group(1)}", "%d.%m.%Y %H:%M").replace(tzinfo=SL_TZ).astimezone(timezone.utc)
+                except Exception:
+                    pass
+            elif pub_dt_utc is not None:
+                exp_dt_utc = pub_dt_utc + timedelta(hours=default_validity_hours)
+
+        age_hours: Optional[float] = round(max(0.0, (now_utc - pub_dt_utc).total_seconds() / 3600.0), 1) if pub_dt_utc else None
+        is_expired = False
+        expired_hours_ago: Optional[float] = None
+        if exp_dt_utc is not None and now_utc > exp_dt_utc:
+            is_expired = True
+            expired_hours_ago = round((now_utc - exp_dt_utc).total_seconds() / 3600.0, 1)
+
+        if matched_active:
+            b_state = "ACTIVE"
+        elif is_expired:
+            b_state = "EXPIRED"
+        else:
+            b_state = "NO_ACTIVE_WARNING"
+
+        if meta_copy is not None:
+            meta_copy["bulletin_status"] = "ACTIVE" if (not is_expired and bool(all_warnings)) else ("EXPIRED" if is_expired else "CURRENT_NO_ALERT")
+            meta_copy["is_expired"] = is_expired
+            meta_copy["age_hours"] = age_hours
+            meta_copy["expired_hours_ago"] = expired_hours_ago
+            if exp_dt_utc is not None:
+                meta_copy["expires_at_utc"] = exp_dt_utc.isoformat()
+
+        return meta_copy, b_state, is_expired, age_hours, expired_hours_ago
 
     def match_coordinate_to_districts(self, lat: float, lon: float) -> List[str]:
         """Maps geographic coordinate to Sri Lankan administrative districts."""
@@ -361,17 +456,21 @@ class OfficialWarningService:
         freshness = 0.0 if not self._landslide_cache else (now_ts - self._landslide_cache[0])
 
         if source_status == "SOURCE_UNAVAILABLE":
+            unavail_meta, b_state, _, _, _ = self._annotate_bulletin_freshness(
+                self._latest_landslide_meta, [], [], source_status, now, default_validity_hours=24.0
+            )
             return WarningAssessmentResult(
                 warning_status=STATUS_UNKNOWN,
+                bulletin_state=b_state,
                 official_source="National Building Research Organisation (NBRO) / DMC Sri Lanka",
                 retrieval_time_utc=retrieval_time_utc,
                 data_freshness_seconds=freshness,
                 source_status=source_status,
                 active_warnings=[],
-                latest_bulletin_info=self._latest_landslide_meta,
+                latest_bulletin_info=unavail_meta,
                 disclosures_and_limitations=(
                     "NBRO official Early Warning bulletin feed could not be verified. "
-                    f"Status reported as {STATUS_UNKNOWN} per strict safety disclosure rules. Detail: {source_err or 'Official feed unreachable'}."
+                    f"Status reported as {STATUS_UNKNOWN} per strict safety disclosure rules (unavailable data does NOT confirm safety). Detail: {source_err or 'Official feed unreachable'}."
                 ),
             )
 
@@ -386,11 +485,15 @@ class OfficialWarningService:
             if any(d in intersected_districts for d in affected_dists) or "all_island" in affected_dists:
                 matched_warnings.append(b)
 
+        annotated_meta, b_state, is_exp, age_h, exp_ago_h = self._annotate_bulletin_freshness(
+            self._latest_landslide_meta, warnings, matched_warnings, source_status, now, default_validity_hours=24.0
+        )
         meta_note = ""
-        if self._latest_landslide_meta:
+        if annotated_meta:
+            exp_tag = f" — EXPIRED {exp_ago_h:.1f}h ago" if (is_exp and exp_ago_h is not None) else ""
             meta_note = (
-                f" Latest bulletin: {self._latest_landslide_meta.get('date', '')} "
-                f"{self._latest_landslide_meta.get('time', '')} ({self._latest_landslide_meta.get('title', 'NBRO')})."
+                f" Latest published bulletin: {annotated_meta.get('date', '')} "
+                f"{annotated_meta.get('time', '')} ({annotated_meta.get('title', 'NBRO')}{exp_tag})."
             )
 
         if matched_warnings:
@@ -401,21 +504,33 @@ class OfficialWarningService:
                 f"overlapping route corridor districts: {', '.join(matched_dists) or ', '.join(sorted(intersected_districts))}."
                 f"{meta_note}"
             )
+        elif is_exp:
+            status = STATUS_NONE_FOUND
+            disclosure = (
+                "Official NBRO bulletin feed checked successfully; no currently active landslide warnings apply to this route's "
+                f"corridor districts ({', '.join(d.title() for d in sorted(intersected_districts)) or 'Route corridor'}).{meta_note} "
+                "Expired bulletins are excluded from active warnings and do NOT confirm future or current slope safety."
+            )
         else:
             status = STATUS_NONE_FOUND
             disclosure = (
                 "Official NBRO bulletin checked successfully. No active landslide warnings apply to this route's "
-                f"corridor districts ({', '.join(d.title() for d in sorted(intersected_districts)) or 'Route corridor'}).{meta_note}"
+                f"corridor districts ({', '.join(d.title() for d in sorted(intersected_districts)) or 'Route corridor'}).{meta_note} "
+                "Absence of an active official warning does not confirm slope safety."
             )
 
         return WarningAssessmentResult(
             warning_status=status,
+            bulletin_state=b_state,
             official_source="National Building Research Organisation (NBRO) / DMC Sri Lanka",
             retrieval_time_utc=retrieval_time_utc,
             data_freshness_seconds=freshness,
             source_status=source_status,
             active_warnings=matched_warnings,
-            latest_bulletin_info=self._latest_landslide_meta,
+            latest_bulletin_info=annotated_meta,
+            latest_bulletin_is_expired=is_exp,
+            latest_bulletin_age_hours=age_h,
+            expired_hours_ago=exp_ago_h,
             disclosures_and_limitations=disclosure,
         )
 
@@ -434,17 +549,21 @@ class OfficialWarningService:
         freshness = 0.0 if not self._flood_cache else (now_ts - self._flood_cache[0])
 
         if source_status == "SOURCE_UNAVAILABLE":
+            unavail_meta, b_state, _, _, _ = self._annotate_bulletin_freshness(
+                self._latest_flood_meta, [], [], source_status, now, default_validity_hours=12.0
+            )
             return WarningAssessmentResult(
                 warning_status=STATUS_UNKNOWN,
+                bulletin_state=b_state,
                 official_source="Department of Irrigation / DMC Sri Lanka",
                 retrieval_time_utc=retrieval_time_utc,
                 data_freshness_seconds=freshness,
                 source_status=source_status,
                 active_warnings=[],
-                latest_bulletin_info=self._latest_flood_meta,
+                latest_bulletin_info=unavail_meta,
                 disclosures_and_limitations=(
                     "DMC / Irrigation Department live river water level and flood warning feed could not be verified. "
-                    f"Status reported as {STATUS_UNKNOWN}. Detail: {source_err or 'Official feed unreachable'}."
+                    f"Status reported as {STATUS_UNKNOWN} (unavailable data does NOT confirm flood safety). Detail: {source_err or 'Official feed unreachable'}."
                 ),
             )
 
@@ -459,13 +578,17 @@ class OfficialWarningService:
             if "all_island" in affected_dists or any(d in intersected_districts for d in affected_dists):
                 matched_warnings.append(w)
 
+        annotated_meta, b_state, is_exp, age_h, exp_ago_h = self._annotate_bulletin_freshness(
+            self._latest_flood_meta, warnings, matched_warnings, source_status, now, default_validity_hours=12.0
+        )
         meta_note = ""
-        if self._latest_flood_meta:
-            st_cnt = self._latest_flood_meta.get("gauging_stations_checked")
+        if annotated_meta:
+            st_cnt = annotated_meta.get("gauging_stations_checked")
             st_part = f" across {st_cnt} major river stations" if st_cnt else ""
+            exp_tag = f" — EXPIRED {exp_ago_h:.1f}h ago" if (is_exp and exp_ago_h is not None) else ""
             meta_note = (
-                f" Latest report: {self._latest_flood_meta.get('date', '')} "
-                f"{self._latest_flood_meta.get('time', '')}{st_part}."
+                f" Latest report: {annotated_meta.get('date', '')} "
+                f"{annotated_meta.get('time', '')}{st_part}{exp_tag}."
             )
 
         if matched_warnings:
@@ -474,21 +597,33 @@ class OfficialWarningService:
                 f"Active official river flood warning / alert affecting route corridor: "
                 f"{'; '.join(w.headline for w in matched_warnings[:3])}.{meta_note}"
             )
+        elif is_exp:
+            status = STATUS_NONE_FOUND
+            disclosure = (
+                "Official DMC / Irrigation Department river gauge feed checked; latest published report has EXPIRED "
+                f"and no active Alert/Minor/Major Flood warnings currently apply along this corridor.{meta_note} "
+                "Expired reports do NOT confirm flood safety."
+            )
         else:
             status = STATUS_NONE_FOUND
             disclosure = (
                 "Official DMC / Irrigation Department river gauges checked successfully. "
-                f"No active Alert/Minor/Major Flood warnings apply along this route corridor.{meta_note}"
+                f"No active Alert/Minor/Major Flood warnings apply along this route corridor.{meta_note} "
+                "Real-time river gauge status does not confirm future-date flood safety."
             )
 
         return WarningAssessmentResult(
             warning_status=status,
+            bulletin_state=b_state,
             official_source="Department of Irrigation / DMC Sri Lanka",
             retrieval_time_utc=retrieval_time_utc,
             data_freshness_seconds=freshness,
             source_status=source_status,
             active_warnings=matched_warnings,
-            latest_bulletin_info=self._latest_flood_meta,
+            latest_bulletin_info=annotated_meta,
+            latest_bulletin_is_expired=is_exp,
+            latest_bulletin_age_hours=age_h,
+            expired_hours_ago=exp_ago_h,
             disclosures_and_limitations=disclosure,
         )
 
@@ -507,17 +642,21 @@ class OfficialWarningService:
         freshness = 0.0 if not self._weather_cache else (now_ts - self._weather_cache[0])
 
         if source_status == "SOURCE_UNAVAILABLE":
+            unavail_meta, b_state, _, _, _ = self._annotate_bulletin_freshness(
+                self._latest_weather_meta, [], [], source_status, now, default_validity_hours=14.0
+            )
             return WarningAssessmentResult(
                 warning_status=STATUS_UNKNOWN,
+                bulletin_state=b_state,
                 official_source="Department of Meteorology / DMC Sri Lanka",
                 retrieval_time_utc=retrieval_time_utc,
                 data_freshness_seconds=freshness,
                 source_status=source_status,
                 active_warnings=[],
-                latest_bulletin_info=self._latest_weather_meta,
+                latest_bulletin_info=unavail_meta,
                 disclosures_and_limitations=(
                     "Department of Meteorology official warning feed could not be verified in real time. "
-                    f"Reported as {STATUS_UNKNOWN} per requirement. Detail: {source_err or 'Official feed unreachable'}."
+                    f"Reported as {STATUS_UNKNOWN} per requirement (unavailable data does NOT confirm safe weather). Detail: {source_err or 'Official feed unreachable'}."
                 ),
             )
 
@@ -531,11 +670,15 @@ class OfficialWarningService:
             if "all_island" in affected_dists or any(d in intersected_districts for d in affected_dists):
                 matched_warnings.append(w)
 
+        annotated_meta, b_state, is_exp, age_h, exp_ago_h = self._annotate_bulletin_freshness(
+            self._latest_weather_meta, warnings, matched_warnings, source_status, now, default_validity_hours=14.0
+        )
         meta_note = ""
-        if self._latest_weather_meta:
+        if annotated_meta:
+            exp_tag = f" — EXPIRED {exp_ago_h:.1f}h ago" if (is_exp and exp_ago_h is not None) else ""
             meta_note = (
-                f" Latest advisory check: {self._latest_weather_meta.get('date', '')} "
-                f"{self._latest_weather_meta.get('time', '')} ({self._latest_weather_meta.get('title', 'Met Dept')})."
+                f" Latest advisory check: {annotated_meta.get('date', '')} "
+                f"{annotated_meta.get('time', '')} ({annotated_meta.get('title', 'Met Dept')}{exp_tag})."
             )
 
         if matched_warnings:
@@ -544,21 +687,33 @@ class OfficialWarningService:
                 f"Official Department of Meteorology warning active for route corridor: "
                 f"{', '.join(w.headline for w in matched_warnings[:2])}.{meta_note}"
             )
+        elif is_exp:
+            status = STATUS_NONE_FOUND
+            disclosure = (
+                "Department of Meteorology advisories checked successfully; latest published advisory has EXPIRED "
+                f"and no active severe weather warnings currently overlap this route corridor.{meta_note} "
+                "Expired advisories do NOT confirm safe future or current weather."
+            )
         else:
             status = STATUS_NONE_FOUND
             disclosure = (
                 "Department of Meteorology advisories checked successfully. "
-                f"No severe weather warnings currently overlap this route corridor.{meta_note}"
+                f"No severe weather warnings currently overlap this route corridor.{meta_note} "
+                "Short-range advisories do not confirm weather safety for future travel dates."
             )
 
         return WarningAssessmentResult(
             warning_status=status,
+            bulletin_state=b_state,
             official_source="Department of Meteorology / DMC Sri Lanka",
             retrieval_time_utc=retrieval_time_utc,
             data_freshness_seconds=freshness,
             source_status=source_status,
             active_warnings=matched_warnings,
-            latest_bulletin_info=self._latest_weather_meta,
+            latest_bulletin_info=annotated_meta,
+            latest_bulletin_is_expired=is_exp,
+            latest_bulletin_age_hours=age_h,
+            expired_hours_ago=exp_ago_h,
             disclosures_and_limitations=disclosure,
         )
 
@@ -589,31 +744,93 @@ class OfficialWarningService:
         ):
             return self._landslide_cache[1], self._last_landslide_source_status, None
 
+        with self._landslide_lock:
+            now_locked = time.time()
+            if self._landslide_cache and (now_locked - self._landslide_cache[0]) < (
+                60.0 if self._last_landslide_source_status == "SOURCE_UNAVAILABLE" else self.cache_ttl
+            ):
+                return self._landslide_cache[1], self._last_landslide_source_status, None
+            return self._fetch_nbro_bulletins_unlocked(now_locked)
+
+    def _is_cache_fresh(self, cache_entry: Optional[Tuple[float, List[OfficialWarningRecord]]], source_status: str, now_ts: float) -> bool:
+        if not cache_entry:
+            return False
+        ttl = 60.0 if source_status == "SOURCE_UNAVAILABLE" else self.cache_ttl
+        return (now_ts - cache_entry[0]) < ttl
+
+    def prefetch_all_bulletins(self, timeout_seconds: float = 8.0) -> Dict[str, str]:
+        """
+        Concurrently warms all three official DMC feeds (NBRO Landslide, DMC/Irrigation Flood,
+        Met Dept Weather) using bounded timeouts so cold starts pay max(t_ls, t_fl, t_wx)
+        instead of sequential t_ls + t_fl + t_wx, without skipping any official feed check.
+        Returns instant cached statuses when all three caches are already fresh.
+        """
+        now_ts = time.time()
+        statuses: Dict[str, str] = {}
+        tasks: Dict[str, Any] = {}
+
+        if self._is_cache_fresh(self._landslide_cache, self._last_landslide_source_status, now_ts):
+            statuses["landslide"] = self._last_landslide_source_status
+        else:
+            tasks["landslide"] = self._fetch_nbro_bulletins
+
+        if self._is_cache_fresh(self._flood_cache, self._last_flood_source_status, now_ts):
+            statuses["flood"] = self._last_flood_source_status
+        else:
+            tasks["flood"] = self._fetch_flood_bulletins
+
+        if self._is_cache_fresh(self._weather_cache, self._last_weather_source_status, now_ts):
+            statuses["weather"] = self._last_weather_source_status
+        else:
+            tasks["weather"] = self._fetch_met_warnings
+
+        if not tasks:
+            return statuses
+
+        with ThreadPoolExecutor(max_workers=len(tasks), thread_name_prefix="c2_dmc_warn") as pool:
+            futs = {name: pool.submit(fn, now_ts) for name, fn in tasks.items()}
+            deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+            for name, fut in futs.items():
+                rem = max(0.05, deadline - time.monotonic())
+                try:
+                    _, st, _ = fut.result(timeout=rem)
+                    statuses[name] = st
+                except FuturesTimeoutError:
+                    statuses[name] = "PREFETCH_TIMEOUT"
+                except Exception:
+                    statuses[name] = "SOURCE_UNAVAILABLE"
+        return statuses
+
+    def _fetch_nbro_bulletins_unlocked(self, now_ts: float) -> Tuple[List[OfficialWarningRecord], str, Optional[str]]:
+
         try:
             import httpx
 
-            r = httpx.get(DMC_LANDSLIDE_URL, headers=HTTP_HEADERS, timeout=5.0, follow_redirects=True)
-            if r.status_code != 200:
-                raise RuntimeError(f"DMC landslide portal HTTP {r.status_code}")
+            page_timeout = httpx.Timeout(connect=2.5, read=4.0, write=2.5, pool=2.5)
+            pdf_timeout = httpx.Timeout(connect=2.5, read=6.0, write=2.5, pool=2.5)
+            with httpx.Client(headers=HTTP_HEADERS, follow_redirects=True) as client:
+                r = client.get(DMC_LANDSLIDE_URL, timeout=page_timeout)
+                if r.status_code != 200:
+                    raise RuntimeError(f"DMC landslide portal HTTP {r.status_code}")
 
-            rows = _parse_dmc_report_table(r.text)
-            if not rows:
-                raise RuntimeError("No bulletin rows parsed from DMC landslide table")
+                rows = _parse_dmc_report_table(r.text)
+                if not rows:
+                    raise RuntimeError("No bulletin rows parsed from DMC landslide table")
 
-            latest = rows[0]
-            self._latest_landslide_meta = {
-                "title": latest["title"],
-                "date": latest["date"],
-                "time": latest["time"],
-                "pdf_url": latest["pdf_url"],
-            }
+                latest = rows[0]
+                self._latest_landslide_meta = {
+                    "title": latest["title"],
+                    "date": latest["date"],
+                    "time": latest["time"],
+                    "pdf_url": latest["pdf_url"],
+                }
 
-            if not latest["pdf_url"]:
-                raise RuntimeError("Latest DMC landslide entry has no downloadable PDF link")
+                if not latest["pdf_url"]:
+                    raise RuntimeError("Latest DMC landslide entry has no downloadable PDF link")
 
-            pdf_resp = httpx.get(latest["pdf_url"], headers=HTTP_HEADERS, timeout=8.0, follow_redirects=True)
-            if pdf_resp.status_code != 200:
-                raise RuntimeError(f"NBRO PDF download HTTP {pdf_resp.status_code}")
+                pdf_resp = client.get(latest["pdf_url"], timeout=pdf_timeout)
+                if pdf_resp.status_code != 200:
+                    raise RuntimeError(f"NBRO PDF download HTTP {pdf_resp.status_code}")
 
             bulletins, meta_extra = self.parse_nbro_landslide_pdf_bytes(
                 pdf_resp.content,
@@ -638,34 +855,47 @@ class OfficialWarningService:
         ):
             return self._flood_cache[1], self._last_flood_source_status, None
 
+        with self._flood_lock:
+            now_locked = time.time()
+            if self._flood_cache and (now_locked - self._flood_cache[0]) < (
+                60.0 if self._last_flood_source_status == "SOURCE_UNAVAILABLE" else self.cache_ttl
+            ):
+                return self._flood_cache[1], self._last_flood_source_status, None
+            return self._fetch_flood_bulletins_unlocked(now_locked)
+
+    def _fetch_flood_bulletins_unlocked(self, now_ts: float) -> Tuple[List[OfficialWarningRecord], str, Optional[str]]:
+
         try:
             import httpx
 
-            r = httpx.get(DMC_FLOOD_URL, headers=HTTP_HEADERS, timeout=5.0, follow_redirects=True)
-            if r.status_code != 200:
-                raise RuntimeError(f"DMC flood portal HTTP {r.status_code}")
+            page_timeout = httpx.Timeout(connect=2.5, read=4.0, write=2.5, pool=2.5)
+            pdf_timeout = httpx.Timeout(connect=2.5, read=6.0, write=2.5, pool=2.5)
+            with httpx.Client(headers=HTTP_HEADERS, follow_redirects=True) as client:
+                r = client.get(DMC_FLOOD_URL, timeout=page_timeout)
+                if r.status_code != 200:
+                    raise RuntimeError(f"DMC flood portal HTTP {r.status_code}")
 
-            rows = _parse_dmc_report_table(r.text)
-            if not rows:
-                raise RuntimeError("No bulletin rows parsed from DMC flood table")
+                rows = _parse_dmc_report_table(r.text)
+                if not rows:
+                    raise RuntimeError("No bulletin rows parsed from DMC flood table")
 
-            water_row = next(
-                (item for item in rows if "water level" in item["title"].lower() and item["pdf_url"]),
-                rows[0],
-            )
-            self._latest_flood_meta = {
-                "title": water_row["title"],
-                "date": water_row["date"],
-                "time": water_row["time"],
-                "pdf_url": water_row["pdf_url"],
-            }
+                water_row = next(
+                    (item for item in rows if "water level" in item["title"].lower() and item["pdf_url"]),
+                    rows[0],
+                )
+                self._latest_flood_meta = {
+                    "title": water_row["title"],
+                    "date": water_row["date"],
+                    "time": water_row["time"],
+                    "pdf_url": water_row["pdf_url"],
+                }
 
-            if not water_row["pdf_url"]:
-                raise RuntimeError("Latest DMC flood entry has no downloadable PDF link")
+                if not water_row["pdf_url"]:
+                    raise RuntimeError("Latest DMC flood entry has no downloadable PDF link")
 
-            pdf_resp = httpx.get(water_row["pdf_url"], headers=HTTP_HEADERS, timeout=8.0, follow_redirects=True)
-            if pdf_resp.status_code != 200:
-                raise RuntimeError(f"DMC Flood PDF download HTTP {pdf_resp.status_code}")
+                pdf_resp = client.get(water_row["pdf_url"], timeout=pdf_timeout)
+                if pdf_resp.status_code != 200:
+                    raise RuntimeError(f"DMC Flood PDF download HTTP {pdf_resp.status_code}")
 
             bulletins, meta_extra = self.parse_dmc_flood_pdf_bytes(
                 pdf_resp.content,
@@ -689,54 +919,67 @@ class OfficialWarningService:
         ):
             return self._weather_cache[1], self._last_weather_source_status, None
 
+        with self._weather_lock:
+            now_locked = time.time()
+            if self._weather_cache and (now_locked - self._weather_cache[0]) < (
+                60.0 if self._last_weather_source_status == "SOURCE_UNAVAILABLE" else self.cache_ttl
+            ):
+                return self._weather_cache[1], self._last_weather_source_status, None
+            return self._fetch_met_warnings_unlocked(now_locked)
+
+    def _fetch_met_warnings_unlocked(self, now_ts: float) -> Tuple[List[OfficialWarningRecord], str, Optional[str]]:
+
         try:
             import httpx
 
-            r = httpx.get(DMC_WEATHER_URL, headers=HTTP_HEADERS, timeout=5.0, follow_redirects=True)
-            if r.status_code != 200:
-                raise RuntimeError(f"DMC weather portal HTTP {r.status_code}")
+            page_timeout = httpx.Timeout(connect=2.5, read=4.0, write=2.5, pool=2.5)
+            pdf_timeout = httpx.Timeout(connect=2.5, read=6.0, write=2.5, pool=2.5)
+            with httpx.Client(headers=HTTP_HEADERS, follow_redirects=True) as client:
+                r = client.get(DMC_WEATHER_URL, timeout=page_timeout)
+                if r.status_code != 200:
+                    raise RuntimeError(f"DMC weather portal HTTP {r.status_code}")
 
-            rows = _parse_dmc_report_table(r.text)
-            if not rows:
-                raise RuntimeError("No weather bulletin rows parsed from DMC weather table")
+                rows = _parse_dmc_report_table(r.text)
+                if not rows:
+                    raise RuntimeError("No weather bulletin rows parsed from DMC weather table")
 
-            now_sl = datetime.now(SL_TZ)
-            # Find recent (last 36h) active Advisory / Warning bulletins (not generic forecast)
-            advisories: List[Dict[str, str]] = []
-            for item in rows:
-                t_low = item["title"].lower()
-                if any(k in t_low for k in ("advisory", "warning", "alert", "depression", "cyclone", "heavy rain")):
-                    if "tamil" in t_low or "sinhala" in t_low:
-                        continue
-                    try:
-                        b_dt = datetime.strptime(f"{item['date']} {item['time']}", "%Y-%m-%d %H:%M").replace(tzinfo=SL_TZ)
-                        if (now_sl - b_dt) <= timedelta(hours=36):
-                            advisories.append(item)
-                    except Exception:
-                        pass
+                now_sl = datetime.now(SL_TZ)
+                # Find recent (last 36h) active Advisory / Warning bulletins (not generic forecast)
+                advisories: List[Dict[str, str]] = []
+                for item in rows:
+                    t_low = item["title"].lower()
+                    if any(k in t_low for k in ("advisory", "warning", "alert", "depression", "cyclone", "heavy rain")):
+                        if "tamil" in t_low or "sinhala" in t_low:
+                            continue
+                        try:
+                            b_dt = datetime.strptime(f"{item['date']} {item['time']}", "%Y-%m-%d %H:%M").replace(tzinfo=SL_TZ)
+                            if (now_sl - b_dt) <= timedelta(hours=36):
+                                advisories.append(item)
+                        except Exception:
+                            pass
 
-            latest_row = advisories[0] if advisories else rows[0]
-            self._latest_weather_meta = {
-                "title": latest_row["title"],
-                "date": latest_row["date"],
-                "time": latest_row["time"],
-                "pdf_url": latest_row["pdf_url"],
-            }
+                latest_row = advisories[0] if advisories else rows[0]
+                self._latest_weather_meta = {
+                    "title": latest_row["title"],
+                    "date": latest_row["date"],
+                    "time": latest_row["time"],
+                    "pdf_url": latest_row["pdf_url"],
+                }
 
-            warnings: List[OfficialWarningRecord] = []
-            if advisories and advisories[0]["pdf_url"]:
-                adv = advisories[0]
-                pdf_resp = httpx.get(adv["pdf_url"], headers=HTTP_HEADERS, timeout=8.0, follow_redirects=True)
-                if pdf_resp.status_code == 200:
-                    parsed_w, meta_extra = self.parse_dmc_weather_advisory_pdf_bytes(
-                        pdf_resp.content,
-                        bulletin_title=adv["title"],
-                        bulletin_date=adv["date"],
-                        bulletin_time=adv["time"],
-                        retrieval_time_utc=datetime.now(timezone.utc).isoformat(),
-                    )
-                    warnings.extend(parsed_w)
-                    self._latest_weather_meta.update(meta_extra)
+                warnings: List[OfficialWarningRecord] = []
+                if advisories and advisories[0]["pdf_url"]:
+                    adv = advisories[0]
+                    pdf_resp = client.get(adv["pdf_url"], timeout=pdf_timeout)
+                    if pdf_resp.status_code == 200:
+                        parsed_w, meta_extra = self.parse_dmc_weather_advisory_pdf_bytes(
+                            pdf_resp.content,
+                            bulletin_title=adv["title"],
+                            bulletin_date=adv["date"],
+                            bulletin_time=adv["time"],
+                            retrieval_time_utc=datetime.now(timezone.utc).isoformat(),
+                        )
+                        warnings.extend(parsed_w)
+                        self._latest_weather_meta.update(meta_extra)
 
             self._weather_cache = (now_ts, warnings)
             self._last_weather_source_status = "VERIFIED_OFFICIAL_FEED"

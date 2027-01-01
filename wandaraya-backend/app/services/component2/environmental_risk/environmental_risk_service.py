@@ -837,10 +837,13 @@ class EnvironmentalRiskService:
             )
         f_snap_key = None
         if flood_snapshot is not None:
+            _fs_raw = flood_snapshot.get("flood_risk_score")
             f_snap_key = (
-                round(float(flood_snapshot.get("flood_risk_score", 0.0) or 0.0), 1),
+                round(float(_fs_raw), 1) if _fs_raw is not None else None,
                 str(flood_snapshot.get("flood_warning_level", "NONE")),
                 bool(flood_snapshot.get("available", True)),
+                str(flood_snapshot.get("telemetry_state") or ""),
+                str(flood_snapshot.get("source") or ""),
             )
         arr_bucket = (
             arrival_time_utc.hour // 3
@@ -973,30 +976,72 @@ class EnvironmentalRiskService:
 
         # 2b. F_i from FloodWarningService (Google Flood Hub when licensed, else live GloFAS / GDACS)
         flood_available = False
-        f_i = 0.0
+        f_i: Optional[float] = None
         flood_level = "UNKNOWN"
         flood_q_m3s: Optional[float] = None
         flood_source = "UNAVAILABLE"
         g_flood_hub_status = "UNCONFIGURED"
+        flood_telemetry_state = "SOURCE_UNAVAILABLE"
+        flood_error: Optional[str] = None
         if flood_snapshot is not None:
             flood_available = bool(flood_snapshot.get("available", True))
-            f_i = float(flood_snapshot.get("flood_risk_score", 0.0) or 0.0)
+            raw_f_score = flood_snapshot.get("flood_risk_score")
             flood_level = str(flood_snapshot.get("flood_warning_level", "NONE" if flood_available else "UNKNOWN"))
             flood_q_m3s = flood_snapshot.get("river_discharge_m3s")
-            flood_source = str(flood_snapshot.get("source", "SNAPSHOT"))
+            raw_f_src = str(flood_snapshot.get("source", "SNAPSHOT" if flood_available else "UNAVAILABLE"))
             g_flood_hub_status = str(flood_snapshot.get("google_flood_hub_status", "UNCONFIGURED"))
+            flood_error = flood_snapshot.get("error_message")
+            if flood_available and flood_level != "UNKNOWN" and raw_f_score is not None:
+                f_i = float(raw_f_score)
+                flood_source = raw_f_src if raw_f_src not in ("UNAVAILABLE", "TIMEOUT", "FAILED", "ERROR", "") else "SNAPSHOT"
+                flood_telemetry_state = str(
+                    flood_snapshot.get("telemetry_state")
+                    or ("ASSESSED_ZERO_RISK" if (f_i == 0.0 and flood_level == "NONE") else "ASSESSED")
+                )
+            else:
+                flood_available = False
+                f_i = None
+                flood_level = "UNKNOWN"
+                flood_source = "UNAVAILABLE"
+                explicit_st = str(flood_snapshot.get("telemetry_state") or "").upper()
+                if explicit_st in ("SOURCE_TIMEOUT", "SOURCE_FAILED", "INSUFFICIENT_DATA", "SOURCE_UNAVAILABLE"):
+                    flood_telemetry_state = explicit_st
+                elif raw_f_src.upper() == "TIMEOUT":
+                    flood_telemetry_state = "SOURCE_TIMEOUT"
+                elif raw_f_src.upper() in ("FAILED", "ERROR"):
+                    flood_telemetry_state = "SOURCE_FAILED"
+                else:
+                    flood_telemetry_state = "SOURCE_UNAVAILABLE"
         elif fut_f is not None:
             try:
                 fp = fut_f.result()
                 if hasattr(fp, "available"):
                     flood_available = bool(fp.available)
-                    f_i = float(fp.flood_risk_score or 0.0)
-                    flood_level = str(fp.flood_warning_level or "NONE")
+                    raw_f_score = getattr(fp, "flood_risk_score", None)
+                    flood_level = str(fp.flood_warning_level or ("NONE" if flood_available else "UNKNOWN"))
                     flood_q_m3s = fp.river_discharge_m3s
-                    flood_source = str(fp.source or "UNAVAILABLE")
                     g_flood_hub_status = str(fp.google_flood_hub_status or "UNCONFIGURED")
-            except Exception:
+                    flood_error = getattr(fp, "error_message", None)
+                    if flood_available and flood_level != "UNKNOWN" and raw_f_score is not None:
+                        f_i = float(raw_f_score)
+                        flood_source = str(fp.source or "GLOFAS_LIVE")
+                        flood_telemetry_state = str(
+                            getattr(fp, "telemetry_state", None)
+                            or ("ASSESSED_ZERO_RISK" if (f_i == 0.0 and flood_level == "NONE") else "ASSESSED")
+                        )
+                    else:
+                        flood_available = False
+                        f_i = None
+                        flood_level = "UNKNOWN"
+                        flood_source = "UNAVAILABLE"
+                        flood_telemetry_state = str(getattr(fp, "telemetry_state", None) or "SOURCE_UNAVAILABLE")
+            except Exception as exc:
                 flood_available = False
+                f_i = None
+                flood_level = "UNKNOWN"
+                flood_source = "UNAVAILABLE"
+                flood_telemetry_state = "SOURCE_FAILED"
+                flood_error = str(exc)
 
         # 2c. DEM Elevation & Slope (Copernicus/SRTM 90m)
         try:
@@ -1089,12 +1134,14 @@ class EnvironmentalRiskService:
             "w_weather_trigger": round(w_i, 2),
             "w_rain_trigger": round(w_rain, 2),
             "w_weather_context": round(w_ctx, 2),
-            "f_flood_risk": round(f_i, 2),
+            "f_flood_risk": round(f_i, 2) if (flood_available and f_i is not None and flood_level != "UNKNOWN") else None,
             "flood_warning_level": flood_level,
             "river_discharge_m3s": round(flood_q_m3s, 2) if flood_q_m3s is not None else None,
             "flood_source": flood_source,
             "google_flood_hub_status": g_flood_hub_status,
             "flood_available": flood_available,
+            "flood_telemetry_state": flood_telemetry_state,
+            "flood_error": flood_error,
             "q_coverage_pct": round(cov_pct, 1),
             "q_missing_pct": miss_pct,
             "q_confidence": conf,
@@ -1268,12 +1315,10 @@ class EnvironmentalRiskService:
         assessed_at = datetime.now(timezone.utc).isoformat()
         detected_risks: List[str] = []
 
-        # Query official government warnings separately
-        official_res = self.warning_service.check_official_landslide_warnings(route_coordinates)
-        official_status = official_res.warning_status
-        official_active_records = [w.to_dict() for w in official_res.active_warnings]
-
         if not route_coordinates:
+            official_res = self.warning_service.check_official_landslide_warnings(route_coordinates)
+            official_status = official_res.warning_status
+            official_active_records = [w.to_dict() for w in official_res.active_warnings]
             return EnvironmentalRiskAssessment(
                 route_id=route_id,
                 status="RISK_DATA_UNAVAILABLE",
@@ -1285,18 +1330,51 @@ class EnvironmentalRiskService:
                 weather_summary={"status": "RISK_DATA_UNAVAILABLE", "weather_points": []},
                 dmc_status=self.dmc_adapter.get_status(),
                 evidence_and_limitations="No route coordinates provided for assessment.",
-                risk_score_breakdown={"total_score": 0, "risk_rating": "UNKNOWN"},
+                risk_score_breakdown={"total_score": 0, "risk_rating": "UNKNOWN", "flood_hazard_score": None, "flood_data_available": False, "flood_telemetry_state": "INSUFFICIENT_DATA"},
                 model_risk_category="Low model-estimated risk",
                 official_warning_status=official_status,
                 official_warnings=official_active_records,
                 confidence_status="DATA_UNAVAILABLE",
             )
 
-        # 1. Evaluate Landslide Risk
-        ls_res = self.landslide_service.assess_route_summary(
+        # Run official warnings, landslide, weather, and flood evaluations concurrently (zero checks skipped)
+        def _eval_flood():
+            if hasattr(self.flood_service, "assess_route_flood"):
+                try:
+                    raw_f = self.flood_service.assess_route_flood(route_coordinates, travel_date=travel_date)
+                    if isinstance(raw_f, dict) and ("status" in raw_f or "available" in raw_f):
+                        return raw_f
+                except Exception as e:
+                    logger.debug(f"Route flood assessment skipped: {e}")
+            return {
+                "available": False,
+                "status": "FLOOD_DATA_UNAVAILABLE",
+                "telemetry_state": "SOURCE_UNAVAILABLE",
+                "highest_warning_level": "UNKNOWN",
+                "max_flood_risk_score": None,
+                "mean_flood_risk_score": None,
+                "flood_coverage_pct": 0.0,
+            }
+
+        fut_off = _TELEMETRY_POOL.submit(self.warning_service.check_official_landslide_warnings, route_coordinates)
+        fut_ls = _TELEMETRY_POOL.submit(
+            self.landslide_service.assess_route_summary,
             route_coordinates,
             buffer_meters=landslide_buffer_m,
         )
+        fut_w = _TELEMETRY_POOL.submit(
+            self.weather_service.assess_route_weather,
+            route_coordinates,
+            travel_date=travel_date,
+        )
+        fut_fl = _TELEMETRY_POOL.submit(_eval_flood)
+
+        official_res = fut_off.result()
+        official_status = official_res.warning_status
+        official_active_records = [w.to_dict() for w in official_res.active_warnings]
+
+        # 1. Evaluate Landslide Risk
+        ls_res = fut_ls.result()
         ls_status = ls_res["status"]
 
         if ls_status == "RISK_DETECTED":
@@ -1308,10 +1386,7 @@ class EnvironmentalRiskService:
             )
 
         # 2. Evaluate Weather Risk
-        w_res = self.weather_service.assess_route_weather(
-            route_coordinates,
-            travel_date=travel_date,
-        )
+        w_res = fut_w.result()
         w_status = w_res["status"]
 
         if w_status == "RISK_DETECTED":
@@ -1322,23 +1397,11 @@ class EnvironmentalRiskService:
             )
 
         # 2b. Evaluate Flood Warnings (Google Flood Hub when licensed, else GloFAS / GDACS)
-        flood_res: Dict[str, Any] = {
-            "available": False,
-            "status": "FLOOD_DATA_UNAVAILABLE",
-            "highest_warning_level": "UNKNOWN",
-            "max_flood_risk_score": 0.0,
-        }
-        if hasattr(self.flood_service, "assess_route_flood"):
-            try:
-                raw_f = self.flood_service.assess_route_flood(route_coordinates, travel_date=travel_date)
-                if isinstance(raw_f, dict) and "status" in raw_f:
-                    flood_res = raw_f
-            except Exception as e:
-                logger.debug(f"Route flood assessment skipped: {e}")
-
-        flood_alert_status = str(flood_res.get("status", "FLOOD_DATA_UNAVAILABLE"))
-        max_flood_score = float(flood_res.get("max_flood_risk_score", 0.0) or 0.0)
-        if flood_alert_status in ("ACTIVE_FLOOD_WARNING", "FLOOD_WATCH"):
+        flood_res = fut_fl.result()
+        flood_alert_status = str(flood_res.get("status", "NO_ACTIVE_FLOOD_WARNING" if flood_res.get("available") else "FLOOD_DATA_UNAVAILABLE"))
+        raw_max_flood = flood_res.get("max_flood_risk_score")
+        max_flood_score = float(raw_max_flood) if (flood_res.get("available", False) and raw_max_flood is not None) else None
+        if flood_alert_status in ("ACTIVE_FLOOD_WARNING", "FLOOD_WATCH") and max_flood_score is not None:
             detected_risks.append(
                 f"FLOOD_HAZARD_ALERT: {flood_res.get('highest_warning_level')} along route "
                 f"(peak flood risk {max_flood_score:.1f}/100, source: {', '.join(flood_res.get('sources_checked', [])) or 'GLOFAS'})."
@@ -1533,8 +1596,17 @@ class EnvironmentalRiskService:
         if not w_res.get("available", False) and unified_status != "RISK_DATA_UNAVAILABLE":
             total_risk_score = max(total_risk_score, 15)
 
-        score_flood = 0
-        if flood_res.get("available", False):
+        score_flood: Optional[int] = None
+        flood_avail_flag = bool(flood_res.get("available", False)) and max_flood_score is not None
+        flood_tstate = str(
+            flood_res.get("telemetry_state")
+            or (
+                "ASSESSED_ZERO_RISK"
+                if (flood_avail_flag and max_flood_score == 0.0 and str(flood_res.get("highest_warning_level", "NONE")) == "NONE")
+                else ("ASSESSED" if flood_avail_flag else "SOURCE_UNAVAILABLE")
+            )
+        )
+        if flood_avail_flag and max_flood_score is not None:
             score_flood = int(round(max_flood_score))
             if flood_alert_status in ("ACTIVE_FLOOD_WARNING", "FLOOD_WATCH"):
                 total_risk_score = int(min(100, max(total_risk_score, round(0.45 * total_risk_score + 0.55 * max_flood_score))))
@@ -1542,6 +1614,9 @@ class EnvironmentalRiskService:
                     unified_status = "RISK_DETECTED"
             elif max_flood_score > 0.0 and regional_regime == "HYDRO_METEOROLOGICAL_PLAIN":
                 total_risk_score = int(min(100, round(0.82 * total_risk_score + 0.18 * max_flood_score)))
+        elif unified_status == "NO_RISK_DETECTED":
+            # Do not label an assessment with missing/failed flood telemetry as complete NO_RISK_DETECTED
+            unified_status = "RISK_ASSESSMENT_PARTIAL"
 
         if unified_status == "RISK_DATA_UNAVAILABLE":
             total_risk_score = 0
@@ -1562,6 +1637,9 @@ class EnvironmentalRiskService:
             "weather_severity_score": score_w,
             "compound_trigger_score": score_compound,
             "flood_hazard_score": score_flood,
+            "flood_data_available": flood_avail_flag,
+            "flood_telemetry_state": flood_tstate,
+            "flood_coverage_pct": float(flood_res.get("flood_coverage_pct", 100.0 if flood_avail_flag else 0.0)),
             "flood_warning_level": flood_res.get("highest_warning_level", "UNKNOWN"),
             "google_flood_hub_status": flood_res.get("google_flood_hub_status", "UNCONFIGURED"),
             "total_score": total_risk_score,
