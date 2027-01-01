@@ -1055,17 +1055,27 @@ class EnvironmentalRiskService:
         dem_is_mountain = bool(terrain_info and terrain_info.is_mountain_terrain)
 
         # 3. Q_i: Data quality & coverage (never equate missing data with zero risk)
+        # Account for flood telemetry availability when flood checks are enabled so
+        # overall_data_coverage_pct never claims 100% / 0% unknown when flood data is unavailable.
         has_geo_data = lhzm_covered or (ev.get("inspection_count", 0) > 0) or (ev.get("incident_count", 0) > 0) or (ev.get("polygon_count", 0) > 0)
+        flood_missing = not flood_available
         if has_geo_data and weather_available:
-            cov_pct = 100.0 if weather_status == "LIVE" else 80.0
-            conf = "HIGH" if weather_status == "LIVE" else "MODERATE"
+            if flood_missing:
+                cov_pct = 75.0 if weather_status == "LIVE" else 65.0
+                conf = "MODERATE"
+            else:
+                cov_pct = 100.0 if weather_status == "LIVE" else 80.0
+                conf = "HIGH" if weather_status == "LIVE" else "MODERATE"
         elif weather_available:
             # Outside NBRO 1:50k LHZM (flat/coastal/North-East), weather is live
-            cov_pct = 75.0 if weather_status == "LIVE" else 60.0
+            if flood_missing:
+                cov_pct = 55.0 if weather_status == "LIVE" else 50.0
+            else:
+                cov_pct = 75.0 if weather_status == "LIVE" else 60.0
             conf = "MODERATE"
         elif has_geo_data:
-            cov_pct = 55.0
-            conf = "MODERATE"
+            cov_pct = 45.0 if flood_missing else 55.0
+            conf = "LOW" if flood_missing else "MODERATE"
         else:
             cov_pct = 20.0
             conf = "LOW"

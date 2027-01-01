@@ -563,12 +563,12 @@ class BestRouteSelector:
                 except Exception:
                     pass
 
-            # Data quality classification per segment
+            # Data quality classification per segment (initial default; refined for rail/bus after timetable check)
             is_est = bool(seg.get("is_estimated", False))
             if mode_str in ("rail", "bus") and not is_est:
-                travel_time_source = "SCHEDULED"
-            elif mode_str in ("car", "road") and seg.get("route_api_source") == "route_api":
-                travel_time_source = "VERIFIED"
+                travel_time_source = "ESTIMATED_HEADWAY"
+            elif mode_str in ("car", "road") and seg.get("route_api_source") in ("route_api", "osrm"):
+                travel_time_source = "VERIFIED_ROAD_API"
             else:
                 travel_time_source = "ESTIMATED"
 
@@ -651,11 +651,15 @@ class BestRouteSelector:
                     saw_transfer_bridge = True
                 continue
             svc = str(s.get("label") or "").split(" (via ")[0].strip()
+            svc_upper = svc.upper()
+            is_generic_bus = m == "bus" and (not svc_upper or svc_upper in ("BUS", "BUS ROUTE", "INTERCITY BUS"))
+            prev_is_generic_bus = prev_mode == "bus" and (not prev_service or prev_service.upper() in ("BUS", "BUS ROUTE", "INTERCITY BUS"))
             if prev_mode is not None:
                 if (
                     m != prev_mode
                     or saw_transfer_bridge
-                    or (m in ("bus", "rail") and svc and prev_service and svc != prev_service)
+                    or (m == "bus" and (is_generic_bus or prev_is_generic_bus or svc != prev_service))
+                    or (m == "rail" and svc and prev_service and svc != prev_service)
                 ):
                     transfers += 1
             prev_mode = m
@@ -784,6 +788,7 @@ class BestRouteSelector:
                         tot_wait += max(0.0, wait_m)
                         exact_cnt += 1
                         cur_clock_min += max(0.0, wait_m) + dur_tt
+                        s_tt["travel_time_data_quality"] = "SCHEDULED_TIMETABLE"
                         legs_checked.append({
                             "mode": m_tt,
                             "from": orig_tt,
@@ -794,6 +799,7 @@ class BestRouteSelector:
                         })
                     else:
                         cur_clock_min += dur_tt
+                        s_tt["travel_time_data_quality"] = "ESTIMATED_HEADWAY"
                         legs_checked.append({
                             "mode": m_tt,
                             "from": orig_tt,
@@ -883,11 +889,12 @@ class BestRouteSelector:
             "missing_data_pct": agg["missing_data_pct"],
             "risk_confidence": agg["risk_confidence"],
             "regional_regimes": agg["regional_regimes"],
-            "max_flood_risk": round(max(flood_scores), 2) if flood_scores else None,
-            "flood_data_available": len(flood_scores) > 0,
+            "max_flood_risk": (route_risk_profile.get("flood") or {}).get("peak_segment_score"),
+            "flood_data_available": bool((route_risk_profile.get("flood") or {}).get("flood_data_available", False)),
+            "flood_coverage_pct": (route_risk_profile.get("flood") or {}).get("flood_coverage_pct", 0.0),
             "flood_telemetry_state": (route_risk_profile.get("flood") or {}).get("telemetry_state", "SOURCE_UNAVAILABLE"),
-            "flood_warning_level": highest_flood_lvl,
-            "flood_sources": flood_srcs,
+            "flood_warning_level": highest_flood_lvl if bool((route_risk_profile.get("flood") or {}).get("flood_data_available", False)) else "UNKNOWN",
+            "flood_sources": flood_srcs if bool((route_risk_profile.get("flood") or {}).get("flood_data_available", False)) else [],
             "timetable_info": timetable_info,
             "route_risk_profile": route_risk_profile,
             "is_connected": is_connected and len(evaluated_segments) > 0,
@@ -897,7 +904,16 @@ class BestRouteSelector:
             "missing_time": missing_time,
             "missing_cost": missing_cost,
             "data_quality": {
-                "travel_time_status": time_tags[0] if len(time_tags) == 1 else "MIXED_ESTIMATED_AND_SCHEDULED",
+                "travel_time_status": (
+                    (lambda _t: (
+                        _t[0] if len(_t) == 1
+                        else (
+                            "MIXED_SCHEDULED_AND_ESTIMATED"
+                            if "SCHEDULED_TIMETABLE" in _t
+                            else ("ESTIMATED_WITH_HEADWAY" if "ESTIMATED_HEADWAY" in _t else "ESTIMATED")
+                        )
+                    ))(sorted({s["travel_time_data_quality"] for s in evaluated_segments}))
+                ),
                 "cost_status": (
                     "UNAVAILABLE"
                     if missing_cost
@@ -973,16 +989,53 @@ class BestRouteSelector:
             sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s.get("landslide_risk") or 0.0) for s in evaluated_segments) / total_len,
             1,
         )
-        fl_avail_segs = [
-            s for s in evaluated_segments
-            if s.get("f_flood_risk") is not None and str(s.get("flood_warning_level") or "UNKNOWN") != "UNKNOWN"
-        ]
-        fl_cov = round(100.0 * len(fl_avail_segs) / max(1, len(evaluated_segments)), 1)
-        fl_data_available = len(fl_avail_segs) > 0
-        if fl_data_available:
+        # D4: Distance-weighted coverage excluding 0.0 km collocated connectors from the denominator
+        non_zero_segs = [s for s in evaluated_segments if float(s.get("distance_km") or 0.0) > 0.0]
+        if non_zero_segs:
+            nz_total_len = sum(float(s["distance_km"]) for s in non_zero_segs)
+            fl_avail_segs = [
+                s for s in non_zero_segs
+                if s.get("f_flood_risk") is not None and str(s.get("flood_warning_level") or "UNKNOWN") != "UNKNOWN"
+            ]
+            fl_avail_len = sum(float(s["distance_km"]) for s in fl_avail_segs)
+            fl_cov = round(100.0 * fl_avail_len / nz_total_len, 1)
+            fl_data_available = fl_avail_len > 0.0
+
+            wx_avail_segs = [
+                s for s in non_zero_segs
+                if s.get("weather_available") or s.get("official_weather_warning_active")
+            ]
+            wx_avail_len = sum(float(s["distance_km"]) for s in wx_avail_segs)
+            wx_cov_pct = round(100.0 * wx_avail_len / nz_total_len, 1)
+            wx_forecast_available = wx_avail_len > 0.0
+
+            ls_lhzm_len = sum(float(s["distance_km"]) for s in non_zero_segs if bool(s.get("lhzm_covered")))
+            ls_lhzm_cov_pct = round(100.0 * ls_lhzm_len / nz_total_len, 1)
+        else:
+            fl_avail_segs = [
+                s for s in evaluated_segments
+                if s.get("f_flood_risk") is not None and str(s.get("flood_warning_level") or "UNKNOWN") != "UNKNOWN"
+            ]
+            fl_cov = round(100.0 * len(fl_avail_segs) / max(1, len(evaluated_segments)), 1)
+            fl_data_available = len(fl_avail_segs) > 0
             fl_avail_len = sum(max(0.05, float(s.get("distance_km") or 0.0)) for s in fl_avail_segs) or 1.0
+
+            wx_avail_segs = [
+                s for s in evaluated_segments
+                if s.get("weather_available") or s.get("official_weather_warning_active")
+            ]
+            wx_cov_pct = round(100.0 * len(wx_avail_segs) / max(1, len(evaluated_segments)), 1)
+            wx_forecast_available = len(wx_avail_segs) > 0
+            wx_avail_len = sum(max(0.05, float(s.get("distance_km") or 0.0)) for s in wx_avail_segs) or 1.0
+
+            ls_lhzm_cov_pct = round(
+                100.0 * sum(1 for s in evaluated_segments if bool(s.get("lhzm_covered"))) / max(1, len(evaluated_segments)),
+                1,
+            )
+
+        if fl_data_available:
             fl_weighted: Optional[float] = round(
-                sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s["f_flood_risk"]) for s in fl_avail_segs) / fl_avail_len,
+                sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s["f_flood_risk"]) for s in fl_avail_segs) / max(0.05, fl_avail_len),
                 1,
             )
             fl_peak: Optional[float] = round(max(float(s["f_flood_risk"]) for s in fl_avail_segs), 1)
@@ -990,13 +1043,10 @@ class BestRouteSelector:
             fl_weighted = None
             fl_peak = None
 
-        wx_avail_segs = [s for s in evaluated_segments if s.get("weather_available") or s.get("official_weather_warning_active")]
-        wx_cov_pct = round(100.0 * len(wx_avail_segs) / max(1, len(evaluated_segments)), 1)
-        wx_forecast_available = len(wx_avail_segs) > 0
         if wx_forecast_available:
             wx_weighted = round(
                 sum(max(0.05, float(s.get("distance_km") or 0.0)) * float(s.get("w_weather_trigger") or 0.0) for s in wx_avail_segs)
-                / (sum(max(0.05, float(s.get("distance_km") or 0.0)) for s in wx_avail_segs) or 1.0),
+                / max(0.05, wx_avail_len),
                 1,
             )
             wx_peak = round(max((float(s.get("w_weather_trigger") or 0.0) for s in wx_avail_segs), default=0.0), 1)
@@ -1316,6 +1366,12 @@ class BestRouteSelector:
             "safety_score": overall_saf,
             "data_coverage_pct": cov_pct,
             "missing_data_pct": miss_pct,
+            "coverage_breakdown": {
+                "overall_data_coverage_pct": cov_pct,
+                "flood_coverage_pct": fl_cov,
+                "weather_coverage_pct": wx_cov_pct,
+                "landslide_lhzm_coverage_pct": ls_lhzm_cov_pct,
+            },
             "risk_confidence": agg.get("risk_confidence", "UNKNOWN"),
             "unassessed_coverage_status": "UNKNOWN_OR_UNAVAILABLE_NOT_ASSUMED_SAFE",
             "overall_status": "HAZARD_PRESENT" if any_present else "CLEAR_OR_LOW_RISK",
@@ -1360,6 +1416,7 @@ class BestRouteSelector:
                 "has_risk": ls_has,
                 "score_0_100": ls_weighted,
                 "peak_segment_score": ls_peak,
+                "lhzm_coverage_pct": ls_lhzm_cov_pct,
                 "status": _tier(max(ls_peak, 40.0 if ls_official_active else 0.0), ls_has),
                 "affected_places": ls_places,
                 "official_warning_status": ls_warn.warning_status,
@@ -1416,7 +1473,7 @@ class BestRouteSelector:
                     if _future_horizon_note else fl_warn.disclosures_and_limitations
                 ),
                 "message": (
-                    f"{fl_msg} (Partial flood telemetry: {fl_cov}% of segments assessed; remaining {round(100.0 - fl_cov, 1)}% unavailable — NOT assumed zero risk)"
+                    f"{fl_msg} (Partial flood telemetry: {fl_cov}% of route distance assessed; remaining {round(100.0 - fl_cov, 1)}% unavailable — NOT assumed zero risk)"
                     if (0.0 < fl_cov < 99.9) else fl_msg
                 ),
             },
