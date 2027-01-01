@@ -1258,7 +1258,8 @@ def test_selector_and_chatbot_never_render_zero_flood_when_unavailable_or_timed_
     }
     ev_part = selector.evaluate_candidate_route("r_p", "Partial Flood Route", "DIJKSTRA", base_segs, ["a", "b", "c"], prefs, weather_by_point=w_ok, flood_by_point=f_partial)
     fl_part = ev_part["route_risk_profile"]["flood"]
-    assert fl_part["flood_coverage_pct"] == 50.0
+    # D4: Distance-weighted flood coverage: 20 km / (20 km + 60 km) = 25.0%
+    assert fl_part["flood_coverage_pct"] == 25.0
     assert fl_part["flood_data_status"] == "PARTIAL"
     assert fl_part["telemetry_state"] == "INSUFFICIENT_DATA"
     assert fl_part["score_0_100"] == 20.0  # Computed ONLY over assessed segments!
@@ -1269,7 +1270,7 @@ def test_selector_and_chatbot_never_render_zero_flood_when_unavailable_or_timed_
     })
     flood_line_part = next(ln for ln in msg_part.splitlines() if "Flood Risk & Warning" in ln)
     assert "PARTIAL HYDROLOGY" in flood_line_part
-    assert "50.0%" in flood_line_part
+    assert "25.0%" in flood_line_part
     assert "NOT assumed zero flood risk" in flood_line_part
 
     # Case 4: EnvironmentalRiskService.assess_route downgrades clear route to RISK_ASSESSMENT_PARTIAL when flood times out
@@ -1375,6 +1376,225 @@ def test_warning_service_prefetch_all_bulletins_concurrent_and_preserves_timeout
     ls_res = svc.check_official_landslide_warnings([(7.29, 80.63)], destination_name="Kandy")
     assert ls_res.warning_status == STATUS_NONE_FOUND
     assert ls_res.source_status == "VERIFIED_OFFICIAL_FEED"
+
+
+# ---------------------------------------------------------------------------
+# F1–F5 8-Corridor Independent Acceptance Audit Remediation Regression Tests
+# ---------------------------------------------------------------------------
+def test_f1_enrich_corridor_coords_uses_real_geometry_and_never_fabricates_ellipse():
+    """F1: enrich_corridor_coords must NEVER sample unrelated highland transit nodes via a 1.15x ellipse; it must only enrich using verified road geometry (OSRM/ORS) and otherwise preserve the 2-point chord."""
+    from scripts.run_swagger import enrich_corridor_coords
+    from app.services.graph import MultimodalGraph, Node
+
+    g = MultimodalGraph()
+    # Add an unrelated Central Highland node (Nuwara Eliya) inside the Point Pedro -> Galle 1.15x ellipse
+    g.add_node(Node("nuwara_eliya", lat=6.9708, lon=80.7829, properties={"name": "Nuwara Eliya"}))
+    g.add_node(Node("badulla", lat=6.9934, lon=81.0550, properties={"name": "Badulla"}))
+
+    pt_pedro = (9.8167, 80.2333)
+    galle = (6.0535, 80.2210)
+
+    # Without real road geometry -> honest 2-point chord only (no Nuwara Eliya/Badulla fabrication)
+    chord_only = enrich_corridor_coords([pt_pedro, galle], g, route_geometry=None)
+    assert chord_only == [pt_pedro, galle]
+
+    # With verified GeoJSON highway geometry along coastal A9/A1 -> returns points strictly on that road
+    coastal_geojson = {
+        "type": "LineString",
+        "coordinates": [
+            [80.2333, 9.8167],  # Point Pedro
+            [80.4106, 8.3350],  # Anuradhapura
+            [79.8612, 6.9271],  # Colombo
+            [80.2210, 6.0535],  # Galle
+        ],
+    }
+    enriched = enrich_corridor_coords([pt_pedro, galle], g, route_geometry=coastal_geojson)
+    assert len(enriched) == 4
+    assert enriched[0] == (9.8167, 80.2333)
+    assert enriched[-1] == (6.0535, 80.221)
+    # Must NOT include Nuwara Eliya (6.9708, 80.7829) or Badulla (6.9934, 81.0550)
+    assert all(lon < 80.6 for (_, lon) in enriched)
+
+
+def test_f2_consecutive_bus_legs_with_empty_label_count_as_transfer_while_rail_hops_do_not():
+    """F2: Two distinct consecutive inter-city bus legs with empty label (e.g., Kalmunai->Mahiyanganaya->Kandy) must count as 1 transfer, while consecutive rail hops with empty label stay 0 transfers."""
+    warn_svc = OfficialWarningService()
+    warn_svc.set_mock_bulletins(landslide_warnings=[], flood_warnings=[], weather_warnings=[])
+    selector = BestRouteSelector(warning_svc=warn_svc)
+    prefs = RouteSelectionPreferences(optimization_preference="best_balanced")
+    w_snap = {(7.3, 81.3): {"available": True, "status": "NO_RISK_DETECTED", "precipitation_mm": 0.0, "provider": "open_meteo"}}
+    f_snap = {(7.3, 81.3): {"available": True, "flood_risk_score": 0.0, "flood_warning_level": "NONE", "source": "GLOFAS_LIVE"}}
+
+    # Kalmunai -> Mahiyanganaya -> Kandy: 2 bus legs with empty label=""
+    bus_segs = [
+        {"from_node": "o", "to_node": "b1", "from_name": "Kalmunai", "to_name": "Kalmunai Bus Stand", "mode": "walking", "distance_km": 0.0, "travel_time_min": 0.0, "fare_lkr": 0.0, "coords": [[7.41, 81.82], [7.41, 81.82]]},
+        {"from_node": "b1", "to_node": "b2", "from_name": "Kalmunai Bus Stand", "to_name": "Mahiyanganaya Bus Stand", "mode": "bus", "distance_km": 140.8, "travel_time_min": 226.0, "fare_lkr": 367.74, "label": "", "coords": [[7.41, 81.82], [7.33, 80.99]]},
+        {"from_node": "b2", "to_node": "b3", "from_name": "Mahiyanganaya Bus Stand", "to_name": "Kandy Bus Stand", "mode": "bus", "distance_km": 76.6, "travel_time_min": 121.5, "fare_lkr": 406.0, "label": "", "coords": [[7.33, 80.99], [7.29, 80.63]]},
+        {"from_node": "b3", "to_node": "d", "from_name": "Kandy Bus Stand", "to_name": "Kandy", "mode": "walking", "distance_km": 0.0, "travel_time_min": 0.0, "fare_lkr": 0.0, "coords": [[7.29, 80.63], [7.29, 80.63]]},
+    ]
+    ev_bus = selector.evaluate_candidate_route(
+        route_id="f2_bus", route_name="Kalmunai-Kandy Bus", source_algorithm="DIJKSTRA",
+        segments_raw=bus_segs, nodes=["o", "b1", "b2", "b3", "d"], prefs=prefs,
+        weather_by_point=w_snap, flood_by_point=f_snap,
+    )
+    assert ev_bus["transfers"] == 1
+
+    # Rail multi-hop with empty label="" must remain 0 transfers
+    rail_segs = [
+        {"from_node": "r1", "to_node": "r2", "from_name": "Jaffna", "to_name": "Navatkuli", "mode": "rail", "distance_km": 7.2, "travel_time_min": 7.0, "fare_lkr": 11.25, "label": "", "coords": [[9.66, 80.01], [9.65, 80.06]]},
+        {"from_node": "r2", "to_node": "r3", "from_name": "Navatkuli", "to_name": "Chavakachcheri", "mode": "rail", "distance_km": 8.6, "travel_time_min": 8.0, "fare_lkr": 13.54, "label": "", "coords": [[9.65, 80.06], [9.66, 80.16]]},
+    ]
+    ev_rail = selector.evaluate_candidate_route(
+        route_id="f2_rail", route_name="Northern Rail", source_algorithm="DIJKSTRA",
+        segments_raw=rail_segs, nodes=["r1", "r2", "r3"], prefs=prefs,
+        weather_by_point=w_snap, flood_by_point=f_snap,
+    )
+    assert ev_rail["transfers"] == 0
+
+
+def test_f3_unavailable_flood_telemetry_reduces_overall_segment_coverage():
+    """F3: When include_flood=True and flood telemetry is unavailable, overall q_coverage_pct must NOT report 100.0% / 0.0% missing."""
+    from app.services.environmental_risk_service import EnvironmentalRiskService
+
+    svc = EnvironmentalRiskService()
+    w_ok = {"available": True, "status": "LIVE", "precipitation_mm": 0.0, "provider": "open_meteo"}
+    f_unavail = {"available": False, "flood_risk_score": None, "flood_warning_level": "UNKNOWN", "source": "UNAVAILABLE", "telemetry_state": "SOURCE_UNAVAILABLE"}
+    f_ok = {"available": True, "flood_risk_score": 0.0, "flood_warning_level": "NONE", "source": "GLOFAS_LIVE", "telemetry_state": "ASSESSED_ZERO_RISK"}
+
+    # Point inside NBRO/geo-covered hill country (Kandy)
+    res_no_flood = svc.evaluate_segment_risk(
+        [(7.2906, 80.6337), (7.2500, 80.5900)],
+        mode="bus",
+        distance_km=6.0,
+        weather_snapshot=w_ok,
+        flood_snapshot=f_unavail,
+    )
+    res_with_flood = svc.evaluate_segment_risk(
+        [(7.2906, 80.6337), (7.2500, 80.5900)],
+        mode="bus",
+        distance_km=6.0,
+        weather_snapshot=w_ok,
+        flood_snapshot=f_ok,
+    )
+
+    assert res_no_flood["flood_available"] is False
+    assert res_no_flood["q_coverage_pct"] < 100.0
+    assert res_no_flood["q_missing_pct"] > 0.0
+    assert res_no_flood["q_coverage_pct"] < res_with_flood["q_coverage_pct"]
+
+
+def test_f4_and_f5_chat_return_policy_and_estimated_cost_classification():
+    """F4 & F5: Auto return policy must keep public transit when outbound is BUS (no silent switch to private CAR), and ESTIMATED_FALLBACK bus fares must be classified as Estimated (not Known)."""
+    import asyncio
+    from app.services.route_chat_service import RouteChatbotService
+
+    svc = RouteChatbotService()
+    captured_payloads = []
+
+    async def fake_optimizer(payload):
+        captured_payloads.append(dict(payload))
+        is_ret = payload["origin"] == "Polonnaruwa"
+        return {
+            "status": "OPTIMAL",
+            "optimization_preference": "best_balanced",
+            "origin": {"lat": 7.9395 if is_ret else 6.6804, "lon": 81.0003 if is_ret else 80.4023},
+            "destination": {"lat": 6.6804 if is_ret else 7.9395, "lon": 80.4023 if is_ret else 81.0003},
+            "pareto_front_ids": ["r1"],
+            "ranked_routes": [],
+            "recommended_route": {
+                "route_id": "r1",
+                "route_name": "Best Balanced Recommended Route",
+                "modes": ["bus"],
+                "distance_km": 245.0,
+                "travel_time_min": 331.7,
+                "travel_time_formatted": "5h 32m",
+                "total_cost_lkr": 1239.80,
+                "route_risk": 16.9,
+                "safety_score": 83.1,
+                "data_coverage_pct": 100.0,
+                "missing_data_pct": 0.0,
+                "risk_confidence": "HIGH",
+                "transfers": 1,
+                "data_quality": {"travel_time_status": "ESTIMATED_WITH_HEADWAY", "cost_status": "ESTIMATED_FALLBACK"},
+                "coordinates": [[6.6804, 80.4023], [7.9395, 81.0003]],
+                "segments": [
+                    {"from_node": "b1", "to_node": "b2", "from_name": "Ratnapura Bus Stand", "to_name": "Dambulla Bus Stand", "mode": "bus", "distance_km": 178.0, "travel_time_min": 241.7, "cost_lkr": 450.38, "label": "BUS 069/015-001", "travel_time_data_quality": "ESTIMATED_HEADWAY"},
+                    {"from_node": "b2", "to_node": "b3", "from_name": "Dambulla Bus Stand", "to_name": "Polonnaruwa Bus Stand", "mode": "bus", "distance_km": 67.0, "travel_time_min": 90.0, "cost_lkr": 169.52, "label": "BUS 48", "travel_time_data_quality": "ESTIMATED_HEADWAY"},
+                ],
+                "route_risk_profile": {
+                    "corridor_districts": ["Matale", "Polonnaruwa", "Ratnapura"],
+                    "coverage_breakdown": {"overall_data_coverage_pct": 100.0, "flood_coverage_pct": 100.0, "weather_coverage_pct": 100.0, "landslide_lhzm_coverage_pct": 100.0},
+                    "landslide": {"has_risk": False, "score_0_100": 10.0, "peak_segment_score": 10.0, "affected_places": [], "official_warning_status": "NO_ACTIVE_WARNING_FOUND"},
+                    "flood": {"has_risk": False, "score_0_100": 1.1, "peak_segment_score": 1.1, "warning_level": "NONE", "flood_data_available": True, "flood_coverage_pct": 100.0, "telemetry_state": "ASSESSED", "affected_places": [], "official_warning_status": "NO_ACTIVE_WARNING_FOUND"},
+                    "weather": {"has_risk": False, "score_0_100": 5.0, "peak_segment_score": 5.0, "weather_forecast_available": True, "provider": "open_meteo", "affected_places": [], "official_warning_status": "NO_ACTIVE_WARNING_FOUND"},
+                    "official_warnings": {"corridor_districts": ["Matale", "Polonnaruwa", "Ratnapura"], "active_warnings": []},
+                },
+            },
+        }
+
+    turn = asyncio.run(
+        svc.handle_chat_turn(
+            session_id="test_f4_f5_rat_pol",
+            message="Plan a 2-day return trip from Ratnapura to Polonnaruwa departing 10 January 2027 returning 11 January 2027 for 2 travellers with budget LKR 20,000. Compare bus, train, and car options. Best balanced.",
+            optimizer_fn=fake_optimizer,
+        )
+    )
+    assert len(captured_payloads) == 2
+    ret_req = captured_payloads[1]
+    # F5: Outbound was BUS -> auto return policy must NOT include private car/bike
+    assert "car" not in [m.lower() for m in (ret_req.get("allowed_modes") or [])]
+    assert "car" in [m.lower() for m in (ret_req.get("excluded_modes") or [])]
+
+    # F4: ESTIMATED_FALLBACK bus fares must be classified as Estimated, NOT Known
+    cb = (turn.get("itinerary") or {}).get("complete_trip_budget") or {}
+    assert cb.get("known_costs_lkr") == 0.0
+    assert cb.get("estimated_costs_lkr", 0.0) >= 2479.60
+    assert cb.get("scheduled_fare_status") == "ESTIMATED_FUEL_OR_RENTAL"
+
+
+def test_nsdi_polygon_district_attribution_eliminates_batticaloa_nuwara_eliya_false_overlaps():
+    """Authoritative NSDI 25-district polygons must map Batticaloa->Ampara->Badulla->Welimada->Nuwara Eliya strictly to ['ampara','badulla','batticaloa','nuwara eliya'] without false Ratnapura/Monaragala overlaps, while preserving accurate attribution across the other 7 audited corridors and D1 Talaimannar/Mannar."""
+    svc = OfficialWarningService()
+
+    # Exact Batticaloa -> Nuwara Eliya corridor stops (previously falsely added Ratnapura via Welimada and Monaragala via Badulla)
+    batti_ne_coords = [
+        (7.735603, 81.694196),  # Batticaloa
+        (7.297812, 81.679019),  # Ampara
+        (6.990035, 81.057032),  # Badulla
+        (6.905839, 80.909812),  # Welimada (Badulla District)
+        (6.973974, 80.766986),  # Nuwara Eliya
+    ]
+    matched_batti_ne = svc.match_corridor_to_districts(batti_ne_coords)
+    assert matched_batti_ne == ["ampara", "badulla", "batticaloa", "nuwara eliya"]
+    assert "ratnapura" not in matched_batti_ne
+    assert "monaragala" not in matched_batti_ne
+
+    # Legitimate single-district verification across all other 7 audited corridors + D1 Talaimannar/Mannar
+    expected_single = {
+        "Negombo": ((7.209428, 79.833117), "gampaha"),
+        "Anuradhapura": ((8.334985, 80.410610), "anuradhapura"),
+        "Weligama": ((5.975130, 80.429139), "matara"),
+        "Trincomalee": ((8.576425, 81.234495), "trincomalee"),
+        "Jaffna": ((9.665093, 80.009303), "jaffna"),
+        "Ella": ((6.873606, 81.048993), "badulla"),
+        "Kalmunai": ((7.413156, 81.826933), "ampara"),
+        "Kandy": ((7.293121, 80.635036), "kandy"),
+        "Mannar": ((8.981290, 79.904394), "mannar"),
+        "Talaimannar": ((9.105524, 79.730743), "mannar"),
+        "Haputale": ((6.768153, 80.960230), "badulla"),
+        "Point Pedro": ((9.824101, 80.236184), "jaffna"),
+        "Galle": ((6.032814, 80.214955), "galle"),
+        "Ratnapura": ((6.680369, 80.402298), "ratnapura"),
+        "Polonnaruwa": ((7.939536, 81.000339), "polonnaruwa"),
+    }
+    for town, ((la, lo), exp_dist) in expected_single.items():
+        got = svc.match_coordinate_to_districts(la, lo)
+        assert got == [exp_dist], f"{town} ({la},{lo}): expected [{exp_dist}], got {got}"
+
+    # Open ocean outside Sri Lanka must still return empty list
+    assert svc.match_coordinate_to_districts(4.5, 78.0) == []
+
+
 
 
 

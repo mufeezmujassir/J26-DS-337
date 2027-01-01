@@ -636,3 +636,143 @@ def test_live_best_select_estimated_fallback_bus_fare_matches_estimator_and_neve
             for e, orig_attrs in patched:
                 e.attributes.clear()
                 e.attributes.update(orig_attrs)
+
+
+# ---------------------------------------------------------------------------
+# D1, D3, D4 Targeted Remediation Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_d1_talaimannar_and_mannar_district_boundary_detection():
+    """D1: Talaimannar (9.105524, 79.730743) and Mannar (8.98129, 79.904394) both map to Mannar without overlapping adjacent districts."""
+    from app.services.component2.environmental_risk.warning_service import OfficialWarningService
+
+    ws = OfficialWarningService()
+    d_mannar = ws.match_corridor_to_districts([(8.98129, 79.904394)])
+    d_talai = ws.match_corridor_to_districts([(9.105524, 79.730743)])
+    d_corridor = ws.match_corridor_to_districts([(6.93886, 79.85420), (9.105524, 79.730743)])
+
+    assert d_mannar == ["mannar"]
+    assert d_talai == ["mannar"]
+    assert "puttalam" not in d_talai
+    assert "jaffna" not in d_talai
+    assert "colombo" in d_corridor
+    assert "mannar" in d_corridor
+
+
+def test_d3_travel_time_quality_distinguishes_exact_timetable_from_estimated_headway():
+    """D3: Bus/rail legs without an exact timetable match are tagged ESTIMATED_HEADWAY (route ESTIMATED_WITH_HEADWAY), never SCHEDULED."""
+    from app.services.component2.routing_optimization.best_route_selector import (
+        BestRouteSelector,
+        RouteSelectionPreferences,
+    )
+    from app.services import metro_bus_service as mbs_mod
+
+    selector = BestRouteSelector()
+    prefs = RouteSelectionPreferences(
+        optimization_preference="best_balanced",
+        allowed_modes=["bus", "walking"],
+    )
+    cand = {
+        "route_id": "d3_test_bus",
+        "route_name": "Colombo to Talaimannar Bus",
+        "source_algorithm": "DIJKSTRA",
+        "segments": [
+            {
+                "from_node": "origin", "to_node": "bus_colombo", "from_name": "Colombo", "to_name": "Colombo Bus Stand",
+                "mode": "walking", "distance_km": 0.0, "travel_time_min": 0.0, "fare_lkr": 0.0,
+                "coords": [[6.9389, 79.8542], [6.9389, 79.8542]],
+            },
+            {
+                "from_node": "bus_colombo", "to_node": "bus_talaimannar", "from_name": "Colombo Bus Stand", "to_name": "Talaimannar Bus Stand",
+                "mode": "bus", "distance_km": 301.55, "travel_time_min": 444.1, "fare_lkr": 1458.0,
+                "coords": [[6.9389, 79.8542], [9.1055, 79.7307]],
+            },
+        ],
+    }
+
+    # Case 1: No exact timetable match -> ESTIMATED_HEADWAY + route ESTIMATED_WITH_HEADWAY
+    ev_est = selector.evaluate_candidate_route(
+        cand["route_id"], cand["route_name"], cand["source_algorithm"],
+        cand["segments"], ["origin", "bus_colombo", "bus_talaimannar"], prefs,
+    )
+    bus_seg_est = [s for s in ev_est["segments"] if s["mode"] == "bus"][0]
+    assert bus_seg_est["travel_time_data_quality"] == "ESTIMATED_HEADWAY"
+    assert ev_est["data_quality"]["travel_time_status"] == "ESTIMATED_WITH_HEADWAY"
+    assert "SCHEDULED" not in ev_est["data_quality"]["travel_time_status"]
+
+    # Case 2: Exact timetable match -> SCHEDULED_TIMETABLE + route MIXED_SCHEDULED_AND_ESTIMATED
+    orig_fn = mbs_mod.metro_bus_service.compute_waiting_minutes
+    mbs_mod.metro_bus_service.compute_waiting_minutes = lambda o, d, t: {"waiting_minutes": 12.0}
+    try:
+        ev_sched = selector.evaluate_candidate_route(
+            cand["route_id"], cand["route_name"], cand["source_algorithm"],
+            cand["segments"], ["origin", "bus_colombo", "bus_talaimannar"], prefs,
+        )
+        bus_seg_sched = [s for s in ev_sched["segments"] if s["mode"] == "bus"][0]
+        assert bus_seg_sched["travel_time_data_quality"] == "SCHEDULED_TIMETABLE"
+        assert ev_sched["data_quality"]["travel_time_status"] == "MIXED_SCHEDULED_AND_ESTIMATED"
+    finally:
+        mbs_mod.metro_bus_service.compute_waiting_minutes = orig_fn
+
+
+def test_d4_distance_weighted_flood_coverage_excludes_zero_distance_connectors():
+    """D4: Zero-distance access connectors must not inflate corridor flood coverage; 0% usable distance yields None flood risk (never 0.0)."""
+    from app.services.component2.routing_optimization.best_route_selector import BestRouteSelector
+
+    eval_segs = [
+        {
+            "from_name": "Colombo", "to_name": "Colombo Bus Stand", "mode": "walking",
+            "distance_km": 0.0, "coords": [[6.9389, 79.8542], [6.9389, 79.8542]],
+            "landslide_risk": 0.0, "lhzm_covered": False,
+            "f_flood_risk": 11.52, "flood_warning_level": "NONE", "flood_source": "GLOFAS_LIVE",
+            "w_weather_trigger": 3.12, "weather_available": True, "weather_provider": "open_meteo",
+            "segment_risk": 4.97, "safety_score": 95.03,
+        },
+        {
+            "from_name": "Colombo Bus Stand", "to_name": "Talaimannar Bus Stand", "mode": "bus",
+            "distance_km": 301.55, "coords": [[6.9389, 79.8542], [9.1055, 79.7307]],
+            "landslide_risk": 0.0, "lhzm_covered": False,
+            "f_flood_risk": None, "flood_warning_level": "UNKNOWN", "flood_source": "Not reached",
+            "flood_telemetry_state": "SOURCE_UNAVAILABLE",
+            "w_weather_trigger": 1.17, "weather_available": True, "weather_provider": "open_meteo",
+            "segment_risk": 1.17, "safety_score": 98.83,
+        },
+        {
+            "from_name": "Talaimannar Bus Stand", "to_name": "Talaimannar", "mode": "walking",
+            "distance_km": 0.0, "coords": [[9.1055, 79.7307], [9.1055, 79.7307]],
+            "landslide_risk": 0.0, "lhzm_covered": False,
+            "f_flood_risk": None, "flood_warning_level": "UNKNOWN", "flood_source": "Not reached",
+            "flood_telemetry_state": "SOURCE_UNAVAILABLE",
+            "w_weather_trigger": 1.17, "weather_available": True, "weather_provider": "open_meteo",
+            "segment_risk": 1.17, "safety_score": 98.83,
+        },
+    ]
+    agg = {"route_risk_score": 1.17, "safety_score": 98.83, "data_coverage_pct": 75.0, "missing_data_pct": 25.0, "risk_confidence": "HIGH"}
+
+    prof = BestRouteSelector._build_route_risk_profile(
+        evaluated_segments=eval_segs,
+        agg=agg,
+        highest_flood_lvl="NONE",
+        flood_srcs=["GLOFAS_LIVE"],
+        stops=["Colombo", "Talaimannar"],
+        coordinates=[(6.9389, 79.8542), (9.1055, 79.7307)],
+    )
+    fl = prof["flood"]
+    assert fl["flood_coverage_pct"] == 0.0
+    assert fl["flood_data_available"] is False
+    assert fl["score_0_100"] is None
+    assert fl["peak_segment_score"] is None
+    assert fl["flood_data_status"] == "UNAVAILABLE"
+
+    # Separate coverage fields present while preserving overall data_coverage_pct
+    assert prof["data_coverage_pct"] == 75.0
+    assert prof["weather"]["weather_coverage_pct"] == 100.0
+    assert prof["landslide"]["lhzm_coverage_pct"] == 0.0
+    cb = prof["coverage_breakdown"]
+    assert cb["overall_data_coverage_pct"] == 75.0
+    assert cb["flood_coverage_pct"] == 0.0
+    assert cb["weather_coverage_pct"] == 100.0
+    assert cb["landslide_lhzm_coverage_pct"] == 0.0
+    assert "Mannar" in prof["corridor_districts"]
+    assert "Colombo" in prof["corridor_districts"]
