@@ -8,8 +8,45 @@ from app.services.graph import Edge, GraphMode, MultimodalGraph, Node
 from app.services.island_geocoder import geocoder
 from app.services.road_distance_service import road_distance_service
 from app.services.spatial import haversine_km
+from app.services.component2.transit_timetables.fare_verifier import (
+    NTC_NORMAL_TARIFF_EFFECTIVE_DATE,
+    estimate_ntc_bus_fare,
+)
 
 logger = logging.getLogger(__name__)
+
+# Verified Sinhala/Tamil OCR spelling aliases present in official NTC bus_fares_clean.csv
+_SL_OCR_TOWN_ALIASES: Dict[str, str] = {
+    "manarama": "manar",
+    "manaram": "manar",
+    "taleyimanarama": "talaimanar",
+    "talaimanar": "talaimanar",
+    "butala": "butala",
+    "kalmune": "kalmunai",
+    "hetan": "haton",
+    "haetan": "haton",
+    "ela": "ela",
+    "embilipitiya": "embilipitiya",
+    "aembilipitiya": "embilipitiya",
+    "tisamaharama": "tisamaharama",
+    "ratnapura": "ratnapura",
+    "moneragala": "monaragala",
+}
+
+# Verified regional/rural towns already present in island_geocoder & NTC bus_fares_clean.csv
+_VERIFIED_RURAL_REGIONAL_HUBS = (
+    "ratnapura",
+    "hatton",
+    "buttala",
+    "monaragala",
+    "mannar",
+    "talaimannar",
+    "kalmunai",
+    "tissamaharama",
+    "embilipitiya",
+    "ella",
+    "nuwara eliya",
+)
 
 
 def _normalize_sl_ocr_name(raw_name: str) -> str:
@@ -36,7 +73,8 @@ def _normalize_sl_ocr_name(raw_name: str) -> str:
         s = s.replace(pat, rep)
     # Collapse doubled consonants from Sinhala transliteration OCR
     s = re.sub(r"([bcdfghjklmnpqrstwxz])\1+", r"\1", s)
-    return re.sub(r"[^a-z0-9\s-]", "", s).strip()
+    s = re.sub(r"[^a-z0-9\s-]", "", s).strip()
+    return _SL_OCR_TOWN_ALIASES.get(s, s)
 
 
 class BusGraphLoader:
@@ -66,6 +104,11 @@ class BusGraphLoader:
             nk = _normalize_sl_ocr_name(k)
             if nk and nk not in self._norm_gazetteer:
                 self._norm_gazetteer[nk] = (k.title(), float(lat), float(lon))
+        # Ensure verified rural regional hubs from island_geocoder are included for intermediate NTC stage linking
+        for rhub in _VERIFIED_RURAL_REGIONAL_HUBS:
+            nk = _normalize_sl_ocr_name(rhub)
+            if nk and nk not in self._norm_major_hubs and nk in self._norm_gazetteer:
+                self._norm_major_hubs[nk] = self._norm_gazetteer[nk]
 
     def _resolve_place(self, raw_name: str, major_only: bool = False) -> Tuple[Optional[float], Optional[float], Optional[str]]:
         if not raw_name:
@@ -139,6 +182,7 @@ class BusGraphLoader:
             lbl1: str, lat1: float, lon1: float,
             lbl2: str, lat2: float, lon2: float,
             fare_lkr: float, r_no: str, via: str,
+            is_estimated_fallback: bool = False,
         ) -> bool:
             nonlocal loaded_edges
             if lbl1.lower() == lbl2.lower() or fare_lkr <= 0.0:
@@ -179,6 +223,12 @@ class BusGraphLoader:
                     "via": via,
                     "waiting_time_min": 10.0,
                     "source_dataset": "bus_fares_clean",
+                    "fare_status": "ESTIMATED_FALLBACK" if is_estimated_fallback else "VERIFIED_OFFICIAL_TABLE",
+                    "fare_source": (
+                        "NTC_STAGE_DISTANCE_FALLBACK_MODEL" if is_estimated_fallback else "NTC_BUS_FARES_CLEAN_CSV"
+                    ),
+                    "fare_effective_date": NTC_NORMAL_TARIFF_EFFECTIVE_DATE,
+                    "is_estimated_fallback": bool(is_estimated_fallback),
                     "distance_source": road_info["source"],
                 },
             )
@@ -217,8 +267,14 @@ class BusGraphLoader:
             for idx in range(len(chain) - 1):
                 f_a, lb_a, la_a, lo_a = chain[idx]
                 f_b, lb_b, la_b, lo_b = chain[idx + 1]
-                seg_fare = max(35.0, round(f_b - f_a, 2)) if f_b > f_a else max(35.0, round(haversine_km(la_a, lo_a, la_b, lo_b) * 2.25, 2))
-                _add_bus_edge(lb_a, la_a, lo_a, lb_b, la_b, lo_b, seg_fare, r_no, via_str)
+                if f_b > f_a:
+                    seg_fare = max(35.0, round(f_b - f_a, 2))
+                    is_fb = False
+                else:
+                    est = estimate_ntc_bus_fare(haversine_km(la_a, lo_a, la_b, lo_b), service_type="normal")
+                    seg_fare = float(est["fare_lkr"] or 35.0)
+                    is_fb = True
+                _add_bus_edge(lb_a, la_a, lo_a, lb_b, la_b, lo_b, seg_fare, r_no, via_str, is_estimated_fallback=is_fb)
 
         logger.info(f"Dynamically loaded {loaded_edges} NTC bus edges from {len(routes_grouped)} CSV routes.")
         return loaded_edges
