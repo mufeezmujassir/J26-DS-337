@@ -1460,13 +1460,39 @@ def plan_journey(
                         rf = rail_graph_loader.lookup_distance_tariff(total_rail_km)
                         rail_ticket_fare = float(rf["3rd_class_rs"])
 
-                    # For Bus: calculate official NTC tariff based on total bus distance
-                    total_bus_km = sum(
+                    # For Bus: preserve verified official bus_fares_clean.csv fares and use calibrated
+                    # NTC stage fallback (estimate_ntc_bus_fare) only for estimated fallback legs.
+                    from app.services.component2.transit_timetables.fare_verifier import (
+                        NTC_NORMAL_TARIFF_EFFECTIVE_DATE,
+                        estimate_ntc_bus_fare,
+                    )
+
+                    def _is_verified_bus_edge(edge_obj) -> bool:
+                        em_v = (edge_obj.mode.value if hasattr(edge_obj.mode, "value") else str(edge_obj.mode)).lower()
+                        return (
+                            em_v == "bus"
+                            and edge_obj.attributes.get("fare_status") == "VERIFIED_OFFICIAL_TABLE"
+                            and not bool(edge_obj.attributes.get("is_estimated_fallback", False))
+                            and float(edge_obj.attributes.get("cost_lkr") or 0.0) > 0.0
+                        )
+
+                    verified_bus_fare_sum = sum(
+                        float(e.attributes.get("cost_lkr") or 0.0)
+                        for e in res.edges
+                        if _is_verified_bus_edge(e)
+                    )
+                    fallback_bus_km = sum(
                         float(e.attributes.get("distance_km") or 0.0)
                         for e in res.edges
                         if (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower() == "bus"
+                        and not _is_verified_bus_edge(e)
                     )
-                    bus_ticket_fare = max(35.0, round(total_bus_km * 2.25, 2)) if total_bus_km > 0.0 else 0.0
+                    fallback_bus_ticket_fare = (
+                        float(estimate_ntc_bus_fare(fallback_bus_km, service_type="normal")["fare_lkr"] or 0.0)
+                        if fallback_bus_km > 0.0
+                        else 0.0
+                    )
+                    bus_ticket_fare = round(verified_bus_fare_sum + fallback_bus_ticket_fare, 2)
 
                     # Total journey fare is the unified ticket tariff across public transit modes
                     total_journey_fare = round(rail_ticket_fare + bus_ticket_fare, 2)
@@ -1529,12 +1555,36 @@ def plan_journey(
                             if len(res.edges) == 1:
                                 modes_present.add("Walking")
 
-                        # Assign leg cost: proportional SLR/NTC passenger fare for Rail/Bus,
-                        # Ceypetco fuel operating cost for Car, and 0.0 for Bike/Walking.
+                        # Assign leg cost: proportional SLR passenger fare for Rail, verified official
+                        # table fare or calibrated NTC fallback for Bus, Ceypetco fuel for Car, 0.0 for Bike/Walking.
+                        leg_fare_status = None
+                        leg_fare_source = None
+                        leg_fare_eff_date = None
+                        leg_is_est_fb = None
+                        leg_is_confirmed = None
                         if m_str == "rail" and total_rail_km > 0.0:
                             leg_fare = rail_ticket_fare * (leg_dist / total_rail_km)
-                        elif m_str == "bus" and total_bus_km > 0.0:
-                            leg_fare = bus_ticket_fare * (leg_dist / total_bus_km)
+                            leg_fare_status = "SCHEDULED_TARIFF"
+                            leg_fare_source = "SLR_GAZETTE_DISTANCE_TARIFF"
+                            leg_is_est_fb = False
+                            leg_is_confirmed = True
+                        elif m_str == "bus":
+                            if _is_verified_bus_edge(e):
+                                leg_fare = float(e.attributes.get("cost_lkr") or 0.0)
+                                leg_fare_status = "VERIFIED_OFFICIAL_TABLE"
+                                leg_fare_source = str(e.attributes.get("fare_source") or "NTC_BUS_FARES_CLEAN_CSV")
+                                leg_fare_eff_date = str(e.attributes.get("fare_effective_date") or NTC_NORMAL_TARIFF_EFFECTIVE_DATE)
+                                leg_is_est_fb = False
+                                leg_is_confirmed = True
+                            elif fallback_bus_km > 0.0:
+                                leg_fare = fallback_bus_ticket_fare * (leg_dist / fallback_bus_km)
+                                leg_fare_status = "ESTIMATED_FALLBACK"
+                                leg_fare_source = "NTC_STAGE_DISTANCE_FALLBACK_MODEL"
+                                leg_fare_eff_date = NTC_NORMAL_TARIFF_EFFECTIVE_DATE
+                                leg_is_est_fb = True
+                                leg_is_confirmed = False
+                            else:
+                                leg_fare = 0.0
                         elif display_mode == "car":
                             leg_fare = float(
                                 e.attributes.get("cost_lkr")
@@ -1584,6 +1634,11 @@ def plan_journey(
                             "distance_km": round(leg_dist, 2),
                             "travel_time_min": round(leg_time, 1),
                             "fare_lkr": round(leg_fare, 2),
+                            "fare_status": leg_fare_status,
+                            "fare_source": leg_fare_source,
+                            "fare_effective_date": leg_fare_eff_date,
+                            "is_estimated_fallback": leg_is_est_fb,
+                            "is_confirmed_price": leg_is_confirmed,
                             "label": lbl,
                             "from_coord": from_c,
                             "to_coord": to_c,
@@ -1804,9 +1859,13 @@ def plan_journey(
                     travel_time_m = res_bus.total_travel_time_min or (road_km / 40.0) * 60.0
 
                     if direct_dist >= 20.0 and road_km > direct_dist * 2.2:
+                        from app.services.component2.transit_timetables.fare_verifier import (
+                            NTC_NORMAL_TARIFF_EFFECTIVE_DATE as _NTC_EFF_DT,
+                            estimate_ntc_bus_fare as _est_ntc_fare,
+                        )
                         road_km = round(direct_dist * 1.25, 2)
                         travel_time_m = (road_km / 42.0) * 60.0
-                        bus_fare_val = max(40.0, round(road_km * 2.25, 2))
+                        bus_fare_val = float(_est_ntc_fare(road_km, service_type="normal")["fare_lkr"] or 30.0)
                         bus_name = "Inter-Provincial Highway Stage Service"
 
                     h = int(travel_time_m // 60)
@@ -1824,11 +1883,15 @@ def plan_journey(
                 pass
 
         if allow_bus and not bus_option and direct_dist > 1.0:
+            from app.services.component2.transit_timetables.fare_verifier import (
+                NTC_NORMAL_TARIFF_EFFECTIVE_DATE as _NTC_EFF_DT2,
+                estimate_ntc_bus_fare as _est_ntc_fare2,
+            )
             road_km = round(direct_dist * 1.25, 2)
             travel_time_m = (road_km / 40.0) * 60.0
             h = int(travel_time_m // 60)
             m = int(travel_time_m % 60)
-            bus_fare_val = max(35.0, round(road_km * 2.25, 2))
+            bus_fare_val = float(_est_ntc_fare2(road_km, service_type="normal")["fare_lkr"] or 30.0)
             bus_option = {
                 "available": True,
                 "service_route": "National Regulated Highway Stage Service",
@@ -1836,7 +1899,12 @@ def plan_journey(
                 "travel_time_formatted": f"{h}h {m:02d}m",
                 "scenic_score": 65,
                 "regulated_fare_lkr": bus_fare_val,
-                "fare_lkr": bus_fare_val
+                "fare_lkr": bus_fare_val,
+                "fare_status": "ESTIMATED_FALLBACK",
+                "fare_source": "NTC_STAGE_DISTANCE_FALLBACK_MODEL",
+                "fare_effective_date": _NTC_EFF_DT2,
+                "is_estimated_fallback": True,
+                "is_confirmed_price": False,
             }
 
         # Car Option payload reuses Ceypetco car_fuel_est calculated above
@@ -1960,14 +2028,47 @@ def plan_journey(
             ragro_result = ragro_opt.optimize(v_start, v_end)
 
             def _chrom_to_route_dict(r_chrom, r_id: str, r_name: str, obj_label: str) -> Dict[str, Any]:
+                from app.services.component2.transit_timetables.fare_verifier import (
+                    NTC_NORMAL_TARIFF_EFFECTIVE_DATE as _R_NTC_DT,
+                )
+
                 r_legs = []
-                # Re-price RAGRO segments with the exact same official SLR Gazette & NTC tariffs used for Dijkstra
+                # Build segment dicts carrying any VERIFIED_OFFICIAL_TABLE graph-edge fare provenance
+                # so reprice_candidate_legs_with_official_tariffs preserves official bus_fares_clean.csv
+                # fares and marks fallback bus legs ESTIMATED_FALLBACK consistently with Dijkstra.
+                reprice_inputs = []
+                for s in r_chrom.segments:
+                    m_norm = str(s.mode or "").lower()
+                    sd: Dict[str, Any] = {
+                        "mode": m_norm,
+                        "distance_km": float(s.distance_km or 0.0),
+                        "fare_lkr": float(getattr(s, "cost_lkr", 0.0) or 0.0),
+                    }
+                    if m_norm == "bus":
+                        for ge in graph.get_all_edges_from(s.from_node):
+                            gm = (ge.mode.value if hasattr(ge.mode, "value") else str(ge.mode)).lower()
+                            if ge.to_node == s.to_node and gm == "bus":
+                                if (
+                                    ge.attributes.get("fare_status") == "VERIFIED_OFFICIAL_TABLE"
+                                    and not bool(ge.attributes.get("is_estimated_fallback", False))
+                                    and float(ge.attributes.get("cost_lkr") or 0.0) > 0.0
+                                ):
+                                    sd["fare_lkr"] = float(ge.attributes["cost_lkr"])
+                                    sd["fare_status"] = "VERIFIED_OFFICIAL_TABLE"
+                                    sd["fare_source"] = str(ge.attributes.get("fare_source") or "NTC_BUS_FARES_CLEAN_CSV")
+                                    sd["fare_effective_date"] = str(ge.attributes.get("fare_effective_date") or _R_NTC_DT)
+                                    sd["is_estimated_fallback"] = False
+                                    sd["is_confirmed_price"] = True
+                                break
+                    reprice_inputs.append(sd)
+
                 repriced_fares, repriced_total_lkr = reprice_candidate_legs_with_official_tariffs(
-                    r_chrom.segments,
+                    reprice_inputs,
                     car_graph_cost_lkr=car_graph_cost_lkr,
                     driving_distance_km=driving_distance_km,
                 )
                 for seg_idx, s in enumerate(r_chrom.segments):
+                    sd = reprice_inputs[seg_idx]
                     fn = graph.get_node(s.from_node)
                     tn = graph.get_node(s.to_node)
                     fn_name = fn.properties.get("name", s.from_node) if fn else s.from_node
@@ -1994,6 +2095,11 @@ def plan_journey(
                         "distance_km": round(s.distance_km, 2),
                         "travel_time_min": round(s.travel_time_min, 1),
                         "fare_lkr": repriced_fares[seg_idx],
+                        "fare_status": sd.get("fare_status") or ("SCHEDULED_TARIFF" if disp_mode == "rail" else None),
+                        "fare_source": sd.get("fare_source") or ("SLR_GAZETTE_DISTANCE_TARIFF" if disp_mode == "rail" else None),
+                        "fare_effective_date": sd.get("fare_effective_date"),
+                        "is_estimated_fallback": sd.get("is_estimated_fallback") if disp_mode == "bus" else (False if disp_mode == "rail" else None),
+                        "is_confirmed_price": sd.get("is_confirmed_price") if disp_mode == "bus" else (True if disp_mode == "rail" else None),
                         "from_coord": from_c,
                         "to_coord": to_c,
                         "coords": s.coordinates or [from_c, to_c],
@@ -2144,10 +2250,22 @@ def plan_journey(
                         for e in m_res.edges
                     )
                     if has_primary_mode:
+                        from app.services.component2.transit_timetables.fare_verifier import (
+                            NTC_NORMAL_TARIFF_EFFECTIVE_DATE as _M_NTC_DT,
+                            estimate_ntc_bus_fare as _m_est_ntc,
+                        )
+                        def _m_is_verified_bus(edge_obj) -> bool:
+                            em_v = (edge_obj.mode.value if hasattr(edge_obj.mode, "value") else str(edge_obj.mode)).lower()
+                            return (
+                                em_v == "bus"
+                                and edge_obj.attributes.get("fare_status") == "VERIFIED_OFFICIAL_TABLE"
+                                and not bool(edge_obj.attributes.get("is_estimated_fallback", False))
+                                and float(edge_obj.attributes.get("cost_lkr") or 0.0) > 0.0
+                            )
                         m_rail_km = sum(float(e.attributes.get("distance_km") or 0.0) for e in m_res.edges if (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower() == "rail")
-                        m_bus_km = sum(float(e.attributes.get("distance_km") or 0.0) for e in m_res.edges if (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower() == "bus")
+                        m_fb_bus_km = sum(float(e.attributes.get("distance_km") or 0.0) for e in m_res.edges if (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower() == "bus" and not _m_is_verified_bus(e))
                         m_rail_fare = float(rail_graph_loader.lookup_distance_tariff(m_rail_km)["3rd_class_rs"]) if m_rail_km > 0 else 0.0
-                        m_bus_fare = max(35.0, round(m_bus_km * 2.25, 2)) if m_bus_km > 0 else 0.0
+                        m_fb_bus_fare = float(_m_est_ntc(m_fb_bus_km, service_type="normal")["fare_lkr"] or 0.0) if m_fb_bus_km > 0 else 0.0
                         m_segs = []
                         for e in m_res.edges:
                             em = (e.mode.value if hasattr(e.mode, "value") else str(e.mode)).lower()
@@ -2157,11 +2275,36 @@ def plan_journey(
                             tn = graph.get_node(e.to_node)
                             fc = [fn.lat, fn.lon] if (fn and fn.lat is not None) else [start_lat, start_lon]
                             tc = [tn.lat, tn.lon] if (tn and tn.lat is not None) else [end_lat, end_lon]
-                            lf = (
-                                (m_rail_fare * ed / m_rail_km) if (em == "rail" and m_rail_km > 0)
-                                else (m_bus_fare * ed / m_bus_km) if (em == "bus" and m_bus_km > 0)
-                                else 0.0
-                            )
+                            m_f_status = None
+                            m_f_source = None
+                            m_f_date = None
+                            m_f_est_fb = None
+                            m_f_conf = None
+                            if em == "rail" and m_rail_km > 0:
+                                lf = m_rail_fare * ed / m_rail_km
+                                m_f_status = "SCHEDULED_TARIFF"
+                                m_f_source = "SLR_GAZETTE_DISTANCE_TARIFF"
+                                m_f_est_fb = False
+                                m_f_conf = True
+                            elif em == "bus":
+                                if _m_is_verified_bus(e):
+                                    lf = float(e.attributes.get("cost_lkr") or 0.0)
+                                    m_f_status = "VERIFIED_OFFICIAL_TABLE"
+                                    m_f_source = str(e.attributes.get("fare_source") or "NTC_BUS_FARES_CLEAN_CSV")
+                                    m_f_date = str(e.attributes.get("fare_effective_date") or _M_NTC_DT)
+                                    m_f_est_fb = False
+                                    m_f_conf = True
+                                elif m_fb_bus_km > 0:
+                                    lf = m_fb_bus_fare * ed / m_fb_bus_km
+                                    m_f_status = "ESTIMATED_FALLBACK"
+                                    m_f_source = "NTC_STAGE_DISTANCE_FALLBACK_MODEL"
+                                    m_f_date = _M_NTC_DT
+                                    m_f_est_fb = True
+                                    m_f_conf = False
+                                else:
+                                    lf = 0.0
+                            else:
+                                lf = 0.0
                             m_segs.append({
                                 "segment_id": f"{e.from_node}->{e.to_node}",
                                 "from_node": e.from_node,
@@ -2173,6 +2316,11 @@ def plan_journey(
                                 "distance_km": round(ed, 2),
                                 "travel_time_min": round(et, 1),
                                 "fare_lkr": round(lf, 2),
+                                "fare_status": m_f_status,
+                                "fare_source": m_f_source,
+                                "fare_effective_date": m_f_date,
+                                "is_estimated_fallback": m_f_est_fb,
+                                "is_confirmed_price": m_f_conf,
                                 "from_coord": fc,
                                 "to_coord": tc,
                                 "coords": [fc, tc],

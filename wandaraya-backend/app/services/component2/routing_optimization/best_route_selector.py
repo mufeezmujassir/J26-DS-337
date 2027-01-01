@@ -583,6 +583,12 @@ class BestRouteSelector:
                 "distance_km": round(valid_dist, 2),
                 "travel_time_min": round(valid_time, 1) if valid_time is not None else None,
                 "cost_lkr": round(valid_cost, 2) if valid_cost is not None else None,
+                "fare_lkr": round(valid_cost, 2) if valid_cost is not None else None,
+                "fare_status": seg.get("fare_status"),
+                "fare_source": seg.get("fare_source"),
+                "fare_effective_date": seg.get("fare_effective_date"),
+                "is_estimated_fallback": seg.get("is_estimated_fallback"),
+                "is_confirmed_price": seg.get("is_confirmed_price"),
                 "coords": [[p[0], p[1]] for p in seg_coords],
                 "is_valid_segment": seg_valid,
                 "travel_time_data_quality": travel_time_source,
@@ -861,6 +867,15 @@ class BestRouteSelector:
                 )
                 else None
             ),
+            "public_transport_coverage_disclosure": (
+                "INCOMPLETE_PUBLIC_TRANSPORT_COVERAGE: Rural/feeder transit stops or verified timetables are incomplete "
+                "for parts of this corridor; local feeder transport (tuk-tuk/regional bus) may be required."
+                if (
+                    max(walk_km, total_dist if (modes_used or ["walking"]) == ["walking"] else 0.0) > DEFAULT_MAX_CONNECTOR_WALK_KM
+                    or max(walk_min, (effective_time or 0.0) if (modes_used or ["walking"]) == ["walking"] else 0.0) > DEFAULT_MAX_CONNECTOR_WALK_MIN
+                )
+                else None
+            ),
             "highest_risk_segment": agg["highest_risk_segment"],
             "elevated_hazard_length_km": agg["elevated_hazard_length_km"],
             "elevated_hazard_length_pct": agg["elevated_hazard_length_pct"],
@@ -887,9 +902,44 @@ class BestRouteSelector:
                     "UNAVAILABLE"
                     if missing_cost
                     else (
-                        "MIXED_SCHEDULED_AND_ESTIMATED"
-                        if (any(m in ("bus", "rail") for m in modes_used) and any(m in ("car", "bike") for m in modes_used))
-                        else ("SCHEDULED_TARIFF" if any(m in ("bus", "rail") for m in modes_used) else "ESTIMATED")
+                        "ESTIMATED_FALLBACK"
+                        if (
+                            any(
+                                s.get("fare_status") == "ESTIMATED_FALLBACK" or bool(s.get("is_estimated_fallback"))
+                                for s in evaluated_segments
+                                if s["mode"] == "bus"
+                            )
+                            and not any(
+                                (s["mode"] == "rail")
+                                or (s["mode"] == "bus" and s.get("fare_status") == "VERIFIED_OFFICIAL_TABLE")
+                                for s in evaluated_segments
+                            )
+                            and not any(m in ("car", "bike") for m in modes_used)
+                        )
+                        else (
+                            "MIXED_SCHEDULED_AND_ESTIMATED"
+                            if (
+                                any(
+                                    s.get("fare_status") == "ESTIMATED_FALLBACK" or bool(s.get("is_estimated_fallback"))
+                                    for s in evaluated_segments
+                                    if s["mode"] == "bus"
+                                )
+                                or (any(m in ("bus", "rail") for m in modes_used) and any(m in ("car", "bike") for m in modes_used))
+                            )
+                            else (
+                                "VERIFIED_OFFICIAL_TABLE"
+                                if (
+                                    any(m == "bus" for m in modes_used)
+                                    and not any(m == "rail" for m in modes_used)
+                                    and all(
+                                        s.get("fare_status") == "VERIFIED_OFFICIAL_TABLE"
+                                        for s in evaluated_segments
+                                        if s["mode"] == "bus"
+                                    )
+                                )
+                                else ("SCHEDULED_TARIFF" if any(m in ("bus", "rail") for m in modes_used) else "ESTIMATED")
+                            )
+                        )
                     )
                 ),
                 "risk_status": risk_tags[0] if len(risk_tags) == 1 else ("STALE" if "STALE" in risk_tags else "LIVE"),
