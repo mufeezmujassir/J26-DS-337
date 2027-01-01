@@ -50,6 +50,7 @@ from app.schemas.route import (
     DijkstraRouteRequest,
     DijkstraRouteResponse,
     RouteRequest,
+    RouteResult,
     Coordinate,
     BestRouteSelectionRequest,
     RouteChatRequest,
@@ -63,7 +64,10 @@ from app.services.weather_risk_service import weather_risk_service
 from app.services.route_validation import RouteValidationService
 from app.services.graph import MultimodalGraph, GraphMode, Node, Edge
 from app.services.dijkstra import DijkstraRouter
-from app.services.rail_graph_loader import rail_graph_loader
+from app.services.rail_graph_loader import (
+    rail_graph_loader,
+    reprice_transit_segments_with_official_tariffs,
+)
 from app.services.bus_graph_loader import bus_graph_loader
 from app.services.road_distance_service import road_distance_service
 from app.services.transfer_loader import build_transfers, haversine as haversine_km
@@ -481,7 +485,10 @@ def parse_location(loc_str: str):
 
     # 4. Railway station coordinates lookup
     try:
-        from app.services.rail_graph_loader import rail_graph_loader
+        from app.services.rail_graph_loader import (
+    rail_graph_loader,
+    reprice_transit_segments_with_official_tariffs,
+)
         st_norm = cleaned.replace(" railway station", "").replace(" station", "").strip()
         if st_norm in rail_graph_loader.station_coords:
             lat, lon = rail_graph_loader.station_coords[st_norm]
@@ -633,6 +640,88 @@ _GLOBAL_ASSESS_ROUTE_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] 
 _EXT_TELEMETRY_TTL_SEC = 600.0
 
 
+reprice_candidate_legs_with_official_tariffs = reprice_transit_segments_with_official_tariffs
+
+
+def _compact_geojson_polygon_str(raw_geojson: Optional[str], max_ring_vertices: int = 120) -> Optional[str]:
+    """
+    Compacts oversized GeoJSON Polygon/MultiPolygon strings (>2,500 bytes) for
+    per-objective comparisons while keeping 100% valid closed GeoJSON parseable by
+    Flutter's RouteMapView._parseGeoJsonPolygon(). Rounds coordinates to 5 decimals
+    (~1.1 m) and performs ring-preserving vertex decimation when a ring exceeds
+    max_ring_vertices. Top-level environmental_assessment always retains verbatim GeoJSON.
+    """
+    if not raw_geojson or not isinstance(raw_geojson, str) or len(raw_geojson) <= 2500:
+        return raw_geojson
+    try:
+        import json as _json
+        obj = _json.loads(raw_geojson)
+        gtype = obj.get("type")
+        coords = obj.get("coordinates")
+        if gtype not in ("Polygon", "MultiPolygon") or not isinstance(coords, list):
+            return raw_geojson
+
+        def _compact_ring(ring: List[Any]) -> List[List[float]]:
+            if not isinstance(ring, list) or len(ring) < 4:
+                return ring
+            step = max(1, len(ring) // max_ring_vertices) if len(ring) > max_ring_vertices else 1
+            sampled = ring[::step]
+            out_r = [
+                [round(float(pt[0]), 5), round(float(pt[1]), 5)]
+                for pt in sampled
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2
+            ]
+            if len(out_r) < 3:
+                return [
+                    [round(float(pt[0]), 5), round(float(pt[1]), 5)]
+                    for pt in ring
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2
+                ]
+            if out_r[0] != out_r[-1]:
+                out_r.append(list(out_r[0]))
+            return out_r
+
+        if gtype == "Polygon":
+            comp_coords = [_compact_ring(r) for r in coords]
+        else:
+            comp_coords = [[_compact_ring(r) for r in poly] for poly in coords if isinstance(poly, list)]
+        return _json.dumps({"type": gtype, "coordinates": comp_coords}, separators=(",", ":"))
+    except Exception:
+        return raw_geojson
+
+
+def _compact_objective_env_dict(env_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Produces a Flutter-compatible lightweight per-objective environmental_assessment
+    copy for objectives_comparison. Preserves ALL hazards (zero truncation) and EVERY
+    field required by Flutter's ObjectivePlan.fromJson / EnvironmentalAssessment.fromJson /
+    LandslideHazardItem.fromJson / RouteMapView._parseGeoJsonPolygon, compacting only
+    oversized GeoJSON polygon strings via 5-decimal rounding & closed-ring decimation
+    (while top-level optimization_result.environmental_assessment remains verbatim).
+    """
+    out = dict(env_dict)
+    ls = out.get("landslide_assessment")
+    if isinstance(ls, dict):
+        ls_copy = dict(ls)
+        hazards = ls_copy.get("hazards")
+        if isinstance(hazards, list):
+            compact_hazards = []
+            for h in hazards:
+                if isinstance(h, dict):
+                    hc = dict(h)
+                    rec = hc.get("record")
+                    if isinstance(rec, dict) and rec.get("geojson"):
+                        rec_c = dict(rec)
+                        rec_c["geojson"] = _compact_geojson_polygon_str(rec_c["geojson"])
+                        hc["record"] = rec_c
+                    compact_hazards.append(hc)
+            ls_copy["hazards"] = compact_hazards
+            ls_copy["geojson_compacted_for_objective_comparison"] = True
+            ls_copy["full_resolution_geojson_in_top_level_environmental_assessment"] = True
+        out["landslide_assessment"] = ls_copy
+    return out
+
+
 def _cached_eval_seg_risk(coords, mode_s: str, dist_km: float, t_date, w_snap: Dict[str, Any], f_snap: Dict[str, Any]) -> Dict[str, Any]:
     if not coords:
         return environmental_risk_service.evaluate_segment_risk(
@@ -646,15 +735,17 @@ def _cached_eval_seg_risk(coords, mode_s: str, dist_km: float, t_date, w_snap: D
         mode_s, round(float(dist_km), 2),
         t_date.isoformat() if t_date else "today",
         bool(w_snap.get("available")),
+        str(w_snap.get("provider") or "UNAVAILABLE"),
+        w_snap.get("forecast_horizon_days"),
         round(float(w_snap.get("precipitation_mm") or 0.0), 1),
         round(float(w_snap.get("wind_speed_mps") or 0.0), 1),
-        int(w_snap.get("visibility_m") if w_snap.get("visibility_m") is not None else 10000),
+        int(w_snap.get("visibility_m") if w_snap.get("visibility_m") is not None else -1),
         bool(f_snap.get("available")),
-        round(float(f_snap.get("flood_risk_score") or 0.0), 1),
+        round(float(f_snap["flood_risk_score"]), 1) if f_snap.get("flood_risk_score") is not None else None,
         str(f_snap.get("flood_warning_level") or "UNKNOWN"),
+        str(f_snap.get("telemetry_state") or ""),
     )
     now_m = time.monotonic()
-    hit = _GLOBAL_SCENIC_CACHE  # placeholder avoided below
     hit = _GLOBAL_SEG_RISK_CACHE.get(ck)
     if hit and (now_m - hit[0]) < _EXT_TELEMETRY_TTL_SEC:
         return dict(hit[1])
@@ -798,8 +889,7 @@ def _startup_preload():
     _STARTUP_PRELOAD_METRICS["scenic_init_ms"] = round((time.perf_counter() - t2) * 1000.0, 2)
     def _bg_warm_warnings():
         try:
-            warning_service.check_official_landslide_warnings([(6.95, 80.78)])
-            warning_service.check_official_weather_warnings([(6.95, 80.78)])
+            warning_service.prefetch_all_bulletins(timeout_seconds=8.0)
         except Exception:
             pass
     threading.Thread(target=_bg_warm_warnings, daemon=True).start()
@@ -944,10 +1034,28 @@ def plan_journey(
         end_label = eff_end_name if eff_end_name and not eff_end_name.startswith("(") else parsed_end_label
         direct_dist = haversine_km(start_lat, start_lon, end_lat, end_lon)
 
-        # 1. External Route API (OpenRouteService) driving benchmark (cached in-memory for fast mode switching)
+        # 1. External Route API (OpenRouteService/OSRM) driving benchmark:
+        # Skip unnecessary external road API calls when private car driving is disabled (allow_car=False).
+        _t_road_0 = time.perf_counter()
         b_key = (round(start_lat, 3), round(start_lon, 3), round(end_lat, 3), round(end_lon, 3))
         approx_road_km = round(direct_dist * 1.25, 2)
-        if b_key in _SWAGGER_ROAD_BENCHMARK_CACHE:
+        if not allow_car:
+            if b_key in _SWAGGER_ROAD_BENCHMARK_CACHE:
+                car_api_res = _SWAGGER_ROAD_BENCHMARK_CACHE[b_key]
+            else:
+                road_est = road_distance_service.lookup_road_distance_and_time(
+                    start_lat, start_lon, end_lat, end_lon,
+                    start_name=start_label, end_name=end_label,
+                )
+                approx_road_km = float(road_est["distance_km"])
+                approx_road_duration_s = float(road_est["duration_min"]) * 60.0
+                car_api_res = RouteResult(
+                    distance=approx_road_km,
+                    duration=approx_road_duration_s,
+                    geometry=None,
+                    source="skipped_car_not_requested",
+                )
+        elif b_key in _SWAGGER_ROAD_BENCHMARK_CACHE:
             car_api_res = _SWAGGER_ROAD_BENCHMARK_CACHE[b_key]
         else:
             route_val_service = RouteValidationService()
@@ -967,6 +1075,7 @@ def plan_journey(
                 local_duration=approx_road_duration_s
             ))
             _SWAGGER_ROAD_BENCHMARK_CACHE[b_key] = car_api_res
+        _road_api_ms = round((time.perf_counter() - _t_road_0) * 1000.0, 2)
 
         driving_distance_km = round(car_api_res.distance, 2) if car_api_res.distance is not None else approx_road_km
         driving_duration_min = round(car_api_res.duration / 60.0, 1) if car_api_res.duration is not None else round((driving_distance_km / 50.0) * 60.0, 1)
@@ -1131,25 +1240,43 @@ def plan_journey(
         _tdate_key = parsed_travel_date.isoformat() if parsed_travel_date else "today"
         _now_mono = time.monotonic()
 
+        _t_wf_0 = time.perf_counter()
+        _FAILURE_CACHE_TTL_SEC = 45.0
+
         def _fetch_weather_pt(wlat: float, wlon: float) -> Tuple[Tuple[float, float], Dict[str, Any]]:
             wk = (round(wlat, 2), round(wlon, 2))
             ck = (wk[0], wk[1], _tdate_key)
             cached = _GLOBAL_WEATHER_TTL_CACHE.get(ck)
-            if cached and (_now_mono - cached[0]) < _EXT_TELEMETRY_TTL_SEC:
-                return wk, cached[1]
+            if cached:
+                ttl = _EXT_TELEMETRY_TTL_SEC if cached[1].get("available") else _FAILURE_CACHE_TTL_SEC
+                if (_now_mono - cached[0]) < ttl:
+                    return wk, cached[1]
             try:
                 wp = weather_risk_service.assess_point_weather(wlat, wlon, travel_date=parsed_travel_date)
-                val = {
+                val = wp.to_dict() if hasattr(wp, "to_dict") else {
                     "available": wp.available,
                     "status": wp.status,
-                    "precipitation_mm": wp.precipitation_mm or 0.0,
+                    "precipitation_mm": wp.precipitation_mm,
                     "wind_speed_mps": wp.wind_speed_mps,
                     "visibility_m": wp.visibility_m,
                     "weather_descriptions": wp.weather_descriptions,
                     "risk_level": wp.risk_level,
+                    "provider": getattr(wp, "provider", "UNAVAILABLE"),
+                    "forecast_horizon_days": getattr(wp, "forecast_horizon_days", None),
+                    "fetched_at": getattr(wp, "fetched_at", None),
                 }
+                if val.get("available") and val.get("precipitation_mm") is None:
+                    val["precipitation_mm"] = 0.0
             except Exception:
-                val = {"available": False, "status": "UNKNOWN", "precipitation_mm": 0.0}
+                val = {
+                    "available": False,
+                    "status": "RISK_DATA_UNAVAILABLE",
+                    "precipitation_mm": None,
+                    "provider": "UNAVAILABLE",
+                    "timestamp_utc": None,
+                    "forecast_horizon_days": None,
+                    "visibility_m": None,
+                }
             _GLOBAL_WEATHER_TTL_CACHE[ck] = (_now_mono, val)
             return wk, val
 
@@ -1157,32 +1284,53 @@ def plan_journey(
             fk = (round(flat, 1), round(flon, 1))
             ck = (fk[0], fk[1], _tdate_key)
             cached = _GLOBAL_FLOOD_TTL_CACHE.get(ck)
-            if cached and (_now_mono - cached[0]) < _EXT_TELEMETRY_TTL_SEC:
-                return fk, cached[1]
+            if cached:
+                ttl = _EXT_TELEMETRY_TTL_SEC if cached[1].get("available") else _FAILURE_CACHE_TTL_SEC
+                if (_now_mono - cached[0]) < ttl:
+                    return fk, cached[1]
             try:
                 fp = flood_warning_service.assess_point_flood(flat, flon, travel_date=parsed_travel_date)
                 val = fp.to_dict()
-            except Exception:
+            except Exception as exc:
                 val = {
                     "available": False,
-                    "flood_risk_score": 0.0,
+                    "flood_risk_score": None,
                     "flood_warning_level": "UNKNOWN",
                     "source": "UNAVAILABLE",
+                    "telemetry_state": "SOURCE_FAILED",
                     "google_flood_hub_status": "UNCONFIGURED",
+                    "error_message": str(exc),
                 }
             _GLOBAL_FLOOD_TTL_CACHE[ck] = (_now_mono, val)
             return fk, val
 
-        with ThreadPoolExecutor(max_workers=6) as _pool:
+        def _prefetch_dmc_warnings() -> Dict[str, str]:
+            try:
+                if hasattr(warning_service, "prefetch_all_bulletins"):
+                    return warning_service.prefetch_all_bulletins(timeout_seconds=7.0)
+            except Exception:
+                pass
+            return {}
+
+        with ThreadPoolExecutor(max_workers=7) as _pool:
             w_futs = [_pool.submit(_fetch_weather_pt, pt[0], pt[1]) for pt in sample_weather_pts]
             f_futs = [_pool.submit(_fetch_flood_pt, pt[0], pt[1]) for pt in sample_weather_pts]
+            dmc_fut = _pool.submit(_prefetch_dmc_warnings)
             for pt, fut in zip(sample_weather_pts, w_futs):
                 wk = (round(pt[0], 2), round(pt[1], 2))
                 try:
                     wk_res, w_val = fut.result(timeout=4.5)
                     corridor_weather_cache[wk_res] = w_val
                 except (FuturesTimeoutError, Exception):
-                    corridor_weather_cache[wk] = {"available": False, "status": "TIMEOUT", "precipitation_mm": 0.0}
+                    corridor_weather_cache[wk] = {
+                        "available": False,
+                        "status": "TIMEOUT",
+                        "precipitation_mm": None,
+                        "provider": "UNAVAILABLE",
+                        "timestamp_utc": None,
+                        "forecast_horizon_days": None,
+                        "visibility_m": None,
+                    }
             for pt, fut in zip(sample_weather_pts, f_futs):
                 fk = (round(pt[0], 1), round(pt[1], 1))
                 try:
@@ -1191,11 +1339,19 @@ def plan_journey(
                 except (FuturesTimeoutError, Exception):
                     corridor_flood_cache[fk] = {
                         "available": False,
-                        "flood_risk_score": 0.0,
+                        "flood_risk_score": None,
                         "flood_warning_level": "UNKNOWN",
-                        "source": "TIMEOUT",
+                        "source": "UNAVAILABLE",
+                        "telemetry_state": "SOURCE_TIMEOUT",
                         "google_flood_hub_status": "UNCONFIGURED",
+                        "error_message": "Corridor GloFAS flood prefetch timed out after 4.5s.",
                     }
+            try:
+                dmc_fut.result(timeout=7.5)
+            except (FuturesTimeoutError, Exception):
+                pass
+        _weather_flood_fetch_ms = round((time.perf_counter() - _t_wf_0) * 1000.0, 2)
+        _t_pretag_0 = time.perf_counter()
 
         def _nearest_corridor_weather(lat: float, lon: float) -> Dict[str, Any]:
             best_k = min(
@@ -1237,7 +1393,13 @@ def plan_journey(
                         seg_dist_e = float(edge.attributes.get("distance_km") or 0.0)
                         if "_geo_eval_done" in edge.attributes and (
                             not (_corridor_lat_min <= mid_lat <= _corridor_lat_max and _corridor_lon_min <= mid_lon <= _corridor_lon_max)
-                            or edge.attributes.get("_w_snap_key") == (w_snap.get("available"), w_snap.get("precipitation_mm"), f_snap.get("flood_risk_score"))
+                            or edge.attributes.get("_w_snap_key") == (
+                                w_snap.get("available"),
+                                w_snap.get("precipitation_mm"),
+                                f_snap.get("available"),
+                                f_snap.get("flood_risk_score"),
+                                f_snap.get("telemetry_state"),
+                            )
                         ):
                             continue
                         seg_eval_e = _cached_eval_seg_risk(
@@ -1249,7 +1411,13 @@ def plan_journey(
                             f_snap,
                         )
                         edge.attributes["_geo_eval_done"] = True
-                        edge.attributes["_w_snap_key"] = (w_snap.get("available"), w_snap.get("precipitation_mm"), f_snap.get("flood_risk_score"))
+                        edge.attributes["_w_snap_key"] = (
+                            w_snap.get("available"),
+                            w_snap.get("precipitation_mm"),
+                            f_snap.get("available"),
+                            f_snap.get("flood_risk_score"),
+                            f_snap.get("telemetry_state"),
+                        )
                         edge_risk = round(float(seg_eval_e["segment_risk"]), 1)
                         edge.attributes["environmental_risk_score"] = edge_risk
                         edge.attributes["segment_risk"] = edge_risk
@@ -1258,6 +1426,7 @@ def plan_journey(
                         if susc_val >= 40.0 or seg_eval_e["h_susceptibility"] >= 40.0:
                             edge.attributes["landslide_proximity"] = True
 
+        _edge_pretag_ms = round((time.perf_counter() - _t_pretag_0) * 1000.0, 2)
         objectives = ["shortest", "fastest", "cheapest", "slower", "scenic", "safety", "min_transfer"]
         objectives_comparison = {}
         scenic_results = {}
@@ -1443,11 +1612,15 @@ def plan_journey(
                     else:
                         total_journey_fare = round(total_journey_fare, 2)
 
-                    env_k = f"{round(coords[0][0], 2)}_{round(coords[0][1], 2)}_{round(coords[-1][0], 2)}_{round(coords[-1][1], 2)}"
+                    env_k = f"{round(coords[0][0], 2)}_{round(coords[0][1], 2)}_{round(coords[-1][0], 2)}_{round(coords[-1][1], 2)}_{_tdate_key}"
                     if env_k in env_assess_cache:
                         obj_env = env_assess_cache[env_k]
                     else:
-                        obj_env = environmental_risk_service.assess_route(coords, route_id=f"objective_{obj}")
+                        obj_env = environmental_risk_service.assess_route(
+                            coords,
+                            route_id=f"objective_{obj}",
+                            travel_date=parsed_travel_date,
+                        )
                         env_assess_cache[env_k] = obj_env
 
                     # Route-level risk aggregation
@@ -1464,7 +1637,7 @@ def plan_journey(
                     elevated_leg_dist = round(sum(float(l["distance_km"] or 0) for l in legs_data if l["environmental_risk_score"] >= 50.0), 2)
                     model_cat = get_model_risk_category(route_env_score)
 
-                    obj_env_dict = obj_env.to_dict()
+                    obj_env_dict = _compact_objective_env_dict(obj_env.to_dict())
                     obj_env_dict["environmental_risk_score"] = route_env_score
                     obj_env_dict["environmental_safety_indicator"] = route_safety_ind
                     obj_env_dict["model_risk_category"] = model_cat
@@ -1517,8 +1690,12 @@ def plan_journey(
                     if shared_fb_coords is None:
                         shared_fb_coords = enrich_corridor_coords([(start_lat, start_lon), (end_lat, end_lon)], graph)
                         shared_fb_scenic = _cached_scenic(shared_fb_coords, driving_distance_km, corridor_radius_km=7.5, objective="fastest")
-                        fb_env_obj = environmental_risk_service.assess_route(shared_fb_coords, route_id="objective_fallback")
-                        shared_fb_env_dict = fb_env_obj.to_dict()
+                        fb_env_obj = environmental_risk_service.assess_route(
+                            shared_fb_coords,
+                            route_id="objective_fallback",
+                            travel_date=parsed_travel_date,
+                        )
+                        shared_fb_env_dict = _compact_objective_env_dict(fb_env_obj.to_dict())
                     h = int(driving_duration_min // 60)
                     m = int(driving_duration_min % 60)
                     fb_risk = float(shared_fb_env_dict.get("environmental_risk_score", 20.0))
@@ -1714,7 +1891,11 @@ def plan_journey(
             "fare_note": "Free / Pedestrian Path"
         }
 
+        # Record Dijkstra + segment evaluation end before Groq audit & official warning checks
+        _t_dijk_1 = time.perf_counter()
+
         # Groq AI Audit (TTL cached per corridor/fare)
+        _t_groq_0 = time.perf_counter()
         _audit_ck = (start_label, end_label, round(direct_dist, 1), bool(rail_option), bus_option["regulated_fare_lkr"] if bus_option else None)
         _audit_hit = _GLOBAL_FARE_AUDIT_CACHE.get(_audit_ck)
         if _audit_hit and (time.monotonic() - _audit_hit[0]) < 3600.0:
@@ -1729,6 +1910,7 @@ def plan_journey(
                 bus_service_name=bus_option["service_route"] if bus_option else None
             )
             _GLOBAL_FARE_AUDIT_CACHE[_audit_ck] = (time.monotonic(), audit)
+        _groq_audit_ms = round((time.perf_counter() - _t_groq_0) * 1000.0, 2)
 
         best_scenic = rail_scenic or max((sc for sc in scenic_results.values() if sc), key=lambda x: x["scenic_score"], default=None)
 
@@ -1741,16 +1923,22 @@ def plan_journey(
             if objectives_comparison.get("shortest") else None
         ) or [(start_lat, start_lon), (end_lat, end_lon)]
 
-        # Check current official warnings using WarningService
+        # Check current official warnings using WarningService (already warmed concurrently above)
+        _t_warn_0 = time.perf_counter()
         ls_warning_res = warning_service.check_official_landslide_warnings(primary_coords, destination_name=end_label)
         met_warning_res = warning_service.check_official_weather_warnings(primary_coords, destination_name=end_label)
+        _official_warnings_ms = round((time.perf_counter() - _t_warn_0) * 1000.0, 2)
         landslide_warning_status = ls_warning_res.warning_status
         weather_warning_status = met_warning_res.warning_status
         active_warnings = [w.to_dict() for w in (ls_warning_res.active_warnings + met_warning_res.active_warnings)]
 
+        # Determine honest telemetry completeness across corridor weather & flood feeds
+        _corridor_wx_complete = bool(corridor_weather_cache) and all(v.get("available") for v in corridor_weather_cache.values())
+        _corridor_fl_complete = bool(corridor_flood_cache) and all(v.get("available") for v in corridor_flood_cache.values())
+        _corridor_completeness = "COMPLETE" if (_corridor_wx_complete and _corridor_fl_complete) else "PARTIAL"
+
         # RAGRO (Risk-Aware Adaptive Genetic Route Optimizer) execution
-        _t_dijk_1 = time.perf_counter()
-        _t_ragro_0 = _t_dijk_1
+        _t_ragro_0 = time.perf_counter()
         ragro_result = None
         ragro_optimized_route = None
         try:
@@ -1773,7 +1961,13 @@ def plan_journey(
 
             def _chrom_to_route_dict(r_chrom, r_id: str, r_name: str, obj_label: str) -> Dict[str, Any]:
                 r_legs = []
-                for s in r_chrom.segments:
+                # Re-price RAGRO segments with the exact same official SLR Gazette & NTC tariffs used for Dijkstra
+                repriced_fares, repriced_total_lkr = reprice_candidate_legs_with_official_tariffs(
+                    r_chrom.segments,
+                    car_graph_cost_lkr=car_graph_cost_lkr,
+                    driving_distance_km=driving_distance_km,
+                )
+                for seg_idx, s in enumerate(r_chrom.segments):
                     fn = graph.get_node(s.from_node)
                     tn = graph.get_node(s.to_node)
                     fn_name = fn.properties.get("name", s.from_node) if fn else s.from_node
@@ -1782,17 +1976,27 @@ def plan_journey(
                         fn_name = f"{start_label} (Start Point)"
                     if s.to_node in ("destination_point", v_end):
                         tn_name = f"{end_label} (Destination)"
+                    from_c = [fn.lat, fn.lon] if (fn and fn.lat is not None and fn.lon is not None) else [start_lat, start_lon]
+                    to_c = [tn.lat, tn.lon] if (tn and tn.lat is not None and tn.lon is not None) else [end_lat, end_lon]
+                    if s.from_node in ("origin_point", v_start):
+                        from_c = [start_lat, start_lon]
+                    if s.to_node in ("destination_point", v_end):
+                        to_c = [end_lat, end_lon]
+                    m_norm = str(s.mode or "").lower()
+                    disp_mode = "walking" if m_norm == "transfer" else m_norm
                     r_legs.append({
                         "segment_id": f"{s.from_node}->{s.to_node}",
                         "from_node": s.from_node,
                         "to_node": s.to_node,
                         "from_name": fn_name,
                         "to_name": tn_name,
-                        "mode": s.mode,
+                        "mode": disp_mode,
                         "distance_km": round(s.distance_km, 2),
                         "travel_time_min": round(s.travel_time_min, 1),
-                        "fare_lkr": round(s.cost_lkr, 2),
-                        "coords": s.coordinates,
+                        "fare_lkr": repriced_fares[seg_idx],
+                        "from_coord": from_c,
+                        "to_coord": to_c,
+                        "coords": s.coordinates or [from_c, to_c],
                         "landslide_susceptibility_score": round(s.landslide_susceptibility, 1),
                         "rainfall_risk_score": round(s.rainfall_risk, 1),
                         "weather_risk_score": round(s.weather_risk, 1),
@@ -1801,8 +2005,8 @@ def plan_journey(
                         "segment_safety_indicator": round(s.segment_safety_indicator, 1),
                         "landslide_warning_status": landslide_warning_status,
                         "weather_warning_status": weather_warning_status,
-                        "data_completeness": "COMPLETE",
-                        "data_freshness": "LIVE_TELEMETRY",
+                        "data_completeness": _corridor_completeness,
+                        "data_freshness": "LIVE_TELEMETRY" if _corridor_completeness == "COMPLETE" else "PARTIAL_TELEMETRY",
                         "risk_explanation": f"RAGRO evaluated segment {fn_name} to {tn_name}.",
                         "verified_restrictions": []
                     })
@@ -1816,8 +2020,8 @@ def plan_journey(
                     "distance_km": round(r_chrom.total_distance_km, 2),
                     "travel_time_min": round(r_chrom.total_travel_time_min, 1),
                     "travel_time_formatted": f"{h_r}h {m_r:02d}m",
-                    "fare_cost_lkr": round(r_chrom.total_cost_lkr, 2),
-                    "modes": sorted(list({s.mode for s in r_chrom.segments})) or ["Transit"],
+                    "fare_cost_lkr": repriced_total_lkr,
+                    "modes": sorted(list({l["mode"] for l in r_legs})) or ["Transit"],
                     "environmental_risk_score": round(r_chrom.environmental_risk_score, 1),
                     "safety_indicator": round(r_chrom.safety_indicator, 1),
                     "model_risk_category": r_chrom.model_risk_category,
@@ -1834,8 +2038,8 @@ def plan_journey(
                     "weather_warning_status": weather_warning_status,
                     "active_warnings": active_warnings,
                     "verified_restrictions": [] if r_chrom.is_eligible else r_chrom.ineligibility_reasons,
-                    "data_completeness": "COMPLETE",
-                    "data_freshness": "LIVE_METEOROLOGY_AND_NBRO_GIS",
+                    "data_completeness": _corridor_completeness,
+                    "data_freshness": "LIVE_METEOROLOGY_AND_NBRO_GIS" if _corridor_completeness == "COMPLETE" else "PARTIAL_TELEMETRY_AND_NBRO_GIS",
                     "is_official_government_warning": False,
                     "scientific_disclaimer": "Model categories are research-estimated scores (0-100), not official NBRO/DMC evacuation directives.",
                     "risk_explanation": "RAGRO multi-objective genetic algorithm path minimizing hazard exposure and travel delay.",
@@ -1884,8 +2088,8 @@ def plan_journey(
                     "weather_warning_status": weather_warning_status,
                     "active_warnings": active_warnings,
                     "verified_restrictions": [],
-                    "data_completeness": "COMPLETE",
-                    "data_freshness": "LIVE_METEOROLOGY_AND_NBRO_GIS",
+                    "data_completeness": _corridor_completeness,
+                    "data_freshness": "LIVE_METEOROLOGY_AND_NBRO_GIS" if _corridor_completeness == "COMPLETE" else "PARTIAL_TELEMETRY_AND_NBRO_GIS",
                     "is_official_government_warning": False,
                     "scientific_disclaimer": "Model categories are research-estimated scores (0-100), not official NBRO/DMC evacuation directives.",
                     "risk_explanation": f"Evaluated under objective '{obj_key}' with route environmental risk score {obj_data.get('environmental_risk_score', 0):.1f}/100.",
@@ -2052,14 +2256,22 @@ def plan_journey(
                 + " ".join(selection_res.get("feasibility_diagnostics", {}).get("suggestions", []))
             )
             _cw_sig = tuple((k, bool(v.get("available")), round(float(v.get("precipitation_mm") or 0.0), 1)) for k, v in sorted(corridor_weather_cache.items()))
-            _cf_sig = tuple((k, bool(v.get("available")), round(float(v.get("flood_risk_score") or 0.0), 1)) for k, v in sorted(corridor_flood_cache.items()))
+            _cf_sig = tuple((k, bool(v.get("available")), round(float(v["flood_risk_score"]), 1) if v.get("flood_risk_score") is not None else None, str(v.get("telemetry_state") or "")) for k, v in sorted(corridor_flood_cache.items()))
             try:
                 _ar_ck = (start_label, end_label, len(primary_coords), parsed_travel_date.isoformat() if parsed_travel_date else "today", _cw_sig, _cf_sig, "no_feasible")
                 _ar_hit = _GLOBAL_ASSESS_ROUTE_CACHE.get(_ar_ck)
                 if _ar_hit and (time.monotonic() - _ar_hit[0]) < _EXT_TELEMETRY_TTL_SEC:
                     top_env_dict = dict(_ar_hit[1])
                 else:
-                    top_env = environmental_risk_service.assess_route(primary_coords, route_id=f"{start_label}->{end_label}")
+                    _prim_env_k = f"{round(primary_coords[0][0], 2)}_{round(primary_coords[0][1], 2)}_{round(primary_coords[-1][0], 2)}_{round(primary_coords[-1][1], 2)}_{_tdate_key}" if primary_coords else None
+                    if _prim_env_k and _prim_env_k in env_assess_cache:
+                        top_env = env_assess_cache[_prim_env_k]
+                    else:
+                        top_env = environmental_risk_service.assess_route(
+                            primary_coords,
+                            route_id=f"{start_label}->{end_label}",
+                            travel_date=parsed_travel_date,
+                        )
                     top_env_dict = top_env.to_dict()
                     _GLOBAL_ASSESS_ROUTE_CACHE[_ar_ck] = (time.monotonic(), dict(top_env_dict))
             except Exception:
@@ -2076,14 +2288,22 @@ def plan_journey(
             recommended_route = rec_sel
 
             _cw_sig = tuple((k, bool(v.get("available")), round(float(v.get("precipitation_mm") or 0.0), 1)) for k, v in sorted(corridor_weather_cache.items()))
-            _cf_sig = tuple((k, bool(v.get("available")), round(float(v.get("flood_risk_score") or 0.0), 1)) for k, v in sorted(corridor_flood_cache.items()))
+            _cf_sig = tuple((k, bool(v.get("available")), round(float(v["flood_risk_score"]), 1) if v.get("flood_risk_score") is not None else None, str(v.get("telemetry_state") or "")) for k, v in sorted(corridor_flood_cache.items()))
             try:
                 _ar_ck = (start_label, end_label, len(primary_coords), parsed_travel_date.isoformat() if parsed_travel_date else "today", _cw_sig, _cf_sig, "feasible")
                 _ar_hit = _GLOBAL_ASSESS_ROUTE_CACHE.get(_ar_ck)
                 if _ar_hit and (time.monotonic() - _ar_hit[0]) < _EXT_TELEMETRY_TTL_SEC:
                     top_env_dict = dict(_ar_hit[1])
                 else:
-                    top_env = environmental_risk_service.assess_route(primary_coords, route_id=f"{start_label}->{end_label}")
+                    _prim_env_k = f"{round(primary_coords[0][0], 2)}_{round(primary_coords[0][1], 2)}_{round(primary_coords[-1][0], 2)}_{round(primary_coords[-1][1], 2)}_{_tdate_key}" if primary_coords else None
+                    if _prim_env_k and _prim_env_k in env_assess_cache:
+                        top_env = env_assess_cache[_prim_env_k]
+                    else:
+                        top_env = environmental_risk_service.assess_route(
+                            primary_coords,
+                            route_id=f"{start_label}->{end_label}",
+                            travel_date=parsed_travel_date,
+                        )
                     top_env_dict = top_env.to_dict()
                     _GLOBAL_ASSESS_ROUTE_CACHE[_ar_ck] = (time.monotonic(), dict(top_env_dict))
             except Exception:
@@ -2156,7 +2376,11 @@ def plan_journey(
                 "duration_seconds": car_api_res.duration,
                 "duration_formatted": f"{h_drive}h {m_drive:02d}m",
                 "api_endpoint": "https://api.openrouteservice.org/v2/directions/driving-car",
-                "status": "active_verified" if car_api_res.source == "route_api" else "fallback_active"
+                "status": (
+                    "active_verified"
+                    if car_api_res.source == "route_api"
+                    else ("skipped" if car_api_res.source == "skipped_car_not_requested" else "fallback_active")
+                )
             },
             "groq_fare_audit": {
                 "source": audit.get("source"),
@@ -2173,11 +2397,16 @@ def plan_journey(
             },
             "performance_breakdown_ms": {
                 "startup_preload_ms": dict(_STARTUP_PRELOAD_METRICS),
+                "road_api_ms": _road_api_ms,
+                "weather_flood_fetch_ms": _weather_flood_fetch_ms,
+                "edge_pretag_ms": _edge_pretag_ms,
                 "dijkstra_and_segment_eval_ms": round((_t_dijk_1 - _t_dijk_0) * 1000.0, 2),
+                "groq_audit_ms": _groq_audit_ms,
+                "official_warnings_ms": _official_warnings_ms,
                 "ragro_optimization_ms": round((_t_ragro_1 - _t_ragro_0) * 1000.0, 2),
                 "selector_ranking_ms": round((time.perf_counter() - _t_sel_0) * 1000.0, 2),
                 "total_request_ms": round((time.perf_counter() - _t_req_0) * 1000.0, 2),
-                "note": "Separates startup initialization, Dijkstra/segment evaluation, RAGRO optimization, and selector ranking from total request time.",
+                "note": "Separates startup preload, road API benchmark, corridor telemetry, edge pre-tagging, Dijkstra/segment eval, Groq audit, official warnings, RAGRO, and selector ranking from total request time.",
             },
             "live_tracking_disclosure": {
                 "live_gps_available": False,
@@ -2209,6 +2438,7 @@ class EnvironmentalRiskRequest(BaseModel):
     coordinates: Optional[List[List[float]]] = Field(None, description="List of [latitude, longitude] pairs along route")
     origin_name: Optional[str] = None
     destination_name: Optional[str] = None
+    travel_date: Optional[str] = Field(None, description="Optional ISO travel date YYYY-MM-DD")
     buffer_meters: float = Field(default=1000.0, ge=100.0, le=5000.0)
 
 @app.post("/api/routes/environmental-risk", tags=["Environmental Risk"])
@@ -2227,7 +2457,13 @@ async def evaluate_environmental_risk(payload: EnvironmentalRiskRequest):
     else:
         raise HTTPException(status_code=400, detail="Either coordinates or origin_name + destination_name must be provided.")
 
-    assessment = environmental_risk_service.assess_route(coords, landslide_buffer_m=payload.buffer_meters)
+    req_tdate = None
+    if payload.travel_date:
+        try:
+            req_tdate = dt_date.fromisoformat(payload.travel_date.strip()[:10])
+        except Exception:
+            req_tdate = None
+    assessment = environmental_risk_service.assess_route(coords, travel_date=req_tdate, landslide_buffer_m=payload.buffer_meters)
     return assessment.to_dict()
 
 static_file_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "index.html")
@@ -2259,7 +2495,10 @@ async def search_locations(q: str = ""):
             results.append({"name": name.title(), "lat": coords[0], "lon": coords[1], "type": cat})
 
     # 2. Railway stations
-    from app.services.rail_graph_loader import rail_graph_loader
+    from app.services.rail_graph_loader import (
+    rail_graph_loader,
+    reprice_transit_segments_with_official_tariffs,
+)
     for k, v in rail_graph_loader.station_coords.items():
         if query in k and len(results) < 20:
             st_name = k.title() + " Station"
